@@ -1,29 +1,28 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { generateWooCommerceKeys } from '@/lib/woocommerce';
+import { writeLimiter, getClientIp } from '@/lib/rate-limit';
 import crypto from 'crypto';
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp();
+    if (writeLimiter.isRateLimited(ip)) {
+      return NextResponse.json({ success: false, error: 'Too many requests. Please wait.' }, { status: 429 });
+    }
+
     const body = await req.json();
     const { app_name, user_id, return_url, callback_url, scope } = body;
 
     const { consumerKey, consumerSecret, keyId } = generateWooCommerceKeys();
     const integrationId = 'wc_' + crypto.randomUUID();
 
-    // 1. Save in Database
+    // 1. Save in Database using secure parameterized template tag
     try {
-      await (prisma as any).$executeRawUnsafe(
-        `INSERT INTO "WooCommerceIntegration" (id, "consumerKey", "consumerSecret", "appName", "userId", permissions, "callbackUrl")
-         VALUES ($1, $2, $3, $4, $5, $6, $7);`,
-        integrationId,
-        consumerKey,
-        consumerSecret,
-        app_name || 'Bhunel',
-        String(user_id || ''),
-        scope || 'read_write',
-        callback_url || ''
-      );
+      await (prisma as any).$executeRaw`
+        INSERT INTO "WooCommerceIntegration" (id, "consumerKey", "consumerSecret", "appName", "userId", permissions, "callbackUrl")
+        VALUES (${integrationId}, ${consumerKey}, ${consumerSecret}, ${app_name || 'Bhunel'}, ${String(user_id || '')}, ${scope || 'read_write'}, ${callbackUrl || ''});
+      `;
     } catch (dbErr) {
       console.error('Failed to save WooCommerceIntegration in DB:', dbErr);
     }

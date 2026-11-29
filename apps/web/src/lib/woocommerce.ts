@@ -32,11 +32,8 @@ export async function validateWooCommerceAuth(req: Request): Promise<WcAuthResul
       return { isValid: false };
     }
 
-    // Look up integration from DB
-    const integrations = await (prisma as any).$queryRawUnsafe(
-      `SELECT * FROM "WooCommerceIntegration" WHERE "consumerKey" = $1 LIMIT 1;`,
-      consumerKey
-    );
+    // Look up integration from DB securely via parameterized template literal
+    const integrations = await (prisma as any).$queryRaw`SELECT * FROM "WooCommerceIntegration" WHERE "consumerKey" = ${consumerKey} LIMIT 1;`;
 
     if (integrations && Array.isArray(integrations) && integrations.length > 0) {
       const integration = integrations[0];
