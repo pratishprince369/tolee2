@@ -69,6 +69,10 @@ const nextConfig = {
           {
             key: 'Referrer-Policy',
             value: 'strict-origin-when-cross-origin'
+          },
+          {
+            key: 'Link',
+            value: '<https://tolee.in/wp-json/>; rel="https://api.w.org/"'
           }
         ]
       }

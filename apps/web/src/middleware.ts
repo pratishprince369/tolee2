@@ -121,13 +121,25 @@ export default function middleware(req: NextRequest, event: any) {
     const origin = req.headers.get("origin") || "";
     const response = new NextResponse(null, { status: 204 });
 
-    if (isAllowedOrigin(origin)) {
+    if (pathname.startsWith("/wp-json") || pathname.startsWith("/api/wc-auth")) {
+      response.headers.set("Access-Control-Allow-Origin", "*");
+    } else if (isAllowedOrigin(origin)) {
       response.headers.set("Access-Control-Allow-Origin", origin);
       response.headers.set("Access-Control-Allow-Credentials", "true");
     }
     response.headers.set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
-    response.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+    response.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-WC-Webhook-Source");
     response.headers.set("Access-Control-Max-Age", "86400");
+    return response;
+  }
+
+  // Allow WooCommerce bridge endpoints to be accessed publicly by external integrations
+  if (pathname.startsWith("/wp-json")) {
+    const response = NextResponse.next();
+    response.headers.set("Access-Control-Allow-Origin", "*");
+    response.headers.set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+    response.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-WC-Webhook-Source");
+    response.headers.set("Link", `<${req.nextUrl.origin}/wp-json/>; rel="https://api.w.org/"`);
     return response;
   }
 
