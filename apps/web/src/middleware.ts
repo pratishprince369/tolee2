@@ -116,30 +116,40 @@ const authMiddleware = withAuth(
 export default function middleware(req: NextRequest, event: any) {
   const { pathname } = req.nextUrl;
 
-  // Handle preflight OPTIONS requests cleanly
-  if (req.method === "OPTIONS") {
-    const origin = req.headers.get("origin") || "";
-    const response = new NextResponse(null, { status: 204 });
-
-    if (pathname.startsWith("/wp-json") || pathname.startsWith("/api/wc-auth")) {
+  // 0. WooCommerce & Bhunel 1-Click integration must NEVER be blocked by login, bot or restrictive headers
+  if (
+    pathname.startsWith("/wp-json") ||
+    pathname.startsWith("/wc-auth") ||
+    pathname.startsWith("/api/wc-auth")
+  ) {
+    if (req.method === "OPTIONS") {
+      const response = new NextResponse(null, { status: 204 });
       response.headers.set("Access-Control-Allow-Origin", "*");
-    } else if (isAllowedOrigin(origin)) {
-      response.headers.set("Access-Control-Allow-Origin", origin);
-      response.headers.set("Access-Control-Allow-Credentials", "true");
+      response.headers.set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+      response.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-WC-Webhook-Source");
+      response.headers.set("Access-Control-Max-Age", "86400");
+      return response;
     }
-    response.headers.set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
-    response.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-WC-Webhook-Source");
-    response.headers.set("Access-Control-Max-Age", "86400");
-    return response;
-  }
-
-  // Allow WooCommerce bridge endpoints to be accessed publicly by external integrations
-  if (pathname.startsWith("/wp-json")) {
     const response = NextResponse.next();
     response.headers.set("Access-Control-Allow-Origin", "*");
     response.headers.set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
     response.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-WC-Webhook-Source");
     response.headers.set("Link", `<${req.nextUrl.origin}/wp-json/>; rel="https://api.w.org/"`);
+    return response;
+  }
+
+  // Handle preflight OPTIONS requests cleanly
+  if (req.method === "OPTIONS") {
+    const origin = req.headers.get("origin") || "";
+    const response = new NextResponse(null, { status: 204 });
+
+    if (isAllowedOrigin(origin)) {
+      response.headers.set("Access-Control-Allow-Origin", origin);
+      response.headers.set("Access-Control-Allow-Credentials", "true");
+    }
+    response.headers.set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+    response.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+    response.headers.set("Access-Control-Max-Age", "86400");
     return response;
   }
 

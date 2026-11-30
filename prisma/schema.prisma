@@ -211,6 +211,37 @@ model User {
   eventAttendees       EventAttendee[]
   toleeJoinRequests    ToleeJoinRequest[]
   expoListings         ExpoListing[]
+  creatorConversationsAsCreator CreatorConversation[] @relation("CreatorChatUser")
+  creatorConversationsAsAdmin   CreatorConversation[] @relation("AdminChatCreator")
+
+  // Age Verification & Legal Consent (13+ Requirement)
+  dateOfBirth                   DateTime?
+  ageVerified                   Boolean               @default(false)
+  consentRecord                 UserConsent?
+}
+
+model UserConsent {
+  id                         String   @id @default(cuid())
+  userId                     String   @unique
+  user                       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dateOfBirth                DateTime
+  ageAtConsent               Int
+  ageVerified                Boolean  @default(true)
+  ageVerificationMethod      String   @default("self_declaration_dob")
+  parentalConsentGranted     Boolean  @default(false)
+  parentGuardianName         String?
+  parentGuardianEmail        String?
+  termsAccepted              Boolean  @default(true)
+  privacyPolicyAccepted      Boolean  @default(true)
+  communityGuidelinesAccepted Boolean @default(true)
+  consentTimestamp           DateTime @default(now())
+  consentIpAddress           String?
+  consentPolicyVersion       String   @default("v1.0")
+  signupMethod               String   // "Google" | "Facebook" | "Email" | "Mobile"
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+
+  @@index([userId])
 }
 
 model EmailLog {
@@ -547,7 +578,28 @@ model Listing {
   shopId           String?
   shop             WorldProject? @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
+  // Reselling & Dropshipping integration fields
+  source           String   @default("user") // "user" | "bhunel"
+  bhunelProductId  String?  @unique
+  bhunelSku        String?
+  regularPrice     Float?
+
   tolees           ListingTolee[]
+}
+
+model WooCommerceIntegration {
+  id                 String   @id @default(cuid())
+  appName            String   // e.g. "Bhunel"
+  scope              String   @default("read_write")
+  bhunelUserId       String   // user_id Bhunel sends in the authorize URL
+  consumerKey        String   @unique // ck_ + 40 hex chars, stored plain (it is the identifier)
+  consumerSecretHash String   // sha256(consumer_secret) — NEVER store the plain secret
+  keyId              String   @unique // numeric-ish id Bhunel expects in the callback, e.g. "1"
+  returnUrl          String?
+  callbackUrl        String?
+  createdAt          DateTime @default(now())
+
+  @@index([consumerKey])
 }
 
 model ListingTolee {
@@ -1435,8 +1487,14 @@ model CreatorApplication {
   avgReelViews    String?
   contentType     String?  // e.g. "Short Videos,Reels,Long Form"
 
+  // Tolee Expo Commercial & Collaboration Rates
+  reelCharges             Float?
+  collaborationCharges    Float?
+  statusVideoCharges      Float?
+  additionalPricingDetails String?  @db.Text
+
   // Status & Admin
-  status          String   @default("pending") // "pending" | "approved" | "rejected"
+  status          String   @default("pending") // "pending" | "approved" | "rejected" | "on_hold"
   creatorTier     String?  // "creator" | "influencer" | "vip_creator" | "verified_creator" | "premium_partner"
   adminNotes      String?
   approvedAt      DateTime?
@@ -1445,6 +1503,38 @@ model CreatorApplication {
 
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+}
+
+model CreatorConversation {
+  id                 String           @id @default(cuid())
+  creatorUserId      String           @unique
+  creatorUser        User             @relation("CreatorChatUser", fields: [creatorUserId], references: [id], onDelete: Cascade)
+  createdByAdminId   String?
+  adminUser          User?            @relation("AdminChatCreator", fields: [createdByAdminId], references: [id], onDelete: SetNull)
+  lastMessageText    String?          @db.Text
+  lastMessageAt      DateTime         @default(now())
+  unreadAdminCount   Int              @default(0)
+  unreadCreatorCount Int              @default(0)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  messages           CreatorMessage[]
+
+  @@index([creatorUserId])
+  @@index([lastMessageAt])
+}
+
+model CreatorMessage {
+  id             String              @id @default(cuid())
+  conversationId String
+  conversation   CreatorConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId       String
+  senderRole     String              // "admin" | "creator"
+  message        String              @db.Text
+  isRead         Boolean             @default(false)
+  createdAt      DateTime            @default(now())
+
+  @@index([conversationId])
+  @@index([createdAt])
 }
 
 model Highlight {

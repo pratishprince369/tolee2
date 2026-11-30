@@ -1,76 +1,79 @@
-import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { generateWooCommerceKeys } from '@/lib/woocommerce';
-import { writeLimiter, getClientIp } from '@/lib/rate-limit';
-import crypto from 'crypto';
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { generateConsumerKey, generateConsumerSecret, hashSecret } from "@/lib/woocommerce";
 
-export async function POST(req: Request) {
+export const dynamic = "force-dynamic";
+
+export async function POST(req: NextRequest) {
   try {
-    const ip = getClientIp();
-    if (writeLimiter.isRateLimited(ip)) {
-      return NextResponse.json({ success: false, error: 'Too many requests. Please wait.' }, { status: 429 });
-    }
-
     const body = await req.json();
-    const { app_name, user_id, return_url, callback_url, scope } = body;
+    const appName = String(body.app_name || "Bhunel");
+    const scope = String(body.scope || "read_write");
+    const userId = String(body.user_id || "");
+    const returnUrl = String(body.return_url || "");
+    const callbackUrl = String(body.callback_url || "");
 
-    const { consumerKey, consumerSecret, keyId } = generateWooCommerceKeys();
-    const integrationId = 'wc_' + crypto.randomUUID();
-
-    // 1. Save in Database using secure parameterized template tag
-    try {
-      await (prisma as any).$executeRaw`
-        INSERT INTO "WooCommerceIntegration" (id, "consumerKey", "consumerSecret", "appName", "userId", permissions, "callbackUrl")
-        VALUES (${integrationId}, ${consumerKey}, ${consumerSecret}, ${app_name || 'Bhunel'}, ${String(user_id || '')}, ${scope || 'read_write'}, ${callbackUrl || ''});
-      `;
-    } catch (dbErr) {
-      console.error('Failed to save WooCommerceIntegration in DB:', dbErr);
+    if (!userId) {
+      return Response.json({ message: "user_id is required" }, { status: 400 });
+    }
+    if (!callbackUrl) {
+      return Response.json({ message: "callback_url is required — Bhunel must send it" }, { status: 400 });
     }
 
-    // 2. Post keys to Bhunel callback_url if provided
-    let callbackSuccess = false;
-    if (callback_url && callback_url.startsWith('http')) {
-      try {
-        const payload = {
-          key_id: keyId,
-          user_id: user_id || '1',
+    // 1. Generate standard WooCommerce keys
+    const consumerKey = generateConsumerKey();
+    const consumerSecret = generateConsumerSecret();
+    const keyId = String(Date.now()); // unique id for this key
+
+    // 2. Save safely — store ONLY the hash of the secret
+    await prisma.wooCommerceIntegration.create({
+      data: {
+        appName,
+        scope,
+        bhunelUserId: userId,
+        consumerKey,
+        consumerSecretHash: hashSecret(consumerSecret),
+        keyId,
+        returnUrl: returnUrl || null,
+        callbackUrl,
+      },
+    });
+
+    // 3. Callback to Bhunel (server-to-server). THIS is how Bhunel gets the keys.
+    // WooCommerce spec: POST JSON { consumer_key, consumer_secret, key_id, user_id }
+    let callbackOk = false;
+    try {
+      const cb = await fetch(callbackUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           consumer_key: consumerKey,
           consumer_secret: consumerSecret,
-          key_permissions: scope || 'read_write'
-        };
-
-        const cbRes = await fetch(callback_url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': 'WooCommerce/8.5.0 (Tolee Store)'
-          },
-          body: JSON.stringify(payload)
-        });
-
-        callbackSuccess = cbRes.ok;
-      } catch (cbErr) {
-        console.warn('Callback POST failed:', cbErr);
+          key_id: keyId,
+          user_id: userId,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      callbackOk = cb.ok;
+      if (!cb.ok) {
+        const t = await cb.text().catch(() => "");
+        console.error("Bhunel callback failed:", cb.status, t.slice(0, 500));
       }
+    } catch (e) {
+      console.error("Bhunel callback error:", e);
     }
 
-    // Build return redirect URL with success params
-    let redirectUrl = return_url || 'https://bhunel.com/reseller/woocommerce';
-    if (redirectUrl.includes('?')) {
-      redirectUrl += `&success=1&user_id=${encodeURIComponent(user_id || '')}`;
-    } else {
-      redirectUrl += `?success=1&user_id=${encodeURIComponent(user_id || '')}`;
+    if (!callbackOk) {
+      // Return key info so caller knows Tolee created it, even if Bhunel callback had networking issue
+      return Response.json(
+        { success: false, message: "Connected in Tolee DB, but Bhunel callback failed. Check callback_url is reachable from Tolee server.", key_id: keyId },
+        { status: 502 }
+      );
     }
 
-    return NextResponse.json({
-      success: true,
-      redirectUrl,
-      callbackSuccess,
-      consumerKey,
-      consumerSecret
-    });
-  } catch (err: any) {
-    console.error('wc-auth approve error:', err);
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    return Response.json({ success: true, return_url: returnUrl, user_id: userId, key_id: keyId });
+  } catch (e: any) {
+    console.error("wc-auth approve error:", e);
+    return Response.json({ message: e?.message || "Approve failed" }, { status: 500 });
   }
 }

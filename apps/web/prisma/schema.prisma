@@ -578,7 +578,28 @@ model Listing {
   shopId           String?
   shop             WorldProject? @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
+  // Reselling & Dropshipping integration fields
+  source           String   @default("user") // "user" | "bhunel"
+  bhunelProductId  String?  @unique
+  bhunelSku        String?
+  regularPrice     Float?
+
   tolees           ListingTolee[]
+}
+
+model WooCommerceIntegration {
+  id                 String   @id @default(cuid())
+  appName            String   // e.g. "Bhunel"
+  scope              String   @default("read_write")
+  bhunelUserId       String   // user_id Bhunel sends in the authorize URL
+  consumerKey        String   @unique // ck_ + 40 hex chars, stored plain (it is the identifier)
+  consumerSecretHash String   // sha256(consumer_secret) — NEVER store the plain secret
+  keyId              String   @unique // numeric-ish id Bhunel expects in the callback, e.g. "1"
+  returnUrl          String?
+  callbackUrl        String?
+  createdAt          DateTime @default(now())
+
+  @@index([consumerKey])
 }
 
 model ListingTolee {
