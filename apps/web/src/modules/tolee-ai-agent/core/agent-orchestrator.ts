@@ -44,6 +44,7 @@ export class AgentOrchestrator {
     toolData?: any;
     approvalRequired?: boolean;
     approvalPayload?: any;
+    browserSession?: any;
     specialistId?: SpecialistId;
   }> {
     const { userMessage, conversationHistory = [], context, specialistId } = options;

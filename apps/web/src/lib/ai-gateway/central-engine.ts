@@ -761,6 +761,8 @@ export class CentralAIEngine {
       };
     }
 
+    const rawLower = rawMessage.trim().toLowerCase();
+
     // 🧠 2. Autonomous Multi-Step ReAct Agent Loop (Phase 2, 3 & 4)
     if (options.userId && (
       rawLower.includes('search') ||
@@ -827,8 +829,6 @@ export class CentralAIEngine {
     }
 
     // 🌐 2b. Real Live Browser Operator & Portal Automation (Section 3, 4, 5 & 6)
-    const rawLower = rawMessage.trim().toLowerCase();
-
     const KNOWN_PORTALS: Record<string, { domain: string; url: string; title: string }> = {
       bookmyshow: { domain: 'in.bookmyshow.com', url: 'https://in.bookmyshow.com', title: 'BookMyShow' },
       bms: { domain: 'in.bookmyshow.com', url: 'https://in.bookmyshow.com', title: 'BookMyShow' },

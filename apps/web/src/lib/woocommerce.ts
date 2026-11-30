@@ -59,6 +59,42 @@ export function wcError(code: string, message: string, status: number) {
 export const WC_VERSION = "8.5.2";
 export const WP_VERSION = "6.5.3";
 
+export function formatListingAsWooCommerce(l: any) {
+  let images: any[] = [];
+  if (Array.isArray(l.images)) {
+    images = l.images;
+  } else if (typeof l.images === "string") {
+    images = l.images.split(",").filter(Boolean).map((src: string, i: number) => ({
+      id: i + 1,
+      src: src.trim(),
+      alt: l.title || "",
+    }));
+  }
+
+  return {
+    id: l.id,
+    name: l.title,
+    slug: (l.title || "product").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""),
+    permalink: `https://tolee.in/marketplace/listing/${l.id}`,
+    date_created: l.createdAt?.toISOString?.() || new Date().toISOString(),
+    date_modified: l.updatedAt?.toISOString?.() || new Date().toISOString(),
+    type: "simple",
+    status: "publish",
+    featured: false,
+    catalog_visibility: "visible",
+    description: l.description || "",
+    short_description: l.shortDescription || l.description || "",
+    sku: l.bhunelSku || l.bhunelProductId || "",
+    price: String(l.price || ""),
+    regular_price: String(l.regularPrice || l.price || ""),
+    sale_price: "",
+    manage_stock: false,
+    stock_status: "instock",
+    categories: [{ id: 1, name: l.category || "General", slug: (l.category || "general").toLowerCase() }],
+    images,
+  };
+}
+
 /**
  * Default Seller ID for Tolee Marketplace relation
  */
