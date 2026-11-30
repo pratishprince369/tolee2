@@ -7,7 +7,7 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "next lint",
-    "postinstall": "prisma generate || true",
+    "postinstall": "node -e \"try { const fs=require('fs'),path=require('path'); const r=path.resolve('../..'); const rm=path.join(r,'node_modules'); const wm=path.resolve('node_modules'); if(!fs.existsSync(rm)&&fs.existsSync(wm)){fs.symlinkSync(wm,rm,'junction');} } catch(e){}\" && prisma generate || true",
     "cap:sync": "npx cap sync",
     "cap:open": "npx cap open android",
     "test:e2e": "playwright test"

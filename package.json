@@ -2,6 +2,10 @@
   "name": "tolee-monorepo",
   "version": "0.1.0",
   "private": true,
+  "bin": {
+    "prisma": "prisma.js",
+    "tsc": "tsc.js"
+  },
   "scripts": {
     "dev": "npm --prefix apps/web run dev",
     "build": "cd apps/web && npm install && npx prisma generate && npm run build",
