@@ -411,7 +411,7 @@ export default async function ReelsPage({ searchParams }: { searchParams: { vide
                 authorId: post.author.id,
                 authorIsPrivate: post.author.isPrivate || false,
                 visibility: post.visibility,
-                video: post.mediaUrls ? getStreamableVideoUrl(post.mediaUrls.split(/,(?=https?:\/\/)/)[0]) : '',
+                video: post.mediaUrls ? getStreamableVideoUrl(post.mediaUrls.split(/,(?=https?:\/\/)/).find((u: string) => /\.(mp4|mov|webm|m3u8|mkv)/i.test(u) || u.includes('/video/upload/')) || post.mediaUrls.split(/,(?=https?:\/\/)/)[0]) : '',
                 isYouTube,
                 youtubeId: ytId,
                 author: post.author.username,
@@ -695,7 +695,7 @@ export default async function ReelsPage({ searchParams }: { searchParams: { vide
           </ul>
         </div>
       </article>
-      <ReelsStream initialReels={dbReels} />
+      <ReelsStream key={searchParams?.videoId || 'direct'} initialReels={dbReels} />
     </>
   );
 }
