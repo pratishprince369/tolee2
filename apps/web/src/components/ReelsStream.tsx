@@ -151,9 +151,16 @@ function useActiveReelIndex(
     const slides = container.querySelectorAll('.reel-container');
     slides.forEach((s) => observer.observe(s));
 
+    // Re-observe virtualized slides swapped in as the user scrolls past the initial window
+    const mutationObserver = new MutationObserver(() => {
+      container.querySelectorAll('.reel-container').forEach((s) => observer.observe(s));
+    });
+    mutationObserver.observe(container, { childList: true });
+
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
       container.removeEventListener('scroll', handleScroll);
+      mutationObserver.disconnect();
       observer.disconnect();
     };
   }, [reelCount, containerRef, enabled]);
@@ -356,11 +363,8 @@ export function ReelsStream({ initialReels }: { initialReels: any[] }) {
 
   const isLoadingMore = useRef(false);
   const hasMoreRef = useRef(true);
-  const nextCursorRef = useRef<string | null>(
-    initialReels && initialReels.length > 0 && initialReels[initialReels.length - 1]?.id
-      ? (new Date(initialReels[initialReels.length - 1].createdAt || Date.now()).toISOString() + '_' + initialReels[initialReels.length - 1].id)
-      : null
-  );
+  // Start cursor null so shuffled initialReels don't skip newer DB reels; excludeIds prevents duplicates
+  const nextCursorRef = useRef<string | null>(null);
 
   // STEP 16: Active session deduplication tracking
   const sessionLoadedReelIds = useRef(new Set<string>());
@@ -830,23 +834,34 @@ export function ReelsStream({ initialReels }: { initialReels: any[] }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [mounted, isDesktop, desktopActiveIndex, itemsToRender.length, isAnyModalOpen, scrollToReel]);
 
+  const scrolledTargetVideoRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!mounted || itemsToRender.length === 0) return;
     const targetVideoId = searchParams?.get('videoId');
-    if (targetVideoId) {
-      const idx = itemsToRender.findIndex(item => item.type === 'reel' && item.data.id === targetVideoId);
-      if (idx !== -1) {
-        setTimeout(() => {
-          if (isDesktop) {
-            scrollToReel(desktopScrollRef, idx);
-          } else {
-            scrollToReel(mobileScrollRef, idx);
-          }
-          // NOTE: Do NOT call openCommentsModal here.
-          // Comments should only open when the user explicitly taps the comment button.
-        }, 800);
-      }
+    if (!targetVideoId || scrolledTargetVideoRef.current === targetVideoId) return;
+
+    const idx = itemsToRender.findIndex(item => item.type === 'reel' && item.data.id === targetVideoId);
+    if (idx === -1) return;
+
+    // Server already prepends targetVideoId at index 0; never hijack user scroll on subsequent renders
+    if (idx === 0) {
+      scrolledTargetVideoRef.current = targetVideoId;
+      return;
     }
+
+    const timer = setTimeout(() => {
+      scrolledTargetVideoRef.current = targetVideoId;
+      if (isDesktop) {
+        scrollToReel(desktopScrollRef, idx);
+      } else {
+        scrollToReel(mobileScrollRef, idx);
+      }
+      // NOTE: Do NOT call openCommentsModal here.
+      // Comments should only open when the user explicitly taps the comment button.
+    }, 150);
+
+    return () => clearTimeout(timer);
   }, [mounted, searchParams, itemsToRender, isDesktop, scrollToReel]);
 
   const [retriedUrls, setRetriedUrls] = useState<Record<string, number>>({});
@@ -1767,7 +1782,7 @@ const ReelSlide = memo(function ReelSlide({
   return (
     <div
       data-index={index}
-      className="reel-container w-full h-[100dvh] snap-start snap-always relative flex items-center justify-center overflow-hidden bg-black"
+      className={`reel-container w-full ${desktop ? 'h-full' : 'h-[100dvh]'} snap-start snap-always relative flex items-center justify-center overflow-hidden bg-black`}
       style={{ scrollSnapStop: 'always', scrollSnapAlign: 'start' }}
     >
       {/* ── Video Playback: YouTube Player vs Image Reel vs Native Tolee Video ── */}
@@ -2024,7 +2039,7 @@ const AdReelSlide = memo(function AdReelSlide({
   return (
     <div
       data-index={index}
-      className="reel-container w-full h-[100dvh] snap-start snap-always relative flex items-center justify-center overflow-hidden bg-[#0d0d0f]"
+      className={`reel-container w-full ${desktop ? 'h-full' : 'h-[100dvh]'} snap-start snap-always relative flex items-center justify-center overflow-hidden bg-[#0d0d0f]`}
       style={{ scrollSnapStop: 'always', scrollSnapAlign: 'start' }}
     >
       {/* ── Impression Tracker ── */}
