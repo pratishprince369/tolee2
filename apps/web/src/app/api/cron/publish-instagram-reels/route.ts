@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { publishInstagramReelsBatch } from '@/lib/apifyInstagramAutoPublisher';
+import { publishSocialScrapedReelsBatch } from '@/lib/apifyInstagramAutoPublisher';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +25,7 @@ async function handleBatchPublish(req: NextRequest) {
     const limitParam = parseInt(searchParams.get('limit') || '2', 10);
     const maxPerAccount = Math.min(Math.max(limitParam, 1), 5);
 
-    const result = await publishInstagramReelsBatch(maxPerAccount);
+    const result = await publishSocialScrapedReelsBatch(maxPerAccount, 5);
     return NextResponse.json(result);
   } catch (error: any) {
     console.error('[publish-instagram-reels Cron Error]:', error);

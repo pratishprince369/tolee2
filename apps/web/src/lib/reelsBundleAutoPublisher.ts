@@ -518,11 +518,12 @@ export async function compressAndOptimizeReelVideo(fileId: string, downloadUrl: 
 
 let isPublishingBatch = false;
 let lastBatchRunTime = 0;
+let lastSocialBatchRunTime = 0;
 
 /**
  * ⚡ Lazy Self-Healing Auto-Publisher
- * Auto-triggers Google Drive bundle ingest in background when users visit Reels.
- * Throttled to at most once per 20 minutes to keep fresh content continuously streaming.
+ * Auto-triggers Google Drive bundle ingest AND TikTok + Instagram scraping in background when users visit Reels.
+ * Throttled so Drive runs every 20 mins and TikTok/IG runs every 30 mins.
  */
 export function triggerBackgroundReelsPublisherIfNeeded(): void {
   const now = Date.now();
@@ -538,6 +539,13 @@ export function triggerBackgroundReelsPublisherIfNeeded(): void {
     try {
       console.log('[AutoPublisher] Auto-triggering background Reels batch from Google Drive bundles...');
       await publishDailyBundleReelsBatch(5);
+
+      if (process.env.APIFY_API_TOKEN && (Date.now() - lastSocialBatchRunTime >= 30 * 60 * 1000)) {
+        lastSocialBatchRunTime = Date.now();
+        console.log('[AutoPublisher] Auto-triggering TikTok + Instagram Reels batch via Apify...');
+        const { publishSocialScrapedReelsBatch } = await import('@/lib/apifyInstagramAutoPublisher');
+        await publishSocialScrapedReelsBatch(2, 2);
+      }
     } catch (err: any) {
       console.warn('[AutoPublisher] Background batch execution notice:', err?.message || err);
     } finally {

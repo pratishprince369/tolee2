@@ -3,64 +3,105 @@ import { POSTING_ACCOUNTS, compressAndOptimizeReelVideo } from '@/lib/reelsBundl
 
 const APIFY_TOKEN = process.env.APIFY_API_TOKEN || '';
 
+// Actors from https://github.com/cporter202/tiktok-instagram-scraping-apis
+const INSTAGRAM_ACTOR = 'apify~instagram-scraper';
+const TIKTOK_ACTOR = 'clockworks~free-tiktok-scraper';
+
 /**
- * 5 Thematic Instagram Hashtag/Explore targets tailored to the 5 automated Tolee accounts
+ * Thematic Instagram & TikTok scraping targets for the 5 automated Tolee accounts
  */
-export const INSTAGRAM_ACCOUNT_TARGETS: Record<string, string[]> = {
-  // 1. vadapavwaledada@gmail.com (@vsdapav) -> Animation & Comedy
-  'vadapavwaledada@gmail.com': [
-    'https://www.instagram.com/cartoonnetworkofficial/reels/',
-    'https://www.instagram.com/animation_reels/reels/',
-    'https://www.instagram.com/explore/tags/animationreels/'
-  ],
-  // 2. loktimes369@gmail.com (@suman_kumar) -> Movies & Cinema
-  'loktimes369@gmail.com': [
-    'https://www.instagram.com/filmfare/reels/',
-    'https://www.instagram.com/cinema.magic/reels/',
-    'https://www.instagram.com/explore/tags/movieclips/'
-  ],
-  // 3. adsvidia369@gmail.com (@adsvia) -> AI & Technology
-  'adsvidia369@gmail.com': [
-    'https://www.instagram.com/techinsider/reels/',
-    'https://www.instagram.com/gadgets360/reels/',
-    'https://www.instagram.com/explore/tags/aitechnology/'
-  ],
-  // 4. updatesontimes@gmail.com (@updatesontimes) -> Motivation & Finance
-  'updatesontimes@gmail.com': [
-    'https://www.instagram.com/thegoodquote/reels/',
-    'https://www.instagram.com/mindset.therapy/reels/',
-    'https://www.instagram.com/explore/tags/motivationreels/'
-  ],
-  // 5. rinkugupta90282@gmail.com (@rinku_sharma) -> Lifestyle & Travel
-  'rinkugupta90282@gmail.com': [
-    'https://www.instagram.com/beautifuldestinations/reels/',
-    'https://www.instagram.com/voyaged/reels/',
-    'https://www.instagram.com/explore/tags/travelreels/'
-  ]
+export const SOCIAL_ACCOUNT_TARGETS: Record<string, { instagram: string[]; tiktokHashtags: string[] }> = {
+  // 1. loktimes369@gmail.com (@suman_kumar) -> Movies & Cinema
+  'loktimes369@gmail.com': {
+    instagram: [
+      'https://www.instagram.com/explore/tags/movieclips/',
+      'https://www.instagram.com/explore/tags/bollywoodreels/',
+      'https://www.instagram.com/filmfare/reels/'
+    ],
+    tiktokHashtags: ['movieclips', 'cinema', 'bollywood']
+  },
+  // 2. adsvidia369@gmail.com (@adsvia) -> Cricket, Sports & AI/Tech
+  'adsvidia369@gmail.com': {
+    instagram: [
+      'https://www.instagram.com/explore/tags/cricketreels/',
+      'https://www.instagram.com/explore/tags/cricketlovers/',
+      'https://www.instagram.com/explore/tags/aitechnology/'
+    ],
+    tiktokHashtags: ['cricket', 'indiancricket', 'tech']
+  },
+  // 3. vadapavwaledada@gmail.com (@vsdapav) -> Satisfying, Art & Animation
+  'vadapavwaledada@gmail.com': {
+    instagram: [
+      'https://www.instagram.com/explore/tags/satisfyingvideos/',
+      'https://www.instagram.com/explore/tags/artreels/',
+      'https://www.instagram.com/explore/tags/animationreels/'
+    ],
+    tiktokHashtags: ['satisfying', 'oddlysatisfying', 'art']
+  },
+  // 4. updatesontimes@gmail.com (@updatesontimes) -> Business, Space & Motivation
+  'updatesontimes@gmail.com': {
+    instagram: [
+      'https://www.instagram.com/explore/tags/businessreels/',
+      'https://www.instagram.com/explore/tags/spacereels/',
+      'https://www.instagram.com/explore/tags/motivationreels/'
+    ],
+    tiktokHashtags: ['business', 'entrepreneur', 'space']
+  },
+  // 5. rinkugupta90282@gmail.com (@rinku_sharma) -> Gym, Fitness & Lifestyle
+  'rinkugupta90282@gmail.com': {
+    instagram: [
+      'https://www.instagram.com/explore/tags/gymreels/',
+      'https://www.instagram.com/explore/tags/fitnessmotivation/',
+      'https://www.instagram.com/explore/tags/travelreels/'
+    ],
+    tiktokHashtags: ['gym', 'fitness', 'workout']
+  }
 };
+
+export const INSTAGRAM_ACCOUNT_TARGETS: Record<string, string[]> = Object.fromEntries(
+  Object.entries(SOCIAL_ACCOUNT_TARGETS).map(([k, v]) => [k, v.instagram])
+);
 
 export interface ScrapedReelVideoItem {
   shortCode: string;
+  platform: 'instagram' | 'tiktok';
   videoUrl: string;
   posterUrl: string;
   caption: string;
 }
 
+function formatScrapedCaption(raw: string, fallbackLabel: string): string {
+  const cleaned = (raw || '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/[#@][\w.-]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleaned.length < 5) {
+    return `${fallbackLabel} #viral #reels #tolee`;
+  }
+  return `${cleaned.slice(0, 150)} #viral #reels #tolee`;
+}
+
 /**
- * Scrapes public Instagram videos/reels via Apify synchronously
+ * Scrapes public Instagram videos/reels via Apify actor (apify~instagram-scraper)
  */
 export async function scrapeInstagramVideosViaApify(
   targetUrls: string[],
-  limit = 5
+  limit = 4
 ): Promise<ScrapedReelVideoItem[]> {
-  const apiUrl = `https://api.apify.com/v2/actors/apify~instagram-scraper/run-sync-get-dataset-items?token=${APIFY_TOKEN}&timeout=50`;
+  if (!APIFY_TOKEN || targetUrls.length === 0) return [];
+  const apiUrl = `https://api.apify.com/v2/acts/${INSTAGRAM_ACTOR}/run-sync-get-dataset-items?token=${APIFY_TOKEN}&timeout=50`;
+
+  // Pick 1 rotating URL per run to keep Apify sync execution fast and avoid timeouts
+  const pickedUrl = targetUrls[Math.floor(Math.random() * targetUrls.length)];
 
   try {
     const res = await fetch(apiUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        directUrls: targetUrls,
+        directUrls: [pickedUrl],
         resultsType: 'posts',
         resultsLimit: limit
       }),
@@ -82,22 +123,12 @@ export async function scrapeInstagramVideosViaApify(
       const code = item.shortCode || item.id;
 
       if (rawVideo && code) {
-        let cleanCaption = (item.caption || '')
-          .replace(/https?:\/\/\S+/gi, '')
-          .replace(/[#@][\w.-]+/g, '')
-          .trim();
-
-        if (cleanCaption.length < 5) {
-          cleanCaption = 'Trending Instagram Reel #viral #reels #tolee';
-        } else {
-          cleanCaption = `${cleanCaption.slice(0, 150)} #viral #reels #tolee`;
-        }
-
         videos.push({
           shortCode: `ig_${code}`,
+          platform: 'instagram',
           videoUrl: rawVideo,
           posterUrl: item.displayUrl || '',
-          caption: cleanCaption
+          caption: formatScrapedCaption(item.caption || '', 'Trending Instagram Reel')
         });
       }
     }
@@ -110,17 +141,87 @@ export async function scrapeInstagramVideosViaApify(
 }
 
 /**
- * Automatically scrapes, compresses, and posts Instagram Reels for the 5 automated accounts
+ * Scrapes public TikTok videos via Apify actor (clockworks~free-tiktok-scraper)
+ * from the tiktok-instagram-scraping-apis catalog
  */
-export async function publishInstagramReelsBatch(maxPerAccount = 2): Promise<{
+export async function scrapeTikTokVideosViaApify(
+  hashtags: string[],
+  limit = 3
+): Promise<ScrapedReelVideoItem[]> {
+  if (!APIFY_TOKEN || hashtags.length === 0) return [];
+  const apiUrl = `https://api.apify.com/v2/acts/${TIKTOK_ACTOR}/run-sync-get-dataset-items?token=${APIFY_TOKEN}&timeout=50`;
+
+  const pickedTag = hashtags[Math.floor(Math.random() * hashtags.length)];
+
+  try {
+    const res = await fetch(apiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        hashtags: [pickedTag],
+        resultsPerPage: limit,
+        shouldDownloadVideos: true
+      }),
+      signal: AbortSignal.timeout(55000)
+    });
+
+    if (!res.ok) {
+      console.warn(`[Apify TikTok Scraper] API returned status ${res.status}`);
+      return [];
+    }
+
+    const data = await res.json();
+    if (!Array.isArray(data)) return [];
+
+    const videos: ScrapedReelVideoItem[] = [];
+
+    for (const item of data) {
+      if (item.isSlideshow || item.isAd) continue;
+      const rawVideo = item.mediaUrls?.[0] || item.videoMeta?.downloadAddr;
+      const code = item.id;
+
+      if (rawVideo && code) {
+        videos.push({
+          shortCode: `tt_${code}`,
+          platform: 'tiktok',
+          videoUrl: rawVideo,
+          posterUrl: item.videoMeta?.coverUrl || item.videoMeta?.originalCoverUrl || '',
+          caption: formatScrapedCaption(item.text || '', `Trending #${pickedTag} Reel`)
+        });
+      }
+    }
+
+    return videos;
+  } catch (err: any) {
+    console.error('[Apify TikTok Scraper Notice]:', err.message || err);
+    return [];
+  }
+}
+
+/**
+ * Automatically scrapes TikTok + Instagram videos via Apify, compresses to Cloudinary CDN,
+ * and posts across the 5 automated accounts alongside Google Drive bundle reels.
+ */
+export async function publishSocialScrapedReelsBatch(
+  maxPerAccount = 2,
+  maxAccountsPerRun = 2
+): Promise<{
   success: boolean;
   count: number;
   logs: string[];
 }> {
   const logs: string[] = [];
-  logs.push(`[Apify Instagram Engine] Starting batch at ${new Date().toISOString()}...`);
+  logs.push(`[Apify TikTok + IG Engine] Starting batch at ${new Date().toISOString()}...`);
+
+  if (!APIFY_TOKEN) {
+    logs.push('Skipped: APIFY_API_TOKEN is not configured.');
+    return { success: false, count: 0, logs };
+  }
 
   try {
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const DAILY_SOCIAL_CAP = 4; // Up to 4 TikTok/IG reels per account/day (alongside 10 Google Drive reels/day)
+
     const emails = POSTING_ACCOUNTS.map(a => a.email);
     const dbUsers = await prisma.user.findMany({
       where: { email: { in: emails } },
@@ -136,6 +237,36 @@ export async function publishInstagramReelsBatch(maxPerAccount = 2): Promise<{
     dbUsers.forEach((u: any) => userMap.set(u.email, u));
 
     const defaultTolee = await prisma.tolee.findFirst({ select: { id: true } });
+
+    // Check 24h social scraped quota per account
+    const social24hCounts = new Map<string, number>();
+    for (const acc of POSTING_ACCOUNTS) {
+      const u = userMap.get(acc.email);
+      if (!u) continue;
+      const count = await prisma.post.count({
+        where: {
+          authorId: u.id,
+          postType: 'reel',
+          createdAt: { gte: oneDayAgo },
+          OR: [
+            { mediaPublicIds: { startsWith: 'ig_' } },
+            { mediaPublicIds: { startsWith: 'tt_' } }
+          ]
+        }
+      });
+      social24hCounts.set(acc.email, count);
+    }
+
+    // Balance across the 5 accounts by prioritizing accounts with fewest social reels in the last 24h
+    const eligibleAccounts = POSTING_ACCOUNTS
+      .filter(acc => userMap.has(acc.email) && (social24hCounts.get(acc.email) || 0) < DAILY_SOCIAL_CAP)
+      .sort((a, b) => (social24hCounts.get(a.email) || 0) - (social24hCounts.get(b.email) || 0))
+      .slice(0, maxAccountsPerRun);
+
+    if (eligibleAccounts.length === 0) {
+      logs.push(`All 5 accounts have reached their daily cap of ${DAILY_SOCIAL_CAP} TikTok/IG reels/day.`);
+      return { success: true, count: 0, logs };
+    }
 
     // 30-day deduplication window
     const recentPosts = await prisma.post.findMany({
@@ -155,17 +286,27 @@ export async function publishInstagramReelsBatch(maxPerAccount = 2): Promise<{
 
     let totalPublished = 0;
 
-    for (const acc of POSTING_ACCOUNTS) {
+    for (const acc of eligibleAccounts) {
       const u = userMap.get(acc.email);
-      if (!u) continue;
+      const targets = SOCIAL_ACCOUNT_TARGETS[acc.email];
+      if (!u || !targets) continue;
 
-      const targetUrls = INSTAGRAM_ACCOUNT_TARGETS[acc.email] || [];
-      if (targetUrls.length === 0) continue;
+      logs.push(`Scraping TikTok & Instagram for @${u.username} (${acc.preferredCategory})...`);
 
-      logs.push(`Fetching Instagram reels for @${u.username} (${acc.preferredCategory})...`);
-      const scrapedItems = await scrapeInstagramVideosViaApify(targetUrls, 6);
+      const [tiktokItems, instagramItems] = await Promise.all([
+        scrapeTikTokVideosViaApify(targets.tiktokHashtags, 3),
+        scrapeInstagramVideosViaApify(targets.instagram, 4)
+      ]);
 
-      const freshItems = scrapedItems.filter(i => !usedCodes.has(i.shortCode));
+      // Interleave TikTok and Instagram items so both platforms get published
+      const combined: ScrapedReelVideoItem[] = [];
+      const maxLen = Math.max(tiktokItems.length, instagramItems.length);
+      for (let i = 0; i < maxLen; i++) {
+        if (i < tiktokItems.length) combined.push(tiktokItems[i]);
+        if (i < instagramItems.length) combined.push(instagramItems[i]);
+      }
+
+      const freshItems = combined.filter(i => !usedCodes.has(i.shortCode));
       let accountPublished = 0;
 
       for (const item of freshItems) {
@@ -173,10 +314,16 @@ export async function publishInstagramReelsBatch(maxPerAccount = 2): Promise<{
 
         usedCodes.add(item.shortCode);
 
-        // Step 20: Compress and optimize raw Instagram video via Cloudinary CDN for instant loading
+        // Compress and persist video on Cloudinary CDN (never fall back to Google Drive proxy for TikTok/IG)
         const optimized = await compressAndOptimizeReelVideo(item.shortCode, item.videoUrl);
+        if (optimized.resourceType !== 'cloudinary') {
+          logs.push(`Skipping ${item.shortCode}: Cloudinary upload unavailable.`);
+          continue;
+        }
+
         const poster = optimized.posterUrl || item.posterUrl;
         const mediaUrls = `${optimized.videoUrl},${poster}`;
+        const postTimestamp = new Date();
 
         const created = await prisma.post.create({
           data: {
@@ -185,26 +332,43 @@ export async function publishInstagramReelsBatch(maxPerAccount = 2): Promise<{
             mediaUrls,
             mediaTypes: 'video',
             mediaPublicIds: item.shortCode,
-            mediaResourceTypes: optimized.resourceType,
+            mediaResourceTypes: 'cloudinary',
             status: 'published',
             visibility: 'public',
             authorId: u.id,
             isSimulation: true,
-            tolees: defaultTolee ? { create: [{ toleeId: defaultTolee.id }] } : undefined
+            createdAt: postTimestamp,
+            tolees: defaultTolee ? { create: [{ toleeId: defaultTolee.id }] } : undefined,
+            sourceValidation: {
+              create: {
+                sourceType: 'cloudinary',
+                sourceFileId: item.shortCode,
+                sourceUrl: optimized.videoUrl,
+                validationStatus: 'READY',
+                lastValidatedAt: postTimestamp,
+                lastPlaybackSuccessAt: postTimestamp,
+                consecutiveFailureCount: 0,
+                publishedAt: postTimestamp,
+              }
+            }
           },
           select: { id: true }
         });
 
         accountPublished++;
         totalPublished++;
-        logs.push(`Published [${acc.preferredCategory}] reel for @${u.username} -> ${created.id}`);
+        logs.push(`Published [${item.platform}/${acc.preferredCategory}] reel for @${u.username} -> ${created.id}`);
       }
     }
 
-    logs.push(`Apify Instagram batch complete. Successfully posted ${totalPublished} compressed Reels.`);
+    logs.push(`Apify TikTok + IG batch complete. Successfully posted ${totalPublished} compressed Reels.`);
     return { success: true, count: totalPublished, logs };
   } catch (err: any) {
-    logs.push(`[Fatal Error] publishInstagramReelsBatch failed: ${err.message}`);
+    logs.push(`[Fatal Error] publishSocialScrapedReelsBatch failed: ${err.message}`);
     return { success: false, count: 0, logs };
   }
+}
+
+export async function publishInstagramReelsBatch(maxPerAccount = 2) {
+  return publishSocialScrapedReelsBatch(maxPerAccount, 5);
 }
