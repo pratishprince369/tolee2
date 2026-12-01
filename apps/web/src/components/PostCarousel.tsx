@@ -237,6 +237,11 @@ function CarouselVideo({ src, isActive, shouldLoad, postId }: CarouselVideoProps
         </div>
       )}
 
+      <div className="absolute bottom-4 left-4 px-2.5 py-1 bg-black/60 hover:bg-black/80 text-white text-[11px] font-semibold rounded-full backdrop-blur-md z-20 pointer-events-none flex items-center gap-1 shadow-md">
+        <Play className="w-3 h-3 fill-current" />
+        <span>Watch full reel</span>
+      </div>
+
       <button
         onClick={toggleMute}
         className="absolute bottom-4 right-4 p-2 bg-black/60 hover:bg-black/80 text-white rounded-full backdrop-blur-md z-20 active:scale-90 transition-transform shadow-md"
@@ -304,8 +309,16 @@ export function PostCarousel({ mediaUrls, mediaTypes, postId, reelAudio }: PostC
 
   const urls = mediaUrls ? mediaUrls.split(/,(?=(?:https?:\/\/|blob:))/i).map(url => url.trim()).filter(Boolean) : [];
   const rawTypes = mediaTypes ? mediaTypes.split(',').map(t => t.trim().toLowerCase()) : [];
-  
-  const allParsed = urls.map((url, idx) => ({
+
+  // Reel posts store "videoUrl,posterUrl" with mediaTypes="video" — skip the trailing poster image from carousel slides
+  const filteredUrls = urls.filter((url, idx) => !(
+    rawTypes.length === 1 &&
+    rawTypes[0] === 'video' &&
+    idx > 0 &&
+    /\.(jpg|jpeg|png|webp)(\?.*)?$/i.test(url)
+  ));
+
+  const allParsed = filteredUrls.map((url, idx) => ({
     url,
     type: rawTypes[idx] || (url.includes('.mp4') || url.includes('video') ? 'video' : (url.match(/\.(mp3|wav|ogg|m4a|aac)(\?.*)?$/i) ? 'audio' : 'image'))
   }));

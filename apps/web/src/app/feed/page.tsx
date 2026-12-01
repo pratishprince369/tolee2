@@ -12,6 +12,8 @@ import { redirect } from 'next/navigation';
 
 import { publishDailyNewsBatch } from '@/lib/newsAutoPublisher';
 import { publishYouTubeVideosBatch } from '@/lib/youtubeAutoPublisher';
+import { triggerBackgroundReelsPublisherIfNeeded } from '@/lib/reelsBundleAutoPublisher';
+import { getSimulatedEngagement } from '@/lib/simulation';
 
 import type { Metadata } from 'next';
 
@@ -35,6 +37,9 @@ export default async function GlobalFeedPage() {
   }
   
   const currentUserId = (session?.user as any)?.id;
+
+  // ⚡ Keep fresh Google Drive + TikTok + Instagram reels synced in background (throttled)
+  triggerBackgroundReelsPublisherIfNeeded();
 
   // 🛡️ Bandwidth Safeguard: Auto-publish fresh news & videos in background (non-blocking)
   void (async () => {
@@ -72,11 +77,74 @@ export default async function GlobalFeedPage() {
       return [];
     });
 
-    const [res, aiPosts] = await Promise.all([getPosts({ limit: 50 }), aiPostsPromise]);
+    const socialReelsPromise = prisma.post.findMany({
+      where: {
+        isArchived: false,
+        status: 'published',
+        visibility: 'public',
+        postType: 'reel',
+        mediaUrls: { not: null },
+        OR: [
+          { mediaPublicIds: { startsWith: 'tt_' } },
+          { mediaPublicIds: { startsWith: 'ig_' } },
+          { mediaResourceTypes: 'cloudinary', isSimulation: true },
+        ],
+        AND: [
+          {
+            OR: [
+              { sourceValidation: null },
+              { sourceValidation: { validationStatus: 'READY' } },
+            ],
+          },
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 15,
+      select: {
+        id: true, caption: true, postType: true, mediaUrls: true, mediaTypes: true,
+        visibility: true, createdAt: true, isAnonymous: true, location: true, subLocation: true,
+        isSimulation: true, viralCount: true, getItDownCount: true,
+        author: { select: { id: true, name: true, username: true, avatar: true, isPrivate: true } },
+        tolees: { select: { tolee: { select: { name: true, slug: true, ownerId: true } } } },
+        likes: currentUserId ? { where: { userId: currentUserId }, select: { userId: true } } : false,
+        savedBy: currentUserId ? { where: { userId: currentUserId }, select: { userId: true } } : false,
+        reposts: { orderBy: { createdAt: 'desc' }, take: 1, select: { userId: true, user: { select: { id: true, name: true, username: true, avatar: true } } } },
+        _count: { select: { likes: true, comments: true, views: true, reposts: true } },
+      }
+    }).catch((err) => {
+      console.error("Failed to load social reels for feed", err);
+      return [];
+    });
 
+    const [res, aiPosts, socialReels] = await Promise.all([
+      getPosts({ limit: 50 }),
+      aiPostsPromise,
+      socialReelsPromise,
+    ]);
+
+    const mainPosts = res?.success && res.posts ? res.posts : [];
+    const seenMainIds = new Set(mainPosts.map((p: any) => p.id));
+    const uniqueSocialReels = (socialReels || [])
+      .filter((r: any) => !seenMainIds.has(r.id))
+      .map((r: any) => {
+        const eng = getSimulatedEngagement(r.id);
+        return {
+          ...r,
+          _isSocialReel: true,
+          _count: {
+            likes: Math.max(r._count?.likes || 0, eng.likes),
+            comments: Math.max(r._count?.comments || 0, eng.comments),
+            reposts: Math.max(r._count?.reposts || 0, eng.shares),
+            views: Math.max(r._count?.views || 0, eng.views),
+          },
+        };
+      });
+
+    const combinedMainAndReels = [...mainPosts, ...uniqueSocialReels];
     let distributionStatsMap = new Map<string, any>();
-    if (res?.success && res.posts) {
-      const authorIds = res.posts.map((p: any) => p.author?.id).filter(Boolean);
+
+    if (combinedMainAndReels.length > 0) {
+      const authorIds = Array.from(new Set(combinedMainAndReels.map((p: any) => p.author?.id).filter(Boolean)));
 
       // Query follow statuses of these authors for the current user
       let followedAuthorIds: string[] = [];
@@ -94,12 +162,12 @@ export default async function GlobalFeedPage() {
       }
 
       const allPostIds = [
-        ...res.posts.map((p: any) => p.id),
+        ...combinedMainAndReels.map((p: any) => p.id),
         ...((aiPosts as any[]) || []).map((p: any) => p.id),
       ];
       distributionStatsMap = await batchGetPostDistributionStats(allPostIds, currentUserId);
 
-      dbPosts = res.posts.map((post: any) => {
+      dbPosts = combinedMainAndReels.map((post: any) => {
         const dStats = distributionStatsMap.get(post.id);
         const viralCount = post.viralCount ?? dStats?.viral_count ?? 0;
         const getItDownCount = post.getItDownCount ?? dStats?.get_it_down_count ?? 0;
@@ -176,6 +244,7 @@ export default async function GlobalFeedPage() {
           reelAudio: post.reelAudio || null,
           createdAt: post.createdAt,
           isSimulation: post.isSimulation || false,
+          _isSocialReel: Boolean(post._isSocialReel || post.postType === 'reel'),
         };
       });
     }
@@ -238,23 +307,46 @@ export default async function GlobalFeedPage() {
       };
     });
 
-    // Merge and sort: User's own posts FIRST -> Real community posts -> Chronological
-    dbPosts = [...dbPosts, ...aiPostsMapped].sort((a, b) => {
-      const isMineA = Boolean(currentUserId && a.authorId === currentUserId);
-      const isMineB = Boolean(currentUserId && b.authorId === currentUserId);
-      if (isMineA && !isMineB) return -1;
-      if (!isMineA && isMineB) return 1;
+    // Separate user's own posts, social/scraped reels, real community posts, and AI posts
+    const sortByDateDesc = (a: any, b: any) =>
+      (b.createdAt ? new Date(b.createdAt).getTime() : 0) -
+      (a.createdAt ? new Date(a.createdAt).getTime() : 0);
 
-      // Real user community posts have priority over external AI news articles
-      const isRealUserA = !a._isAIPost && !a.isSimulation;
-      const isRealUserB = !b._isAIPost && !b.isSimulation;
-      if (isRealUserA && !isRealUserB) return -1;
-      if (!isRealUserA && isRealUserB) return 1;
+    const allMerged = [...dbPosts, ...aiPostsMapped];
+    const myPosts = allMerged
+      .filter((p) => Boolean(currentUserId && p.authorId === currentUserId))
+      .sort(sortByDateDesc);
+    const myPostIds = new Set(myPosts.map((p) => p.id));
 
-      const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return timeB - timeA;
-    });
+    const socialReelFeed = allMerged
+      .filter((p) => !myPostIds.has(p.id) && p._isSocialReel && p.video)
+      .sort(sortByDateDesc);
+    const socialReelIds = new Set(socialReelFeed.map((p) => p.id));
+
+    const otherPosts = allMerged
+      .filter((p) => !myPostIds.has(p.id) && !socialReelIds.has(p.id))
+      .sort((a, b) => {
+        const isRealUserA = !a._isAIPost && !a.isSimulation;
+        const isRealUserB = !b._isAIPost && !b.isSimulation;
+        if (isRealUserA && !isRealUserB) return -1;
+        if (!isRealUserA && isRealUserB) return 1;
+        return sortByDateDesc(a, b);
+      });
+
+    // Interleave TikTok/Instagram/Drive reels every 3 feed posts so they appear visibly right in the Feed
+    const interleavedOthers: any[] = [];
+    let reelIdx = 0;
+    for (let i = 0; i < otherPosts.length; i++) {
+      interleavedOthers.push(otherPosts[i]);
+      if ((i + 1) % 3 === 0 && reelIdx < socialReelFeed.length) {
+        interleavedOthers.push(socialReelFeed[reelIdx++]);
+      }
+    }
+    while (reelIdx < socialReelFeed.length) {
+      interleavedOthers.push(socialReelFeed[reelIdx++]);
+    }
+
+    dbPosts = [...myPosts, ...interleavedOthers];
   } catch (err) {
     console.error("Failed to load AI posts from tolee-1", err);
   }

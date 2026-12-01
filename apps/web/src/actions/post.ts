@@ -1017,8 +1017,9 @@ export async function getPosts(options?: { mediaType?: string; postType?: string
         const realPool = scoredCandidates.filter(c => !c.post.isSimulation).sort((a, b) => b.score - a.score).map(c => c.post);
         const simPool = scoredCandidates.filter(c => c.post.isSimulation).sort((a, b) => b.score - a.score).map(c => c.post);
 
-        // MIXING ALGORITHM: Real user content FIRST, backfilled by simulated content
-        const selectedReal = realPool.slice(0, targetSize);
+        // MIXING ALGORITHM: Prioritize real user posts while reserving up to 25% slots for simulated/scraped reels
+        const reservedSimSlots = Math.min(simPool.length, Math.floor(targetSize * 0.25));
+        const selectedReal = realPool.slice(0, Math.max(1, targetSize - reservedSimSlots));
         const remainingSlots = Math.max(0, targetSize - selectedReal.length);
         const selectedSim = simPool.slice(0, remainingSlots);
 
