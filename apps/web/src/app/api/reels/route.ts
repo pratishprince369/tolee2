@@ -5,6 +5,7 @@ import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { triggerBackgroundReelsPublisherIfNeeded } from '@/lib/reelsBundleAutoPublisher';
 import { isKnownUnplayable } from '@/lib/videoHealth';
+import { resolveUserGeoContext, isTextAllowedForGeo } from '@/lib/geoContent';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -85,9 +86,6 @@ function interleaveByAuthor(items: any[]): any[] {
 
 export async function GET(req: NextRequest) {
   const startTime = Date.now();
-  // Fire background publisher if needed (throttled) to ensure fresh Google Drive reels are continuously injected
-  triggerBackgroundReelsPublisherIfNeeded();
-
   const { searchParams } = new URL(req.url);
   const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '10', 10), 1), 30);
   const cursorParam = searchParams.get('cursor');
@@ -96,6 +94,10 @@ export async function GET(req: NextRequest) {
 
   const session = await getServerSession(authOptions);
   const currentUserId = (session?.user as any)?.id || searchParams.get('userId');
+  const userGeo = await resolveUserGeoContext(currentUserId);
+
+  // Fire background publisher if needed (throttled) to keep geo-matched Google Drive + TikTok/IG reels injected
+  triggerBackgroundReelsPublisherIfNeeded(userGeo.countryCode);
 
   try {
     // 1. Collect IDs already loaded on the client session to prevent same-session duplicate delivery
@@ -255,6 +257,7 @@ export async function GET(req: NextRequest) {
     for (const post of candidatePosts) {
       if (post.sourceValidation && post.sourceValidation.validationStatus !== 'READY') continue;
       if (isKnownUnplayable(post.mediaUrls)) continue;
+      if (!isTextAllowedForGeo(post.caption, userGeo, post.location)) continue;
       if (excludeIdSet.has(post.id)) continue;
 
       const fp = extractVideoFingerprint(post.mediaUrls);

@@ -1,10 +1,13 @@
 import { prismaAI as prisma } from '@/lib/prisma-ai'; // 🛡️ AI content goes to tolee-1 DB
 import { generateAINewsArticle } from '@/lib/aiNewsGenerator';
+import { getGeoProfile } from '@/lib/geoContent';
+
+export type NewsLanguageCode = string;
 
 export interface NewsAccountConfig {
   email: string;
   category: string;
-  language: 'hi' | 'mr' | 'en';
+  language: NewsLanguageCode;
   languageName: string;
   fallbackName: string;
 }
@@ -22,7 +25,7 @@ export interface NewsArticleItem {
   headline: string;
   image?: string;
   description?: string;
-  language: 'hi' | 'mr' | 'en';
+  language: NewsLanguageCode;
 }
 
 /**
@@ -103,19 +106,20 @@ async function fetchFinnhubStockNews(logs: string[]): Promise<NewsArticleItem[]>
 }
 
 /**
- * Fetch breaking news articles specifically targeted by language ('hi' | 'mr' | 'en')
+ * Fetch breaking news articles specifically targeted by language & country ('IN', 'CN', 'US', etc.)
  */
-async function fetchNewsForLanguage(lang: 'hi' | 'mr' | 'en', logs: string[]): Promise<NewsArticleItem[]> {
+async function fetchNewsForLanguage(lang: NewsLanguageCode, logs: string[], countryCode: string = 'IN'): Promise<NewsArticleItem[]> {
   const newsdataKey = process.env.NEWSDATA_API_KEY || "pub_080f52adf1114cc59f8201ad47eb64f8";
   const gnewsKey = process.env.GNEWS_API_KEY || "7c9cbcae5f8b01d649ab17e1a4528dc9";
   const newsApiKey = process.env.NEWS_API_KEY || "bd92a188805e44e3b654a871e2ba1553";
   const currentsApiKey = process.env.CURRENTS_API_KEY || "ue1WLanfXoMsFJ9MHsL_NLmVBD2v8fRNXAqe-b5-MlfY4oLz";
   const freeNewsApiKey = process.env.FREENEWS_API_KEY || "763b5eea94f613c9c3826c04220ffdf9f97bc7bd90844327989de58d19e7cbe5";
+  const ccUpper = (countryCode || 'IN').toUpperCase().trim();
+  const ccLower = ccUpper.toLowerCase();
 
   // Tier 1: FreeNewsAPI.io (5,000 Requests/day)
   try {
-    const fnLang = lang === 'hi' ? 'hi' : lang === 'mr' ? 'mr' : 'en';
-    const url = `https://api.freenewsapi.io/v1/news?language=${fnLang}&country=in`;
+    const url = `https://api.freenewsapi.io/v1/news?language=${encodeURIComponent(lang)}&country=${encodeURIComponent(ccLower)}`;
     const res = await fetch(url, {
       headers: {
         'x-api-key': freeNewsApiKey,
@@ -136,18 +140,17 @@ async function fetchNewsForLanguage(lang: 'hi' | 'mr' | 'en', logs: string[]): P
       })).filter((item: NewsArticleItem) => item.headline && item.headline.length > 10 && item.image);
 
       if (items.length > 0) {
-        logs.push(`[${lang.toUpperCase()}] Fetched ${items.length} image-verified articles from FreeNewsAPI.io.`);
+        logs.push(`[${ccUpper}/${lang.toUpperCase()}] Fetched ${items.length} image-verified articles from FreeNewsAPI.io.`);
         return items;
       }
     }
   } catch (e: any) {
-    logs.push(`[${lang.toUpperCase()}] FreeNewsAPI notice: ${e.message}`);
+    logs.push(`[${ccUpper}/${lang.toUpperCase()}] FreeNewsAPI notice: ${e.message}`);
   }
 
   // Tier 2: CurrentsAPI.services
   try {
-    const currentsLang = lang === 'hi' ? 'hi' : lang === 'mr' ? 'mr' : 'en';
-    const url = `https://api.currentsapi.services/v1/latest-news?language=${currentsLang}&apiKey=${currentsApiKey}`;
+    const url = `https://api.currentsapi.services/v1/latest-news?language=${encodeURIComponent(lang)}&country=${encodeURIComponent(ccUpper)}&apiKey=${currentsApiKey}`;
     const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
     const data = await res.json();
 
@@ -160,17 +163,17 @@ async function fetchNewsForLanguage(lang: 'hi' | 'mr' | 'en', logs: string[]): P
       })).filter((item: NewsArticleItem) => item.headline && item.headline.length > 10 && item.image);
 
       if (items.length > 0) {
-        logs.push(`[${lang.toUpperCase()}] Fetched ${items.length} image-verified articles from CurrentsAPI.`);
+        logs.push(`[${ccUpper}/${lang.toUpperCase()}] Fetched ${items.length} image-verified articles from CurrentsAPI.`);
         return items;
       }
     }
   } catch (e: any) {
-    logs.push(`[${lang.toUpperCase()}] CurrentsAPI notice: ${e.message}`);
+    logs.push(`[${ccUpper}/${lang.toUpperCase()}] CurrentsAPI notice: ${e.message}`);
   }
 
   // Tier 2: GNews.io API
   try {
-    const url = `https://gnews.io/api/v4/top-headlines?category=general&lang=${lang}&country=in&max=10&apikey=${gnewsKey}`;
+    const url = `https://gnews.io/api/v4/top-headlines?category=general&lang=${encodeURIComponent(lang)}&country=${encodeURIComponent(ccLower)}&max=10&apikey=${gnewsKey}`;
     const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
     const data = await res.json();
 
@@ -183,17 +186,17 @@ async function fetchNewsForLanguage(lang: 'hi' | 'mr' | 'en', logs: string[]): P
       })).filter((item: NewsArticleItem) => item.headline && item.headline.length > 10 && item.image);
 
       if (items.length > 0) {
-        logs.push(`[${lang.toUpperCase()}] Fetched ${items.length} image-verified articles from GNews.io.`);
+        logs.push(`[${ccUpper}/${lang.toUpperCase()}] Fetched ${items.length} image-verified articles from GNews.io.`);
         return items;
       }
     }
   } catch (e: any) {
-    logs.push(`[${lang.toUpperCase()}] GNews.io notice: ${e.message}`);
+    logs.push(`[${ccUpper}/${lang.toUpperCase()}] GNews.io notice: ${e.message}`);
   }
 
   // Tier 3: NewsData.io
   try {
-    const url = `https://newsdata.io/api/1/news?apikey=${newsdataKey}&country=in&language=${lang}&image=1`;
+    const url = `https://newsdata.io/api/1/news?apikey=${newsdataKey}&country=${encodeURIComponent(ccLower)}&language=${encodeURIComponent(lang)}&image=1`;
     const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
     const data = await res.json();
 
@@ -206,18 +209,18 @@ async function fetchNewsForLanguage(lang: 'hi' | 'mr' | 'en', logs: string[]): P
       })).filter((item: NewsArticleItem) => item.headline && item.headline.length > 10 && item.image);
 
       if (items.length > 0) {
-        logs.push(`[${lang.toUpperCase()}] Fetched ${items.length} image-verified articles from NewsData.io.`);
+        logs.push(`[${ccUpper}/${lang.toUpperCase()}] Fetched ${items.length} image-verified articles from NewsData.io.`);
         return items;
       }
     }
   } catch (e: any) {
-    logs.push(`[${lang.toUpperCase()}] NewsData.io notice: ${e.message}`);
+    logs.push(`[${ccUpper}/${lang.toUpperCase()}] NewsData.io notice: ${e.message}`);
   }
 
   // Tier 4: NewsAPI.org
   try {
-    const newsApiLang = lang === 'hi' ? 'hi' : 'en';
-    const url = `https://newsapi.org/v2/top-headlines?country=in&language=${newsApiLang}&apiKey=${newsApiKey}`;
+    const newsApiLang = ['hi', 'zh', 'ar', 'fr', 'ru', 'en'].includes(lang) ? lang : 'en';
+    const url = `https://newsapi.org/v2/top-headlines?country=${encodeURIComponent(ccLower)}&language=${encodeURIComponent(newsApiLang)}&apiKey=${newsApiKey}`;
     const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
     const data = await res.json();
 
@@ -230,12 +233,12 @@ async function fetchNewsForLanguage(lang: 'hi' | 'mr' | 'en', logs: string[]): P
       })).filter((item: NewsArticleItem) => item.headline && item.headline.length > 10 && item.image);
 
       if (items.length > 0) {
-        logs.push(`[${lang.toUpperCase()}] Fetched ${items.length} image-verified articles from NewsAPI.org.`);
+        logs.push(`[${ccUpper}/${lang.toUpperCase()}] Fetched ${items.length} image-verified articles from NewsAPI.org.`);
         return items;
       }
     }
   } catch (e: any) {
-    logs.push(`[${lang.toUpperCase()}] NewsAPI notice: ${e.message}`);
+    logs.push(`[${ccUpper}/${lang.toUpperCase()}] NewsAPI notice: ${e.message}`);
   }
 
   // Tier 4: Verified Indian News Feeds with direct Image Enclosures & Media Content
@@ -318,10 +321,10 @@ async function fetchNewsForLanguage(lang: 'hi' | 'mr' | 'en', logs: string[]): P
     }
   }
 
-  // Tier 5: Google Trends Engine (Real-time Viral Keywords & Stories for IN, US, UK)
+  // Tier 5: Google Trends Engine (Real-time Viral Keywords & Stories by country)
   try {
-    const geo = lang === 'en' ? 'US' : 'IN';
-    const trendsUrl = `https://trends.google.com/trending/rss?geo=${geo}`;
+    const geo = ccUpper || (lang === 'en' ? 'US' : 'IN');
+    const trendsUrl = `https://trends.google.com/trending/rss?geo=${encodeURIComponent(geo)}`;
     const res = await fetch(trendsUrl, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
     const xml = await res.text();
     const itemBlocks = xml.split(/<item>/i).slice(1);
@@ -355,8 +358,8 @@ async function fetchNewsForLanguage(lang: 'hi' | 'mr' | 'en', logs: string[]): P
 
   // Tier 6: Google News RSS (Fallback)
   try {
-    const rssLang = lang === 'hi' ? 'hi' : lang === 'mr' ? 'mr' : 'en';
-    const rssUrl = `https://news.google.com/rss?hl=${rssLang}&gl=IN&ceid=IN:${rssLang}`;
+    const rssLang = lang === 'zh' ? 'zh-CN' : lang;
+    const rssUrl = `https://news.google.com/rss?hl=${encodeURIComponent(rssLang)}&gl=${encodeURIComponent(ccUpper)}&ceid=${encodeURIComponent(ccUpper)}:${encodeURIComponent(rssLang)}`;
     const res = await fetch(rssUrl, { cache: 'no-store' });
     const xml = await res.text();
     const titleMatches = [...xml.matchAll(/<title>(.*?)<\/title>/g)].slice(1, 15);
@@ -365,10 +368,10 @@ async function fetchNewsForLanguage(lang: 'hi' | 'mr' | 'en', logs: string[]): P
       language: lang
     })).filter(item => item.headline && item.headline.length > 10 && !item.headline.toLowerCase().includes('google news'));
 
-    logs.push(`[${lang.toUpperCase()}] Fetched ${items.length} headlines from Google News RSS.`);
+    logs.push(`[${ccUpper}/${lang.toUpperCase()}] Fetched ${items.length} headlines from Google News RSS.`);
     return items;
   } catch (e: any) {
-    logs.push(`[${lang.toUpperCase()}] RSS notice: ${e.message}`);
+    logs.push(`[${ccUpper}/${lang.toUpperCase()}] RSS notice: ${e.message}`);
   }
 
   return [];
@@ -377,7 +380,19 @@ async function fetchNewsForLanguage(lang: 'hi' | 'mr' | 'en', logs: string[]): P
 /**
  * Builds localized report text based on content language
  */
-function buildLocalizedNewsContent(headline: string, category: string, lang: 'hi' | 'mr' | 'en'): { content: string; languageDb: string } {
+const LANGUAGE_DB_NAME_MAP: Record<string, string> = {
+  hi: 'Hindi',
+  mr: 'Marathi',
+  zh: 'Chinese',
+  ar: 'Arabic',
+  ja: 'Japanese',
+  ko: 'Korean',
+  ru: 'Russian',
+  fr: 'French',
+  en: 'English',
+};
+
+function buildLocalizedNewsContent(headline: string, category: string, lang: NewsLanguageCode): { content: string; languageDb: string } {
   if (lang === 'hi') {
     return {
       languageDb: 'Hindi',
@@ -390,7 +405,7 @@ function buildLocalizedNewsContent(headline: string, category: string, lang: 'hi
     };
   } else {
     return {
-      languageDb: 'English',
+      languageDb: LANGUAGE_DB_NAME_MAP[lang] || 'English',
       content: `📌 **Key Highlights**:\n• Official developments and latest press updates regarding ${headline}.\n• Key insights, analysis, and verified reporting from authoritative sources.\n\n📖 **Detailed Verified Report**:\nToday, major developments were reported regarding ${headline}. Community leaders and domain experts emphasized the significance of these updates across ${category}.\n\nStay connected with Tolee News for verified real-time coverage.`
     };
   }
@@ -454,27 +469,34 @@ export async function findAuthenticNewsImage(headline: string, category: string,
 /**
  * Main Batch Function: Publishes daily news targeted by account languages (Hindi, Marathi, English)
  */
-export async function publishDailyNewsBatch(withDelay: boolean = false): Promise<{ success: boolean; count: number; log: string[] }> {
+export async function publishDailyNewsBatch(
+  withDelay: boolean = false,
+  countryCode: string = 'IN'
+): Promise<{ success: boolean; count: number; log: string[] }> {
   const logs: string[] = [];
-  logs.push("Starting Multi-Lingual Daily News Auto-Publisher batch execution...");
+  const geo = getGeoProfile(countryCode);
+  logs.push(`Starting Multi-Lingual Daily News Auto-Publisher batch for ${geo.countryName} (${geo.countryCode})...`);
 
   try {
-    // 🛡️ Bandwidth Safeguard: Check how many AI news posts have already been published today
+    // 🛡️ Bandwidth Safeguard: Check how many AI news posts have already been published today for this country
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
     const todayNewsCount = await prisma.newsPost.count({
-      where: { createdAt: { gte: todayStart } }
+      where: {
+        createdAt: { gte: todayStart },
+        post: { location: geo.countryName }
+      }
     }).catch(() => 0);
 
     const DAILY_NEWS_LIMIT = 10;
     if (todayNewsCount >= DAILY_NEWS_LIMIT) {
-      logs.push(`🛡️ Bandwidth Safeguard: Daily news quota reached (${todayNewsCount}/${DAILY_NEWS_LIMIT} published today). Skipping generation to keep data transfer well below 1 GB/mo.`);
+      logs.push(`🛡️ Bandwidth Safeguard: Daily news quota reached for ${geo.countryName} (${todayNewsCount}/${DAILY_NEWS_LIMIT} published today).`);
       return { success: true, count: 0, log: logs };
     }
 
     const maxToPublish = Math.min(10, DAILY_NEWS_LIMIT - todayNewsCount);
-    logs.push(`Daily News Cap Active: ${todayNewsCount}/${DAILY_NEWS_LIMIT} already published today. Publishing up to ${maxToPublish} posts.`);
+    logs.push(`Daily News Cap Active (${geo.countryName}): ${todayNewsCount}/${DAILY_NEWS_LIMIT} published today. Publishing up to ${maxToPublish} posts.`);
 
     // Auto-cleanup: Clean any legacy fake AI generated images from news posts
     await prisma.post.updateMany({
@@ -492,11 +514,17 @@ export async function publishDailyNewsBatch(withDelay: boolean = false): Promise
       }
     }).catch(() => {});
 
-    // Pre-fetch news pools for hi, mr, en, and stock market
-    const hindiPool = await fetchNewsForLanguage('hi', logs);
-    const marathiPool = await fetchNewsForLanguage('mr', logs);
-    const englishPool = await fetchNewsForLanguage('en', logs);
-    const stockPool = await fetchFinnhubStockNews(logs);
+    // Pre-fetch news pools for target country languages
+    const isIndia = geo.countryCode === 'IN';
+    const primaryLang = geo.languages[0] || 'en';
+    const secondaryLang = geo.languages[1] || 'en';
+
+    const [primaryPool, secondaryPool, englishPool, stockPool] = await Promise.all([
+      fetchNewsForLanguage(primaryLang, logs, geo.countryCode),
+      secondaryLang !== primaryLang ? fetchNewsForLanguage(secondaryLang, logs, geo.countryCode) : Promise.resolve([]),
+      primaryLang !== 'en' && secondaryLang !== 'en' ? fetchNewsForLanguage('en', logs, geo.countryCode) : Promise.resolve([]),
+      fetchFinnhubStockNews(logs),
+    ]);
 
     const userEmails = REGISTERED_NEWS_ACCOUNTS.map(a => a.email);
     const users = await prisma.user.findMany({
@@ -508,8 +536,8 @@ export async function publishDailyNewsBatch(withDelay: boolean = false): Promise
     const allTolees = await prisma.tolee.findMany({ select: { id: true } });
 
     let publishedCount = 0;
-    const hindiIndex = { val: 0 };
-    const marathiIndex = { val: 0 };
+    const primaryIndex = { val: 0 };
+    const secondaryIndex = { val: 0 };
     const englishIndex = { val: 0 };
     const stockIndex = { val: 0 };
     const batchProcessedHeadlines = new Set<string>();
@@ -525,25 +553,30 @@ export async function publishDailyNewsBatch(withDelay: boolean = false): Promise
         continue;
       }
 
-      // Pick article according to account's targeted language & niche
+      const targetLang = isIndia ? accountConfig.language : (i % 2 === 0 ? primaryLang : secondaryLang);
+
+      // Pick article according to account's / country's targeted language & niche
       let articleItem: NewsArticleItem | null = null;
-      if (accountConfig.email === 'foodpaass@gmail.com' && stockPool.length > 0) {
+      if (isIndia && accountConfig.email === 'foodpaass@gmail.com' && stockPool.length > 0) {
         articleItem = stockPool[stockIndex.val % stockPool.length];
         stockIndex.val++;
-      } else if (accountConfig.language === 'hi' && hindiPool.length > 0) {
-        articleItem = hindiPool[hindiIndex.val % hindiPool.length];
-        hindiIndex.val++;
-      } else if (accountConfig.language === 'mr' && marathiPool.length > 0) {
-        articleItem = marathiPool[marathiIndex.val % marathiPool.length];
-        marathiIndex.val++;
+      } else if (targetLang === primaryLang && primaryPool.length > 0) {
+        articleItem = primaryPool[primaryIndex.val % primaryPool.length];
+        primaryIndex.val++;
+      } else if (targetLang === secondaryLang && secondaryPool.length > 0) {
+        articleItem = secondaryPool[secondaryIndex.val % secondaryPool.length];
+        secondaryIndex.val++;
       } else if (englishPool.length > 0) {
         articleItem = englishPool[englishIndex.val % englishPool.length];
         englishIndex.val++;
+      } else if (primaryPool.length > 0) {
+        articleItem = primaryPool[primaryIndex.val % primaryPool.length];
+        primaryIndex.val++;
       }
 
       // Fallback: If external API has no article left, generate fresh news via AI Model
       if (!articleItem) {
-        articleItem = await generateAINewsArticle(accountConfig.category, accountConfig.language, logs);
+        articleItem = await generateAINewsArticle(accountConfig.category, targetLang, logs, geo.countryName);
       }
 
       if (!articleItem) {
@@ -585,26 +618,25 @@ export async function publishDailyNewsBatch(withDelay: boolean = false): Promise
       // Mark as processed
       batchProcessedHeadlines.add(normalizedKey);
 
-      const slug = `${slugBase}-${Date.now().toString().slice(-4)}${publishedCount}`;
-      const localized = buildLocalizedNewsContent(headline, accountConfig.category, accountConfig.language);
+      const slug = `${slugBase || 'news'}-${Date.now().toString().slice(-4)}${publishedCount}`;
+      const localized = buildLocalizedNewsContent(headline, accountConfig.category, targetLang);
       const summary = articleItem.description || `Verified news coverage on ${headline}. Read full story on Tolee News.`;
       const metaDescription = `Latest updates on ${headline}. Read verified analysis on Tolee News.`;
-      const keywords = `news, ${accountConfig.category.toLowerCase().replace(/[^a-z0-9]/g, '')}, india, tolee, ${accountConfig.languageName.toLowerCase()}`;
+      const keywords = `news, ${accountConfig.category.toLowerCase().replace(/[^a-z0-9]/g, '')}, ${geo.countryName.toLowerCase()}, tolee, ${localized.languageDb.toLowerCase()}`;
 
       // Use ONLY the authentic direct image that came from the verified news publisher API
       const imageUrl = (articleItem.image && typeof articleItem.image === 'string' && articleItem.image.startsWith('http')) 
         ? articleItem.image 
         : null;
 
-      const allTolees = await prisma.tolee.findMany({ select: { id: true } });
-
-      // Create Post in DB linked to all Tolees
+      // Create Post in DB linked to all Tolees with country location tag
       await prisma.post.create({
         data: {
           caption: headline,
           postType: 'news',
           mediaUrls: imageUrl,
           mediaTypes: imageUrl ? 'image' : null,
+          location: geo.countryName,
           status: 'published',
           authorId: dbUser.id,
           tolees: allTolees.length > 0 ? { create: allTolees.map((t: any) => ({ toleeId: t.id })) } : undefined,
@@ -630,7 +662,7 @@ export async function publishDailyNewsBatch(withDelay: boolean = false): Promise
 
       publishedCount++;
       const nextDelayMinutes = Math.floor(Math.random() * 15) + 10; // Random 10 to 25 mins
-      logs.push(`[Post #${publishedCount}] Published [${accountConfig.languageName.toUpperCase()}] "${headline.slice(0, 45)}..." under @${dbUser.username} (${accountConfig.category}). [Scheduled next post gap: ~${nextDelayMinutes} mins]`);
+      logs.push(`[Post #${publishedCount}] Published [${geo.countryCode}/${localized.languageDb.toUpperCase()}] "${headline.slice(0, 45)}..." under @${dbUser.username} (${accountConfig.category}).`);
 
       // If delayed mode is enabled, wait randomized 10-25 mins before next post
       if (withDelay && publishedCount < 15) {

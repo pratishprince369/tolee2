@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { POSTING_ACCOUNTS, compressAndOptimizeReelVideo } from '@/lib/reelsBundleAutoPublisher';
+import { getGeoProfile, isTextAllowedForGeo } from '@/lib/geoContent';
 
 const APIFY_TOKEN = process.env.APIFY_API_TOKEN || '';
 
@@ -8,53 +9,53 @@ const INSTAGRAM_ACTOR = 'apify~instagram-scraper';
 const TIKTOK_ACTOR = 'clockworks~free-tiktok-scraper';
 
 /**
- * Thematic Instagram & TikTok scraping targets for the 5 automated Tolee accounts
+ * Thematic Indian / Hindi Instagram & TikTok scraping targets for the 5 automated Tolee accounts
  */
 export const SOCIAL_ACCOUNT_TARGETS: Record<string, { instagram: string[]; tiktokHashtags: string[] }> = {
-  // 1. loktimes369@gmail.com (@suman_kumar) -> Movies & Cinema
+  // 1. loktimes369@gmail.com (@suman_kumar) -> Hindi Movies & Bollywood Cinema
   'loktimes369@gmail.com': {
     instagram: [
-      'https://www.instagram.com/explore/tags/movieclips/',
       'https://www.instagram.com/explore/tags/bollywoodreels/',
+      'https://www.instagram.com/explore/tags/hindimovieclips/',
       'https://www.instagram.com/filmfare/reels/'
     ],
-    tiktokHashtags: ['movieclips', 'cinema', 'bollywood']
+    tiktokHashtags: ['bollywood', 'hindimovie', 'hindi']
   },
-  // 2. adsvidia369@gmail.com (@adsvia) -> Cricket, Sports & AI/Tech
+  // 2. adsvidia369@gmail.com (@adsvia) -> Indian Cricket, Sports & Tech India
   'adsvidia369@gmail.com': {
     instagram: [
       'https://www.instagram.com/explore/tags/cricketreels/',
-      'https://www.instagram.com/explore/tags/cricketlovers/',
-      'https://www.instagram.com/explore/tags/aitechnology/'
+      'https://www.instagram.com/explore/tags/indiancricket/',
+      'https://www.instagram.com/explore/tags/techindia/'
     ],
-    tiktokHashtags: ['cricket', 'indiancricket', 'tech']
+    tiktokHashtags: ['indiancricket', 'cricketindia', 'india']
   },
-  // 3. vadapavwaledada@gmail.com (@vsdapav) -> Satisfying, Art & Animation
+  // 3. vadapavwaledada@gmail.com (@vsdapav) -> Indian Street Food, Art & Desi Vibes
   'vadapavwaledada@gmail.com': {
     instagram: [
-      'https://www.instagram.com/explore/tags/satisfyingvideos/',
-      'https://www.instagram.com/explore/tags/artreels/',
-      'https://www.instagram.com/explore/tags/animationreels/'
+      'https://www.instagram.com/explore/tags/indianreels/',
+      'https://www.instagram.com/explore/tags/indianstreetfood/',
+      'https://www.instagram.com/explore/tags/artreels/'
     ],
-    tiktokHashtags: ['satisfying', 'oddlysatisfying', 'art']
+    tiktokHashtags: ['indianfood', 'india', 'desivibes']
   },
-  // 4. updatesontimes@gmail.com (@updatesontimes) -> Business, Space & Motivation
+  // 4. updatesontimes@gmail.com (@updatesontimes) -> Hindi Motivation, Indian Business & Space
   'updatesontimes@gmail.com': {
     instagram: [
-      'https://www.instagram.com/explore/tags/businessreels/',
-      'https://www.instagram.com/explore/tags/spacereels/',
-      'https://www.instagram.com/explore/tags/motivationreels/'
+      'https://www.instagram.com/explore/tags/hindimotivation/',
+      'https://www.instagram.com/explore/tags/indianbusiness/',
+      'https://www.instagram.com/explore/tags/isro/'
     ],
-    tiktokHashtags: ['business', 'entrepreneur', 'space']
+    tiktokHashtags: ['hindimotivation', 'indianentrepreneur', 'india']
   },
-  // 5. rinkugupta90282@gmail.com (@rinku_sharma) -> Gym, Fitness & Lifestyle
+  // 5. rinkugupta90282@gmail.com (@rinku_sharma) -> Indian Fitness, Travel & Lifestyle
   'rinkugupta90282@gmail.com': {
     instagram: [
-      'https://www.instagram.com/explore/tags/gymreels/',
-      'https://www.instagram.com/explore/tags/fitnessmotivation/',
-      'https://www.instagram.com/explore/tags/travelreels/'
+      'https://www.instagram.com/explore/tags/indianfitness/',
+      'https://www.instagram.com/explore/tags/incredibleindia/',
+      'https://www.instagram.com/explore/tags/hindireels/'
     ],
-    tiktokHashtags: ['gym', 'fitness', 'workout']
+    tiktokHashtags: ['indianfitness', 'india', 'hindi']
   }
 };
 
@@ -204,14 +205,16 @@ export async function scrapeTikTokVideosViaApify(
  */
 export async function publishSocialScrapedReelsBatch(
   maxPerAccount = 2,
-  maxAccountsPerRun = 2
+  maxAccountsPerRun = 2,
+  countryCode = 'IN'
 ): Promise<{
   success: boolean;
   count: number;
   logs: string[];
 }> {
   const logs: string[] = [];
-  logs.push(`[Apify TikTok + IG Engine] Starting batch at ${new Date().toISOString()}...`);
+  const geo = getGeoProfile(countryCode);
+  logs.push(`[Apify TikTok + IG Engine] Starting ${geo.countryName} (${geo.countryCode}) batch at ${new Date().toISOString()}...`);
 
   if (!APIFY_TOKEN) {
     logs.push('Skipped: APIFY_API_TOKEN is not configured.');
@@ -288,10 +291,12 @@ export async function publishSocialScrapedReelsBatch(
 
     for (const acc of eligibleAccounts) {
       const u = userMap.get(acc.email);
-      const targets = SOCIAL_ACCOUNT_TARGETS[acc.email];
+      const targets = geo.countryCode === 'IN'
+        ? SOCIAL_ACCOUNT_TARGETS[acc.email]
+        : { instagram: geo.igTags, tiktokHashtags: geo.tiktokTags };
       if (!u || !targets) continue;
 
-      logs.push(`Scraping TikTok & Instagram for @${u.username} (${acc.preferredCategory})...`);
+      logs.push(`Scraping ${geo.countryName} TikTok & Instagram for @${u.username} (${acc.preferredCategory})...`);
 
       const [tiktokItems, instagramItems] = await Promise.all([
         scrapeTikTokVideosViaApify(targets.tiktokHashtags, 3),
@@ -306,7 +311,9 @@ export async function publishSocialScrapedReelsBatch(
         if (i < instagramItems.length) combined.push(instagramItems[i]);
       }
 
-      const freshItems = combined.filter(i => !usedCodes.has(i.shortCode));
+      const freshItems = combined.filter(
+        i => !usedCodes.has(i.shortCode) && isTextAllowedForGeo(i.caption, geo)
+      );
       let accountPublished = 0;
 
       for (const item of freshItems) {
@@ -333,6 +340,7 @@ export async function publishSocialScrapedReelsBatch(
             mediaTypes: 'video',
             mediaPublicIds: item.shortCode,
             mediaResourceTypes: 'cloudinary',
+            location: geo.countryName,
             status: 'published',
             visibility: 'public',
             authorId: u.id,

@@ -14,6 +14,7 @@ import { publishDailyNewsBatch } from '@/lib/newsAutoPublisher';
 import { publishYouTubeVideosBatch } from '@/lib/youtubeAutoPublisher';
 import { triggerBackgroundReelsPublisherIfNeeded } from '@/lib/reelsBundleAutoPublisher';
 import { getSimulatedEngagement } from '@/lib/simulation';
+import { resolveUserGeoContext, isTextAllowedForGeo, scorePostForGeo } from '@/lib/geoContent';
 
 import type { Metadata } from 'next';
 
@@ -37,21 +38,22 @@ export default async function GlobalFeedPage() {
   }
   
   const currentUserId = (session?.user as any)?.id;
+  const userGeo = await resolveUserGeoContext(currentUserId);
 
-  // ⚡ Keep fresh Google Drive + TikTok + Instagram reels synced in background (throttled)
-  triggerBackgroundReelsPublisherIfNeeded();
+  // ⚡ Keep fresh geo-targeted Google Drive + TikTok + Instagram reels synced in background (throttled)
+  triggerBackgroundReelsPublisherIfNeeded(userGeo.countryCode);
 
-  // 🛡️ Bandwidth Safeguard: Auto-publish fresh news & videos in background (non-blocking)
+  // 🛡️ Bandwidth Safeguard: Auto-publish fresh localized news & videos in background (non-blocking)
   void (async () => {
     try {
       const latestAIPost = await prismaAI.post.findFirst({
-        where: { isArchived: false, status: 'published' },
+        where: { isArchived: false, status: 'published', location: userGeo.countryName },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true }
       });
       const timeSince = latestAIPost ? Date.now() - new Date(latestAIPost.createdAt).getTime() : Infinity;
-      if (timeSince > 6 * 60 * 60 * 1000) { // 6 hours interval
-        publishDailyNewsBatch(false).catch(() => {});
+      if (timeSince > 6 * 60 * 60 * 1000) { // 6 hours interval per region
+        publishDailyNewsBatch(false, userGeo.countryCode).catch(() => {});
         publishYouTubeVideosBatch(false).catch(() => {});
       }
     } catch (e) {}
@@ -63,7 +65,7 @@ export default async function GlobalFeedPage() {
     const aiPostsPromise = prismaAI.post.findMany({
       where: { isArchived: false, status: 'published' },
       orderBy: { createdAt: 'desc' },
-      take: 20,
+      take: 40,
       select: {
         id: true, caption: true, postType: true, mediaUrls: true, mediaTypes: true,
         visibility: true, createdAt: true, isAnonymous: true, location: true, subLocation: true,
@@ -76,6 +78,32 @@ export default async function GlobalFeedPage() {
       console.error("Failed to load AI posts from tolee-1", err);
       return [];
     });
+
+    const localizedNewsPromise = prisma.post.findMany({
+      where: {
+        isArchived: false,
+        status: 'published',
+        visibility: 'public',
+        postType: 'news',
+        newsRelation: {
+          language: { in: userGeo.newsLanguageNames },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 15,
+      select: {
+        id: true, caption: true, postType: true, mediaUrls: true, mediaTypes: true,
+        visibility: true, createdAt: true, isAnonymous: true, location: true, subLocation: true,
+        isSimulation: true, viralCount: true, getItDownCount: true,
+        newsRelation: { select: { id: true, headline: true, slug: true, summary: true, category: true, readingTime: true, language: true, sourceUrl: true, viewsCount: true } },
+        author: { select: { id: true, name: true, username: true, avatar: true, isPrivate: true } },
+        tolees: { select: { tolee: { select: { name: true, slug: true, ownerId: true } } } },
+        likes: currentUserId ? { where: { userId: currentUserId }, select: { userId: true } } : false,
+        savedBy: currentUserId ? { where: { userId: currentUserId }, select: { userId: true } } : false,
+        reposts: { orderBy: { createdAt: 'desc' }, take: 1, select: { userId: true, user: { select: { id: true, name: true, username: true, avatar: true } } } },
+        _count: { select: { likes: true, comments: true, views: true, reposts: true } },
+      },
+    }).catch(() => []);
 
     const socialReelsPromise = prisma.post.findMany({
       where: {
@@ -99,7 +127,7 @@ export default async function GlobalFeedPage() {
         ],
       },
       orderBy: { createdAt: 'desc' },
-      take: 15,
+      take: 30,
       select: {
         id: true, caption: true, postType: true, mediaUrls: true, mediaTypes: true,
         visibility: true, createdAt: true, isAnonymous: true, location: true, subLocation: true,
@@ -116,16 +144,22 @@ export default async function GlobalFeedPage() {
       return [];
     });
 
-    const [res, aiPosts, socialReels] = await Promise.all([
+    const [res, aiPosts, localizedNews, socialReels] = await Promise.all([
       getPosts({ limit: 50 }),
       aiPostsPromise,
+      localizedNewsPromise,
       socialReelsPromise,
     ]);
 
     const mainPosts = res?.success && res.posts ? res.posts : [];
     const seenMainIds = new Set(mainPosts.map((p: any) => p.id));
+
+    const uniqueLocalizedNews = (localizedNews || [])
+      .filter((n: any) => !seenMainIds.has(n.id));
+    uniqueLocalizedNews.forEach((n: any) => seenMainIds.add(n.id));
+
     const uniqueSocialReels = (socialReels || [])
-      .filter((r: any) => !seenMainIds.has(r.id))
+      .filter((r: any) => !seenMainIds.has(r.id) && isTextAllowedForGeo(r.caption, userGeo, r.location))
       .map((r: any) => {
         const eng = getSimulatedEngagement(r.id);
         return {
@@ -140,7 +174,7 @@ export default async function GlobalFeedPage() {
         };
       });
 
-    const combinedMainAndReels = [...mainPosts, ...uniqueSocialReels];
+    const combinedMainAndReels = [...mainPosts, ...uniqueLocalizedNews, ...uniqueSocialReels];
     let distributionStatsMap = new Map<string, any>();
 
     if (combinedMainAndReels.length > 0) {
@@ -307,30 +341,43 @@ export default async function GlobalFeedPage() {
       };
     });
 
-    // Separate user's own posts, social/scraped reels, real community posts, and AI posts
-    const sortByDateDesc = (a: any, b: any) =>
-      (b.createdAt ? new Date(b.createdAt).getTime() : 0) -
-      (a.createdAt ? new Date(a.createdAt).getTime() : 0);
+    // Separate user's own posts, geo-matched social reels, real community posts, and geo-matched news
+    const sortByGeoAndDate = (a: any, b: any) => {
+      const geoDiff = scorePostForGeo(b, userGeo) - scorePostForGeo(a, userGeo);
+      if (geoDiff !== 0) return geoDiff;
+      return (b.createdAt ? new Date(b.createdAt).getTime() : 0) -
+        (a.createdAt ? new Date(a.createdAt).getTime() : 0);
+    };
 
-    const allMerged = [...dbPosts, ...aiPostsMapped];
+    const allMerged = [...dbPosts, ...aiPostsMapped].filter((p) => {
+      const isMine = Boolean(currentUserId && p.authorId === currentUserId);
+      if (isMine || (!p._isAIPost && !p.isSimulation && p.postType !== 'news')) return true;
+      return isTextAllowedForGeo(
+        `${p.newsRelation?.headline || ''} ${p.content || ''}`,
+        userGeo,
+        p.location,
+        p.newsRelation?.language
+      );
+    });
+
     const myPosts = allMerged
       .filter((p) => Boolean(currentUserId && p.authorId === currentUserId))
-      .sort(sortByDateDesc);
+      .sort(sortByGeoAndDate);
     const myPostIds = new Set(myPosts.map((p) => p.id));
 
     const socialReelFeed = allMerged
       .filter((p) => !myPostIds.has(p.id) && p._isSocialReel && p.video)
-      .sort(sortByDateDesc);
+      .sort(sortByGeoAndDate);
     const socialReelIds = new Set(socialReelFeed.map((p) => p.id));
 
     const otherPosts = allMerged
       .filter((p) => !myPostIds.has(p.id) && !socialReelIds.has(p.id))
       .sort((a, b) => {
-        const isRealUserA = !a._isAIPost && !a.isSimulation;
-        const isRealUserB = !b._isAIPost && !b.isSimulation;
+        const isRealUserA = !a._isAIPost && !a.isSimulation && a.postType !== 'news';
+        const isRealUserB = !b._isAIPost && !b.isSimulation && b.postType !== 'news';
         if (isRealUserA && !isRealUserB) return -1;
         if (!isRealUserA && isRealUserB) return 1;
-        return sortByDateDesc(a, b);
+        return sortByGeoAndDate(a, b);
       });
 
     // Interleave TikTok/Instagram/Drive reels every 3 feed posts so they appear visibly right in the Feed

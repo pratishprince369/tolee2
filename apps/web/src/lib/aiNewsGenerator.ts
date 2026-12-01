@@ -15,14 +15,23 @@ const NVIDIA_API_KEYS = [
  */
 export async function generateAINewsArticle(
   category: string,
-  lang: 'hi' | 'mr' | 'en',
-  logs: string[]
+  lang: string,
+  logs: string[],
+  countryName = 'India'
 ): Promise<NewsArticleItem | null> {
   const prompt = lang === 'hi' 
-    ? `आप एक वरिष्ठ पत्रकार हैं। श्रेणी: "${category}" पर 1 ताज़ा, प्रामाणिक और आकर्षक समाचार रिपोर्ट हिंदी में तैयार करें। JSON फ़ॉर्मेट में दें: {"headline": "...", "description": "..."}`
+    ? `आप एक वरिष्ठ पत्रकार हैं। देश: "${countryName}", श्रेणी: "${category}" पर 1 ताज़ा, प्रामाणिक और आकर्षक समाचार रिपोर्ट हिंदी में तैयार करें। JSON फ़ॉर्मेट में दें: {"headline": "...", "description": "..."}`
     : lang === 'mr'
-    ? `तुम्ही एक वरिष्ठ पत्रकार आहात. श्रेणी: "${category}" वर 1 ताज्या, महत्त्वाच्या आणि सत्य बातमीचा मसुदा मराठीत तयार करा. JSON फॉरमॅटमध्ये द्या: {"headline": "...", "description": "..."}`
-    : `You are a senior news journalist. Create 1 fresh, engaging, breaking news article for category: "${category}". Output JSON format: {"headline": "...", "description": "..."}`;
+    ? `तुम्ही एक वरिष्ठ पत्रकार आहात. देश: "${countryName}", श्रेणी: "${category}" वर 1 ताज्या, महत्त्वाच्या आणि सत्य बातमीचा मसुदा मराठीत तयार करा. JSON फॉरमॅटमध्ये द्या: {"headline": "...", "description": "..."}`
+    : lang === 'zh'
+    ? `你是一位资深新闻记者。请用简体中文针对"${countryName}"的"${category}"类别撰写1篇最新且引人注目的新闻摘要。仅返回JSON格式：{"headline": "...", "description": "..."}`
+    : lang === 'ar'
+    ? `أنت صحفي محترف. اكتب تقريراً إخبارياً عاجلاً باللغة العربية لدولة "${countryName}" في فئة "${category}". أعد النتيجة بصيغة JSON: {"headline": "...", "description": "..."}`
+    : lang === 'ja'
+    ? `あなたはベテラン記者です。「${countryName}」の「${category}」カテゴリに関する最新ニュース記事を日本語で1件作成してください。JSON形式で出力：{"headline": "...", "description": "..."}`
+    : lang === 'ko'
+    ? `당신은 베테랑 기자입니다. "${countryName}"의 "${category}" 카테고리에 대한 최신 뉴스 기사를 한국어로 1건 작성하세요. JSON 형식: {"headline": "...", "description": "..."}`
+    : `You are a senior news journalist. Create 1 fresh, engaging, breaking news article for ${countryName} in category: "${category}". Output JSON format: {"headline": "...", "description": "..."}`;
 
   // 1. Try CLōD.io API (High Speed Multi-Model)
   try {

@@ -525,7 +525,7 @@ let lastSocialBatchRunTime = 0;
  * Auto-triggers Google Drive bundle ingest AND TikTok + Instagram scraping in background when users visit Reels.
  * Throttled so Drive runs every 20 mins and TikTok/IG runs every 30 mins.
  */
-export function triggerBackgroundReelsPublisherIfNeeded(): void {
+export function triggerBackgroundReelsPublisherIfNeeded(countryCode = 'IN'): void {
   const now = Date.now();
   if (isPublishingBatch || (now - lastBatchRunTime < 20 * 60 * 1000)) {
     return;
@@ -542,9 +542,9 @@ export function triggerBackgroundReelsPublisherIfNeeded(): void {
 
       if (process.env.APIFY_API_TOKEN && (Date.now() - lastSocialBatchRunTime >= 30 * 60 * 1000)) {
         lastSocialBatchRunTime = Date.now();
-        console.log('[AutoPublisher] Auto-triggering TikTok + Instagram Reels batch via Apify...');
+        console.log(`[AutoPublisher] Auto-triggering ${countryCode} TikTok + Instagram Reels batch via Apify...`);
         const { publishSocialScrapedReelsBatch } = await import('@/lib/apifyInstagramAutoPublisher');
-        await publishSocialScrapedReelsBatch(2, 2);
+        await publishSocialScrapedReelsBatch(2, 2, countryCode);
       }
     } catch (err: any) {
       console.warn('[AutoPublisher] Background batch execution notice:', err?.message || err);

@@ -12,6 +12,7 @@ import { runNewsAIPipeline } from '@/lib/aiNews';
 import { getMediaThumbnail, getStreamableVideoUrl } from '@/lib/media';
 import { CURATED_AUDIO_LIBRARY } from '@/lib/audioLibrary';
 import { getActiveBoostMembership } from '@/lib/membership-service';
+import { resolveUserGeoContext, isTextAllowedForGeo, scorePostForGeo } from '@/lib/geoContent';
 
 export async function createPost(data: {
   content?: string;
@@ -906,6 +907,8 @@ export async function getPosts(options?: { mediaType?: string; postType?: string
     let finalPosts = combinedPosts;
 
     if (isSimOn) {
+      const userGeo = await resolveUserGeoContext(currentUserId);
+
       // PERSONALIZATION DATA
       const likedPostIds = currentUserId ? (await prisma.like.findMany({
         where: { userId: currentUserId },
@@ -927,9 +930,20 @@ export async function getPosts(options?: { mediaType?: string; postType?: string
         select: { tolee: { select: { category: true } } }
       })).map((m: any) => m.tolee?.category).filter(Boolean) as string[] : [];
 
+      // Filter out foreign-script simulated/automated posts mismatched to user's geo
+      const geoFilteredPosts = combinedPosts.filter(p => {
+        if (!p.isSimulation && p.postType !== 'news') return true;
+        return isTextAllowedForGeo(
+          `${p.newsRelation?.headline || ''} ${p.caption || ''}`,
+          userGeo,
+          p.location,
+          p.newsRelation?.language
+        );
+      });
+
       // ANTI-REPETITION FILTER: Strictly prioritize unviewed posts over viewed posts
-      const unviewed = combinedPosts.filter(p => !viewedPostIds.includes(p.id));
-      const alreadyViewed = combinedPosts.filter(p => viewedPostIds.includes(p.id));
+      const unviewed = geoFilteredPosts.filter(p => !viewedPostIds.includes(p.id));
+      const alreadyViewed = geoFilteredPosts.filter(p => viewedPostIds.includes(p.id));
       const candidates = unviewed.length >= 10 ? unviewed : [...unviewed, ...alreadyViewed];
 
       // PERSONALIZATION & VIDEO FEATURED SCORING
@@ -993,6 +1007,9 @@ export async function getPosts(options?: { mediaType?: string; postType?: string
         if (postCategory && joinedToleeCategories.includes(postCategory)) {
           score += 2.0;
         }
+
+        // 📍 User Location / Country / Language relevance boost
+        score += scorePostForGeo(post, userGeo);
 
         // Randomize slightly so they don't see the exact same order each refresh
         score *= (0.8 + Math.random() * 0.4);

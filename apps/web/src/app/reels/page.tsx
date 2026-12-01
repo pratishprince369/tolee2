@@ -9,7 +9,8 @@ import { getTrendingYouTubeShorts } from '@/lib/youtubeShortsService';
 import { getStreamableVideoUrl, getPosterUrl, isGoogleDriveUrl } from '@/lib/media';
 import { triggerBackgroundReelsPublisherIfNeeded } from '@/lib/reelsBundleAutoPublisher';
 import { isKnownUnplayable } from '@/lib/videoHealth';
-import { batchGetPostDistributionStats } from '@/lib/viralDistributionService';
+import { batchGetPostDistributionStats } from '@/lib/viralDistributionService';
+import { resolveUserGeoContext, isTextAllowedForGeo } from '@/lib/geoContent';
 import type { Metadata } from 'next';
 
 function shuffleArray<T>(array: T[]): T[] {
@@ -62,7 +63,8 @@ export default async function ReelsPage({ searchParams }: { searchParams: { vide
   const currentUserId = (session?.user as any)?.id;
 
   // ⚡ Lazy Self-Healing Google Drive Auto-Publisher: runs in background on page visits
-  triggerBackgroundReelsPublisherIfNeeded();
+  const userGeo = await resolveUserGeoContext(currentUserId);
+  triggerBackgroundReelsPublisherIfNeeded(userGeo.countryCode);
 
   // Fetch candidate posts with Unseen Prioritization and Dynamic Rotation (Steps 14 & 15)
   let dbReels: any[] = [];
@@ -182,7 +184,8 @@ export default async function ReelsPage({ searchParams }: { searchParams: { vide
     const seenPosts: any[] = [];
 
     for (const post of candidatePosts) {
-      if (!post.mediaUrls || isKnownUnplayable(post.mediaUrls)) continue;
+      if (!post.mediaUrls || isKnownUnplayable(post.mediaUrls)) continue;
+      if (post.id !== searchParams?.videoId && !isTextAllowedForGeo(post.caption, userGeo, post.location)) continue;
       const cleanV = (post.mediaUrls.split(/,(?=https?:\/\/)/)[0] || '').split('?')[0].toLowerCase();
       if (cleanV && seenVideoKeys.has(cleanV)) continue;
       if (cleanV) seenVideoKeys.add(cleanV);
