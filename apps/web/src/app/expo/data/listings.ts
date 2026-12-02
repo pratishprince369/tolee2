@@ -11,7 +11,7 @@ export const EXPO_CATEGORIES: ExpoCategoryFilterItem[] = [
 export const EXPO_CONTACT = {
   phone: '+918976274649',
   displayPhone: '+91 8976274649',
-  slotPriceFormatted: '₹49,999/-',
+  slotPriceFormatted: '₹4,999/-',
 };
 
 export const EXPO_LISTINGS: ExpoListing[] = [
