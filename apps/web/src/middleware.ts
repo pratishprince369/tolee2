@@ -156,8 +156,11 @@ export default function middleware(req: NextRequest, event: any) {
   }
 
   // 1. If it's a private auth-required route, delegate to NextAuth withAuth
+  // Exception: /expo/dashboard allows verified controlled demo sessions via expo_demo_session cookie
+  const isExpoDashboard = pathname === "/expo/dashboard" || pathname.startsWith("/expo/dashboard/");
+  const hasDemoSessionCookie = Boolean(req.cookies.get("expo_demo_session")?.value);
   const isAuthRoute = authRoutes.some(route => pathname === route || pathname.startsWith(route + "/"));
-  if (isAuthRoute) {
+  if (isAuthRoute && !(isExpoDashboard && hasDemoSessionCookie)) {
     return (authMiddleware as any)(req, event);
   }
 

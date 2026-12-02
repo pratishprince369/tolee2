@@ -1,5 +1,6 @@
 company-documents/
 android/
 .github/
-scratch/
+/scratch/
+/apps/web/scratch/
 *.md
