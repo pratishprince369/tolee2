@@ -84,14 +84,6 @@ export default function ToleeExpoDemoLandingPage() {
     setTimeout(() => setCopiedField(null), 1800);
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-black">
-        <Loader2 className="w-7 h-7 animate-spin text-teal-600" />
-      </div>
-    );
-  }
-
   const packages = meta?.packages || [];
   const demoDisabled = meta && meta.isEnabled === false;
 

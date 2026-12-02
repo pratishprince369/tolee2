@@ -226,23 +226,28 @@ async function cleanupDemoTenantRecords(demoUserId: string) {
   const listingIds = demoListings.map((l) => l.id);
 
   if (listingIds.length > 0) {
-    await prisma.analyticsEvent.deleteMany({ where: { expoListingId: { in: listingIds } } });
-    await prisma.visitorSession.deleteMany({ where: { expoListingId: { in: listingIds } } });
-    await prisma.qRScanEvent.deleteMany({ where: { listingId: { in: listingIds } } });
-    await prisma.qRStandee.deleteMany({ where: { listingId: { in: listingIds } } });
-    await prisma.scratchCard.deleteMany({ where: { listingId: { in: listingIds } } });
-    await prisma.scratchCardCampaign.deleteMany({ where: { listingId: { in: listingIds } } });
-    await prisma.retailerWhatsappConfig.deleteMany({ where: { listingId: { in: listingIds } } });
-    await prisma.retailerCustomer.deleteMany({ where: { listingId: { in: listingIds } } });
-    await prisma.expoEnquiry.deleteMany({ where: { listingId: { in: listingIds } } });
-    await prisma.externalServiceTask.deleteMany({ where: { listingId: { in: listingIds } } });
-    await prisma.expoPackageAssignment.deleteMany({ where: { listingId: { in: listingIds } } });
+    await Promise.all([
+      prisma.analyticsEvent.deleteMany({ where: { expoListingId: { in: listingIds } } }),
+      prisma.visitorSession.deleteMany({ where: { expoListingId: { in: listingIds } } }),
+      prisma.qRScanEvent.deleteMany({ where: { listingId: { in: listingIds } } }),
+      prisma.scratchCard.deleteMany({ where: { listingId: { in: listingIds } } }),
+      prisma.retailerWhatsappConfig.deleteMany({ where: { listingId: { in: listingIds } } }),
+      prisma.expoEnquiry.deleteMany({ where: { listingId: { in: listingIds } } }),
+      prisma.externalServiceTask.deleteMany({ where: { listingId: { in: listingIds } } }),
+    ]);
+    await Promise.all([
+      prisma.qRStandee.deleteMany({ where: { listingId: { in: listingIds } } }),
+      prisma.scratchCardCampaign.deleteMany({ where: { listingId: { in: listingIds } } }),
+      prisma.retailerCustomer.deleteMany({ where: { listingId: { in: listingIds } } }),
+      prisma.expoPackageAssignment.deleteMany({ where: { listingId: { in: listingIds } } }),
+    ]);
     await prisma.expoListing.deleteMany({ where: { id: { in: listingIds }, isDemo: true } });
   }
 
-  // Only remove demo user's simulated shoots & demo sessions remain for audit if needed
-  await prisma.whatsAppShoot.deleteMany({ where: { userId: demoUserId } });
-  await prisma.toleeShoot.deleteMany({ where: { senderId: demoUserId } });
+  await Promise.all([
+    prisma.whatsAppShoot.deleteMany({ where: { userId: demoUserId } }),
+    prisma.toleeShoot.deleteMany({ where: { senderId: demoUserId } }),
+  ]);
 }
 
 export async function seedDemoStorefront(params: {
@@ -343,73 +348,73 @@ export async function seedDemoStorefront(params: {
     },
   });
 
-  await prisma.expoMicrositeProduct.createMany({
-    data: DEMO_PRODUCTS.map((p, idx) => ({
-      micrositeId: microsite.id,
-      name: p.name,
-      description: p.description,
-      price: p.price,
-      originalPrice: p.originalPrice,
-      discountPct: p.discountPct,
-      category: p.category,
-      isFeatured: p.isFeatured,
-      imageUrl: p.imageUrl,
-      sortOrder: idx + 1,
-    })),
-  });
-
-  await prisma.expoMicrositeGallery.createMany({
-    data: [
-      {
+  await Promise.all([
+    prisma.expoMicrositeProduct.createMany({
+      data: DEMO_PRODUCTS.map((p, idx) => ({
         micrositeId: microsite.id,
-        title: 'Storefront Display — Bandra West (Sample)',
-        mediaType: 'image',
-        mediaUrl: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=900&q=80',
-        sortOrder: 1,
-        isFeatured: true,
-      },
-      {
-        micrositeId: microsite.id,
-        title: 'Festive Silk Rack (Sample)',
-        mediaType: 'image',
-        mediaUrl: 'https://images.unsplash.com/photo-1558769132-cb1aea458c5e?auto=format&fit=crop&w=900&q=80',
-        sortOrder: 2,
-      },
-      {
-        micrositeId: microsite.id,
-        title: 'Boutique Trial Lounge (Sample)',
-        mediaType: 'image',
-        mediaUrl: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=900&q=80',
-        sortOrder: 3,
-      },
-      {
-        micrositeId: microsite.id,
-        title: 'Handcrafted Accessories Corner (Sample)',
-        mediaType: 'image',
-        mediaUrl: 'https://images.unsplash.com/photo-1483985988635-f67771448c89?auto=format&fit=crop&w=900&q=80',
-        sortOrder: 4,
-      },
-    ],
-  });
-
-  await prisma.expoMicrositeSection.createMany({
-    data: [
-      {
-        micrositeId: microsite.id,
-        title: 'Custom Alteration & Express Stitching',
-        content: 'Complimentary same-day fitting on ethnic sets and bridal ensembles (Sample Service).',
-        sectionType: 'services',
-        sortOrder: 1,
-      },
-      {
-        micrositeId: microsite.id,
-        title: 'Personal Wardrobe Styling',
-        content: 'In-store & video-call styling consultations for festive and family functions (Sample Service).',
-        sectionType: 'services',
-        sortOrder: 2,
-      },
-    ],
-  });
+        name: p.name,
+        description: p.description,
+        price: p.price,
+        originalPrice: p.originalPrice,
+        discountPct: p.discountPct,
+        category: p.category,
+        isFeatured: p.isFeatured,
+        imageUrl: p.imageUrl,
+        sortOrder: idx + 1,
+      })),
+    }),
+    prisma.expoMicrositeGallery.createMany({
+      data: [
+        {
+          micrositeId: microsite.id,
+          title: 'Storefront Display — Bandra West (Sample)',
+          mediaType: 'image',
+          mediaUrl: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=900&q=80',
+          sortOrder: 1,
+          isFeatured: true,
+        },
+        {
+          micrositeId: microsite.id,
+          title: 'Festive Silk Rack (Sample)',
+          mediaType: 'image',
+          mediaUrl: 'https://images.unsplash.com/photo-1558769132-cb1aea458c5e?auto=format&fit=crop&w=900&q=80',
+          sortOrder: 2,
+        },
+        {
+          micrositeId: microsite.id,
+          title: 'Boutique Trial Lounge (Sample)',
+          mediaType: 'image',
+          mediaUrl: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=900&q=80',
+          sortOrder: 3,
+        },
+        {
+          micrositeId: microsite.id,
+          title: 'Handcrafted Accessories Corner (Sample)',
+          mediaType: 'image',
+          mediaUrl: 'https://images.unsplash.com/photo-1483985988635-f67771448c89?auto=format&fit=crop&w=900&q=80',
+          sortOrder: 4,
+        },
+      ],
+    }),
+    prisma.expoMicrositeSection.createMany({
+      data: [
+        {
+          micrositeId: microsite.id,
+          title: 'Custom Alteration & Express Stitching',
+          content: 'Complimentary same-day fitting on ethnic sets and bridal ensembles (Sample Service).',
+          sectionType: 'services',
+          sortOrder: 1,
+        },
+        {
+          micrositeId: microsite.id,
+          title: 'Personal Wardrobe Styling',
+          content: 'In-store & video-call styling consultations for festive and family functions (Sample Service).',
+          sectionType: 'services',
+          sortOrder: 2,
+        },
+      ],
+    }),
+  ]);
 
   // Assign active demo package snapshot
   if (targetPkg) {
@@ -478,27 +483,28 @@ export async function seedDemoStorefront(params: {
     });
   }
 
-  // Fictional CRM customers
-  const createdCustomers = [];
-  for (const c of DEMO_CUSTOMERS) {
-    const cust = await prisma.retailerCustomer.create({
-      data: {
-        listingId: listing.id,
-        ownerUserId: params.demoUserId,
-        linkedUserId: null, // Strictly fictional — never linked to real users
-        name: c.name,
-        phone: c.phone,
-        email: c.email,
-        source: c.source,
-        tags: c.tags,
-        toleeShootOptIn: c.toleeShootOptIn,
-        whatsappOptIn: c.whatsappOptIn,
-        notes: 'Fictional demo customer record for sales demonstration.',
-        createdAt: new Date(now.getTime() - c.daysAgo * 24 * 60 * 60 * 1000),
-      },
-    });
-    createdCustomers.push(cust);
-  }
+  // Fictional CRM customers (batch insert for fast serverless reset)
+  await prisma.retailerCustomer.createMany({
+    data: DEMO_CUSTOMERS.map((c) => ({
+      listingId: listing.id,
+      ownerUserId: params.demoUserId,
+      linkedUserId: null,
+      name: c.name,
+      phone: c.phone,
+      email: c.email,
+      source: c.source,
+      tags: c.tags,
+      toleeShootOptIn: c.toleeShootOptIn,
+      whatsappOptIn: c.whatsappOptIn,
+      notes: 'Fictional demo customer record for sales demonstration.',
+      createdAt: new Date(now.getTime() - c.daysAgo * 24 * 60 * 60 * 1000),
+    })),
+  });
+  const createdCustomers = await prisma.retailerCustomer.findMany({
+    where: { listingId: listing.id },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true },
+  });
 
   // Sample Enquiries
   await prisma.expoEnquiry.createMany({
@@ -562,19 +568,91 @@ export async function seedDemoStorefront(params: {
     ],
   });
 
-  // Dedicated Demo QR Standee (isolated standee code)
-  const standee = await prisma.qRStandee.create({
-    data: {
-      listingId: listing.id,
-      ownerUserId: params.demoUserId,
-      standeeCode: DEMO_QR_STANDEE_CODE,
-      targetUrl: `https://www.tolee.in/expo/${finalSlug}?src=qr&qrId=${DEMO_QR_STANDEE_CODE}`,
-      totalScans: 42,
-      uniqueScans: 31,
-      attributedFollows: 14,
-      attributedEnquiries: 9,
-    },
-  });
+  // Dedicated Demo QR Standee + Sample Shoots + Disconnected WA Config (parallelized)
+  const [standee] = await Promise.all([
+    prisma.qRStandee.create({
+      data: {
+        listingId: listing.id,
+        ownerUserId: params.demoUserId,
+        standeeCode: DEMO_QR_STANDEE_CODE,
+        targetUrl: `https://www.tolee.in/expo/${finalSlug}?src=qr&qrId=${DEMO_QR_STANDEE_CODE}`,
+        totalScans: 42,
+        uniqueScans: 31,
+        attributedFollows: 14,
+        attributedEnquiries: 9,
+      },
+    }),
+    prisma.toleeShoot.createMany({
+      data: [
+        {
+          senderId: params.demoUserId,
+          title: '[DEMO] Weekend Ethnic Collection — Flat 30% Off',
+          content: 'New Bandhani & Silk Kurta drops now live on Demo Fashion Store!',
+          targetingType: 'RETAILER_CUSTOMERS',
+          targetGroups: JSON.stringify([listing.id]),
+          contentType: 'STORE',
+          contentId: listing.id,
+          deliveredCount: 145,
+          seenCount: 108,
+          clickCount: 37,
+          status: 'demo_simulated',
+          createdAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+        },
+        {
+          senderId: params.demoUserId,
+          title: '[DEMO] End of Month Clearance Preview',
+          content: 'Special member-only previews at our Bandra West boutique.',
+          targetingType: 'RETAILER_CUSTOMERS',
+          targetGroups: JSON.stringify([listing.id]),
+          contentType: 'STORE',
+          contentId: listing.id,
+          deliveredCount: 118,
+          seenCount: 84,
+          clickCount: 24,
+          status: 'demo_simulated',
+          createdAt: new Date(now.getTime() - 9 * 24 * 60 * 60 * 1000),
+        },
+      ],
+    }),
+    prisma.retailerWhatsappConfig.create({
+      data: {
+        listingId: listing.id,
+        ownerUserId: params.demoUserId,
+        mode: 'CLOUD_API',
+        connectionStatus: 'DISCONNECTED',
+      },
+    }),
+    prisma.whatsAppShoot.createMany({
+      data: [
+        {
+          userId: params.demoUserId,
+          title: '[DEMO] Festive Lookbook Broadcast (Simulated)',
+          templateMessage: 'Hi {{name}}, explore our festive silk collection with DEMO30 offer!',
+          totalMessages: 8,
+          sentCount: 8,
+          failedCount: 0,
+          pendingCount: 0,
+          status: 'DEMO_SIMULATED',
+          startedAt: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000),
+          completedAt: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000),
+          createdAt: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000),
+        },
+        {
+          userId: params.demoUserId,
+          title: '[DEMO] Loyal Shopper VIP Invite (Simulated)',
+          templateMessage: 'Hello {{name}}, visit Demo Fashion Store this weekend for early access!',
+          totalMessages: 6,
+          sentCount: 6,
+          failedCount: 0,
+          pendingCount: 0,
+          status: 'DEMO_SIMULATED',
+          startedAt: new Date(now.getTime() - 11 * 24 * 60 * 60 * 1000),
+          completedAt: new Date(now.getTime() - 11 * 24 * 60 * 60 * 1000),
+          createdAt: new Date(now.getTime() - 11 * 24 * 60 * 60 * 1000),
+        },
+      ],
+    }),
+  ]);
 
   const qrEventRows = Array.from({ length: 24 }, (_, idx) => ({
     standeeId: standee.id,
@@ -587,81 +665,6 @@ export async function seedDemoStorefront(params: {
     createdAt: new Date(now.getTime() - (idx % 14) * 24 * 60 * 60 * 1000),
   }));
   await prisma.qRScanEvent.createMany({ data: qrEventRows });
-
-  // Sample Tolee Shoot (Simulated History — zero real sends)
-  await prisma.toleeShoot.createMany({
-    data: [
-      {
-        senderId: params.demoUserId,
-        title: '[DEMO] Weekend Ethnic Collection — Flat 30% Off',
-        content: 'New Bandhani & Silk Kurta drops now live on Demo Fashion Store!',
-        targetingType: 'RETAILER_CUSTOMERS',
-        targetGroups: JSON.stringify([listing.id]),
-        contentType: 'STORE',
-        contentId: listing.id,
-        deliveredCount: 145,
-        seenCount: 108,
-        clickCount: 37,
-        status: 'demo_simulated',
-        createdAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
-      },
-      {
-        senderId: params.demoUserId,
-        title: '[DEMO] End of Month Clearance Preview',
-        content: 'Special member-only previews at our Bandra West boutique.',
-        targetingType: 'RETAILER_CUSTOMERS',
-        targetGroups: JSON.stringify([listing.id]),
-        contentType: 'STORE',
-        contentId: listing.id,
-        deliveredCount: 118,
-        seenCount: 84,
-        clickCount: 24,
-        status: 'demo_simulated',
-        createdAt: new Date(now.getTime() - 9 * 24 * 60 * 60 * 1000),
-      },
-    ],
-  });
-
-  // Honest Disconnected WhatsApp Config + Sample Simulated Campaigns
-  await prisma.retailerWhatsappConfig.create({
-    data: {
-      listingId: listing.id,
-      ownerUserId: params.demoUserId,
-      mode: 'CLOUD_API',
-      connectionStatus: 'DISCONNECTED',
-    },
-  });
-
-  await prisma.whatsAppShoot.createMany({
-    data: [
-      {
-        userId: params.demoUserId,
-        title: '[DEMO] Festive Lookbook Broadcast (Simulated)',
-        templateMessage: 'Hi {{name}}, explore our festive silk collection with DEMO30 offer!',
-        totalMessages: 8,
-        sentCount: 8,
-        failedCount: 0,
-        pendingCount: 0,
-        status: 'DEMO_SIMULATED',
-        startedAt: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000),
-        completedAt: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000),
-        createdAt: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000),
-      },
-      {
-        userId: params.demoUserId,
-        title: '[DEMO] Loyal Shopper VIP Invite (Simulated)',
-        templateMessage: 'Hello {{name}}, visit Demo Fashion Store this weekend for early access!',
-        totalMessages: 6,
-        sentCount: 6,
-        failedCount: 0,
-        pendingCount: 0,
-        status: 'DEMO_SIMULATED',
-        startedAt: new Date(now.getTime() - 11 * 24 * 60 * 60 * 1000),
-        completedAt: new Date(now.getTime() - 11 * 24 * 60 * 60 * 1000),
-        createdAt: new Date(now.getTime() - 11 * 24 * 60 * 60 * 1000),
-      },
-    ],
-  });
 
   // Sample Scratch Card Campaigns & Demo Cards (prefixed DEMO- so never confused with production codes)
   const scCamp1 = await prisma.scratchCardCampaign.create({
