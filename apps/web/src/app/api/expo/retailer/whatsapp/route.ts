@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { decryptSecret, encryptSecret, resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 import { EvolutionEngine } from '@/lib/evolutionApiService';
+import { getOrCreateWhatsAppSession, sendDirectWhatsAppMessage } from '@/lib/baileysSession';
 import { fetchMetaMessageTemplates, sendWhatomateCloudMessage } from '@/lib/whatomateService';
 import { getExpoRetailerActor } from '@/lib/expoListingAuth';
 import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
@@ -50,7 +51,7 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
 
-    const [config, shoots, optedInCustomers] = await Promise.all([
+    const [config, shoots, rawCustomers, rawLeads] = await Promise.all([
       prisma.retailerWhatsappConfig.findUnique({
         where: { listingId: resolved.listing.id },
         select: {
@@ -73,13 +74,49 @@ export async function GET(req: Request) {
         where: {
           listingId: resolved.listing.id,
           ownerUserId: userId,
-          whatsappOptIn: true,
           phone: { not: null },
         },
-        select: { id: true, name: true, phone: true, source: true },
+        select: { id: true, name: true, phone: true, source: true, whatsappOptIn: true },
+        orderBy: { createdAt: 'desc' },
         take: 500,
       }),
+      prisma.expoLead.findMany({
+        where: {
+          listingId: resolved.listing.id,
+          phone: { not: '' },
+        },
+        select: { id: true, name: true, phone: true },
+        orderBy: { createdAt: 'desc' },
+        take: 250,
+      }),
     ]);
+
+    const seenPhones = new Set<string>();
+    const optedInCustomers: Array<{ id: string; name: string; phone: string; source: string; whatsappOptIn?: boolean }> = [];
+    for (const c of rawCustomers) {
+      const digits = String(c.phone || '').replace(/\D/g, '').slice(-10);
+      if (digits.length < 10 || seenPhones.has(digits)) continue;
+      seenPhones.add(digits);
+      optedInCustomers.push({
+        id: c.id,
+        name: c.name || 'Customer',
+        phone: c.phone || '',
+        source: c.source || 'CUSTOMER',
+        whatsappOptIn: c.whatsappOptIn,
+      });
+    }
+    for (const l of rawLeads) {
+      const digits = String(l.phone || '').replace(/\D/g, '').slice(-10);
+      if (digits.length < 10 || seenPhones.has(digits)) continue;
+      seenPhones.add(digits);
+      optedInCustomers.push({
+        id: `lead:${l.id}`,
+        name: l.name || 'Enquiry Lead',
+        phone: l.phone || '',
+        source: 'ENQUIRY_LEAD',
+        whatsappOptIn: true,
+      });
+    }
 
     return NextResponse.json({
       success: true,
@@ -217,16 +254,46 @@ export async function POST(req: Request) {
       });
     }
 
-    if (action === 'CHECK_EVOLUTION_QR') {
+    if (action === 'CHECK_EVOLUTION_QR' || action === 'CHECK_QR_STATUS') {
       const instanceName = `tolee_retailer_${resolved.listing.id.slice(-8)}`;
-      const evo = await EvolutionEngine.connectInstance(instanceName);
-      if (!evo.success) {
+      const connState = await EvolutionEngine.getConnectionState(instanceName).catch(() => ({
+        state: 'close' as const,
+        instanceName,
+        phoneNumber: null,
+      }));
+
+      let isConnected = connState.state === 'open';
+      let qrBase64: string | null = null;
+      let phoneNumber: string | null = connState.phoneNumber || null;
+      let gateway = 'evolution-go';
+
+      if (!isConnected) {
+        const evo = await EvolutionEngine.connectInstance(instanceName);
+        if (evo.success && evo.qrCodeDataUrl) {
+          qrBase64 = evo.qrCodeDataUrl;
+        } else {
+          // Fallback to in-process Baileys QR session when Evolution Go external server is not configured
+          gateway = 'baileys-direct';
+          let sessionState = await getOrCreateWhatsAppSession(instanceName);
+          if (!sessionState.qrCodeDataUrl && sessionState.status !== 'CONNECTED') {
+            await new Promise((r) => setTimeout(r, 1500));
+            sessionState = await getOrCreateWhatsAppSession(instanceName);
+          }
+          if (sessionState.status === 'CONNECTED') {
+            isConnected = true;
+            phoneNumber = sessionState.phoneNumber || phoneNumber;
+          } else {
+            qrBase64 = sessionState.qrCodeDataUrl || null;
+          }
+        }
+      }
+
+      if (!isConnected && !qrBase64) {
         return NextResponse.json(
           {
             success: false,
             error:
-              evo.error ||
-              'Evolution QR gateway is currently unreachable. For reliable production messaging, configure Official Meta WhatsApp Cloud API.',
+              'QR Gateway is currently offline (set EVOLUTION_GO_URL in environment or use Direct WhatsApp Shoot below to message customers immediately).',
           },
           { status: 503 }
         );
@@ -238,20 +305,24 @@ export async function POST(req: Request) {
           listingId: resolved.listing.id,
           ownerUserId: userId,
           mode: 'EVOLUTION_QR',
-          connectionStatus: evo.status === 'CONNECTED' ? 'CONNECTED' : 'DISCONNECTED',
-          lastVerifiedAt: evo.status === 'CONNECTED' ? new Date() : null,
+          displayPhone: phoneNumber,
+          connectionStatus: isConnected ? 'CONNECTED' : 'DISCONNECTED',
+          lastVerifiedAt: isConnected ? new Date() : null,
         },
         update: {
           mode: 'EVOLUTION_QR',
-          connectionStatus: evo.status === 'CONNECTED' ? 'CONNECTED' : 'DISCONNECTED',
-          ...(evo.status === 'CONNECTED' ? { lastVerifiedAt: new Date() } : {}),
+          ...(phoneNumber ? { displayPhone: phoneNumber } : {}),
+          connectionStatus: isConnected ? 'CONNECTED' : 'DISCONNECTED',
+          ...(isConnected ? { lastVerifiedAt: new Date() } : {}),
         },
       });
 
       return NextResponse.json({
         success: true,
-        status: evo.status,
-        qrBase64: evo.qrBase64 || null,
+        status: isConnected ? 'CONNECTED' : 'SCAN_QR',
+        qrBase64,
+        phoneNumber,
+        gateway,
       });
     }
 
@@ -347,20 +418,56 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'Message or approved template name is required.' }, { status: 400 });
       }
 
-      const customers = await prisma.retailerCustomer.findMany({
-        where: {
-          listingId: resolved.listing.id,
-          ownerUserId: userId,
-          whatsappOptIn: true,
-          phone: { not: null },
-          ...(customerIds.length > 0 ? { id: { in: customerIds } } : {}),
-        },
-        select: { id: true, name: true, phone: true },
-        take: 100,
-      });
+      const rawExtra = String(body.extraNumbers || '').trim();
+      const leadIds = customerIds.filter((id: string) => id.startsWith('lead:')).map((id: string) => id.slice(5));
+      const realCustomerIds = customerIds.filter((id: string) => !id.startsWith('lead:'));
+
+      const [dbCustomers, dbLeads] = await Promise.all([
+        prisma.retailerCustomer.findMany({
+          where: {
+            listingId: resolved.listing.id,
+            ownerUserId: userId,
+            phone: { not: null },
+            ...(customerIds.length > 0 ? { id: { in: realCustomerIds.length > 0 ? realCustomerIds : ['__none__'] } } : {}),
+          },
+          select: { id: true, name: true, phone: true },
+          take: 200,
+        }),
+        prisma.expoLead.findMany({
+          where: {
+            listingId: resolved.listing.id,
+            phone: { not: '' },
+            ...(customerIds.length > 0 ? { id: { in: leadIds.length > 0 ? leadIds : ['__none__'] } } : {}),
+          },
+          select: { id: true, name: true, phone: true },
+          take: 150,
+        }),
+      ]);
+
+      const recipientMap = new Map<string, { id: string; name: string; phone: string }>();
+      for (const c of [...dbCustomers, ...dbLeads]) {
+        const digits = String(c.phone || '').replace(/\D/g, '').slice(-10);
+        if (digits.length >= 10 && !recipientMap.has(digits)) {
+          recipientMap.set(digits, { id: c.id, name: c.name || 'Customer', phone: c.phone || '' });
+        }
+      }
+      if (rawExtra) {
+        rawExtra
+          .split(/[\n,;]+/)
+          .map((n) => n.trim())
+          .filter(Boolean)
+          .forEach((num, i) => {
+            const digits = num.replace(/\D/g, '').slice(-10);
+            if (digits.length >= 10 && !recipientMap.has(digits)) {
+              recipientMap.set(digits, { id: `extra_${i}`, name: 'Customer', phone: num });
+            }
+          });
+      }
+
+      const customers = Array.from(recipientMap.values()).slice(0, 150);
 
       if (customers.length === 0) {
-        return NextResponse.json({ success: false, error: 'No opted-in customers with phone numbers selected.' }, { status: 400 });
+        return NextResponse.json({ success: false, error: 'No customers or phone numbers selected.' }, { status: 400 });
       }
 
       // Strict Demo Mode safeguard: never call Meta or Evolution external APIs, never send real WhatsApp messages
@@ -537,10 +644,19 @@ export async function POST(req: Request) {
             }
           }
         } else {
-          const evoRes = await EvolutionEngine.sendMessage(instanceName, cleanPhone, personalized);
-          delivered = evoRes.success;
-          msgId = evoRes.messageId || null;
-          errText = evoRes.error || null;
+          const evoRes = await EvolutionEngine.sendTextMessage(instanceName, cleanPhone, personalized);
+          if (evoRes.success) {
+            delivered = true;
+            msgId = evoRes.messageId || null;
+          } else {
+            const baileysRes = await sendDirectWhatsAppMessage(instanceName, cleanPhone, personalized).catch(() => ({
+              success: false,
+              error: evoRes.error,
+            }));
+            delivered = Boolean(baileysRes.success);
+            msgId = (baileysRes as any).messageId || null;
+            errText = (baileysRes as any).error || evoRes.error || null;
+          }
         }
 
         if (delivered) sentCount++;

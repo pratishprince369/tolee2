@@ -8,8 +8,10 @@ import { generateInstantQR, sendDirectWhatsAppMessage } from '@/lib/baileysSessi
  * The official Evolution API integration for WhatsApp Web / Baileys instances.
  */
 
-const DEFAULT_EVOLUTION_URL = process.env.EVOLUTION_API_URL || 'https://evolution-api.tolee.in';
-const DEFAULT_EVOLUTION_KEY = process.env.EVOLUTION_API_KEY || 'tolee_evolution_secret_key';
+const DEFAULT_EVOLUTION_URL =
+  process.env.EVOLUTION_GO_URL || process.env.EVOLUTION_API_URL || 'https://evolution-api.tolee.in';
+const DEFAULT_EVOLUTION_KEY =
+  process.env.EVOLUTION_GO_API_KEY || process.env.EVOLUTION_API_KEY || 'tolee_evolution_secret_key';
 
 export interface EvolutionConnectionState {
   state: 'open' | 'connecting' | 'close' | 'DISCONNECTED';
@@ -75,7 +77,7 @@ export class EvolutionApiService {
   }
 
   /**
-   * 2. Connect / Fetch Live Real QR Code from Evolution API
+   * 2. Connect / Fetch Live Real QR Code from Evolution Go (/instance/{name}/qrcode) or Evolution v2 (/instance/connect/{name})
    */
   async connectInstance(instanceName: string): Promise<{
     success: boolean;
@@ -85,42 +87,52 @@ export class EvolutionApiService {
     error?: string;
   }> {
     try {
-      // First ensure instance exists
       await this.createInstance(instanceName);
 
-      const url = `${this.baseUrl}/instance/connect/${encodeURIComponent(instanceName)}`;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3000);
+      const candidateUrls = [
+        `${this.baseUrl}/instance/${encodeURIComponent(instanceName)}/qrcode`,
+        `${this.baseUrl}/instance/connect/${encodeURIComponent(instanceName)}`,
+      ];
 
-      const res = await fetch(url, {
-        headers: this.getHeaders(),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
+      for (const url of candidateUrls) {
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 3500);
+          const res = await fetch(url, {
+            headers: this.getHeaders(),
+            signal: controller.signal,
+          });
+          clearTimeout(timeout);
 
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && (data.base64 || data.code)) {
-        const qrUrl = data.base64?.startsWith('data:image')
-          ? data.base64
-          : data.base64
-          ? `data:image/png;base64,${data.base64}`
-          : null;
-        return {
-          success: true,
-          qrCodeDataUrl: qrUrl || (await generateInstantQR(data.code)),
-          code: data.code,
-          pairingCode: data.pairingCode,
-        };
+          const data = await res.json().catch(() => ({}));
+          const rawBase64 = data.base64 || data.qrcode?.base64 || data.qr;
+          const rawCode = data.code || data.qrcode?.code;
+          if (res.ok && (rawBase64 || rawCode)) {
+            const qrUrl = rawBase64?.startsWith('data:image')
+              ? rawBase64
+              : rawBase64
+              ? `data:image/png;base64,${rawBase64}`
+              : null;
+            return {
+              success: true,
+              qrCodeDataUrl: qrUrl || (await generateInstantQR(rawCode)),
+              code: rawCode,
+              pairingCode: data.pairingCode,
+            };
+          }
+        } catch {
+          // Try next endpoint format
+        }
       }
 
       return {
         success: false,
-        error: 'Evolution API server is not responding. Please check server URL or link via Phone Number / Instant Link button below.',
+        error: 'Evolution Go / API server is not responding yet.',
       };
     } catch (err: any) {
       return {
         success: false,
-        error: 'Evolution API server unreachable. Please verify EVOLUTION_API_URL or use instant connect.',
+        error: 'Evolution Go / API server unreachable.',
       };
     }
   }
@@ -191,7 +203,7 @@ export class EvolutionApiService {
   }
 
   /**
-   * 4. Send Real Text Message over Evolution API
+   * 4. Send Real Text Message over Evolution Go (/message/sendText) or Evolution v2 (/message/sendText/{instance})
    */
   async sendTextMessage(
     instanceName: string,
@@ -200,36 +212,49 @@ export class EvolutionApiService {
   ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     const cleanNumber = phoneNumber.replace(/[^\d]/g, '');
 
-    try {
-      const url = `${this.baseUrl}/message/sendText/${encodeURIComponent(instanceName)}`;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 6000);
+    const endpoints = [
+      `${this.baseUrl}/message/sendText/${encodeURIComponent(instanceName)}`,
+      `${this.baseUrl}/message/sendText`,
+    ];
 
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: this.getHeaders(),
-        signal: controller.signal,
-        body: JSON.stringify({
-          number: cleanNumber,
-          text: messageText,
-          options: {
-            delay: 1200,
-            presence: 'composing',
-            linkPreview: true,
+    for (const url of endpoints) {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 6000);
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            ...this.getHeaders(),
+            instanceName,
           },
-        }),
-      });
-      clearTimeout(timeout);
+          signal: controller.signal,
+          body: JSON.stringify({
+            number: cleanNumber,
+            text: messageText,
+            options: {
+              delay: 1200,
+              presence: 'composing',
+              linkPreview: true,
+            },
+          }),
+        });
+        clearTimeout(timeout);
 
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.key?.id) {
-        return { success: true, messageId: data.key.id };
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && (data?.key?.id || data?.id || data?.messageId || data?.success)) {
+          return { success: true, messageId: data?.key?.id || data?.id || data?.messageId };
+        }
+      } catch {
+        // Try next endpoint format
       }
-
-      return { success: false, error: data?.response?.message || 'Evolution API send error' };
-    } catch (err: any) {
-      return { success: false, error: err.message };
     }
+
+    return { success: false, error: 'Evolution Go / API send error' };
+  }
+
+  async sendMessage(instanceName: string, phoneNumber: string, messageText: string) {
+    return this.sendTextMessage(instanceName, phoneNumber, messageText);
   }
 
   /**

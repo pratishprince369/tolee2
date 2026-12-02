@@ -30,21 +30,11 @@ export function RetailerCustomersAndShootsTab({
   const [waShoots, setWaShoots] = useState<any[]>([]);
   const [waCustomers, setWaCustomers] = useState<any[]>([]);
   const [waUsage, setWaUsage] = useState({ used: 0, limit: 0 });
-  const [waCloudForm, setWaCloudForm] = useState({
-    phoneNumberId: '',
-    wabaId: '',
-    accessToken: '',
-    apiUrl: 'https://graph.facebook.com',
-    apiVersion: 'v20.0',
-  });
-  const [openwaForm, setOpenwaForm] = useState({ openwaUrl: '', openwaApiKey: '' });
-  const [metaTemplates, setMetaTemplates] = useState<Array<{ name: string; status: string; language: string }>>([]);
   const [directQueue, setDirectQueue] = useState<Array<{ id: string; shootId: string; name: string; phone: string; message: string; waMeUrl: string; sent?: boolean }>>([]);
   const [waCampaignForm, setWaCampaignForm] = useState({
     title: '',
     message: '',
-    templateName: '',
-    languageCode: 'en',
+    extraNumbers: '',
     selectedIds: [] as string[],
   });
   const [evoQr, setEvoQr] = useState<string | null>(null);
@@ -318,30 +308,10 @@ export function RetailerCustomersAndShootsTab({
     );
   }
 
-  // WhatsApp Shoot Section
-  const saveCloudGateway = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setWaBusy(true);
-    setStatusMsg(null);
-    try {
-      const res = await fetch('/api/expo/retailer/whatsapp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'SAVE_CLOUD_CONFIG', listingId: listing.id, ...waCloudForm }),
-      });
-      const data = await res.json();
-      if (!data.success) alert(data.error || 'Verification failed');
-      else {
-        setStatusMsg('Official Meta WhatsApp Cloud API verified & connected.');
-        loadWhatsapp();
-      }
-    } finally {
-      setWaBusy(false);
-    }
-  };
-
+  // WhatsApp Shoot Section (Direct QR Code + Existing Numbers)
   const checkEvolutionQr = async () => {
     setWaBusy(true);
+    setStatusMsg(null);
     try {
       const res = await fetch('/api/expo/retailer/whatsapp', {
         method: 'POST',
@@ -349,9 +319,14 @@ export function RetailerCustomersAndShootsTab({
         body: JSON.stringify({ action: 'CHECK_EVOLUTION_QR', listingId: listing.id }),
       });
       const data = await res.json();
-      if (!data.success) alert(data.error);
-      else {
+      if (!data.success) {
+        setStatusMsg(data.error || 'QR server offline — you can still use Direct WhatsApp Shoot below.');
+      } else {
         if (data.qrBase64) setEvoQr(data.qrBase64);
+        if (data.status === 'CONNECTED') {
+          setEvoQr(null);
+          setStatusMsg(`WhatsApp Connected (${data.phoneNumber || 'Linked Device'})!`);
+        }
         loadWhatsapp();
       }
     } finally {
@@ -359,42 +334,25 @@ export function RetailerCustomersAndShootsTab({
     }
   };
 
-  const connectOpenWaGateway = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setWaBusy(true);
-    setStatusMsg(null);
-    try {
-      const res = await fetch('/api/expo/retailer/whatsapp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'CONNECT_OPENWA_GATEWAY', listingId: listing.id, ...openwaForm }),
-      });
-      const data = await res.json();
-      if (!data.success) alert(data.error || 'OpenWA connection failed');
-      else {
-        setStatusMsg('Self-hosted OpenWA Gateway connected.');
-        loadWhatsapp();
-      }
-    } finally {
-      setWaBusy(false);
-    }
-  };
-
-  const fetchApprovedTemplates = async () => {
-    setWaBusy(true);
-    try {
-      const res = await fetch('/api/expo/retailer/whatsapp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'FETCH_META_TEMPLATES', listingId: listing.id }),
-      });
-      const data = await res.json();
-      if (!data.success) alert(data.error || 'Could not fetch templates');
-      else setMetaTemplates(data.templates || []);
-    } finally {
-      setWaBusy(false);
-    }
-  };
+  useEffect(() => {
+    if (section !== 'whatsapp-shoot' || !evoQr || waConfig?.connectionStatus === 'CONNECTED') return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch('/api/expo/retailer/whatsapp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'CHECK_QR_STATUS', listingId: listing.id }),
+        });
+        const data = await res.json();
+        if (data?.success && data.status === 'CONNECTED') {
+          setEvoQr(null);
+          setStatusMsg(`WhatsApp Connected (${data.phoneNumber || 'Linked Device'})!`);
+          loadWhatsapp();
+        }
+      } catch {}
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [section, evoQr, waConfig?.connectionStatus]);
 
   const sendWhatsappCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -405,7 +363,7 @@ export function RetailerCustomersAndShootsTab({
       const action = isDemo
         ? 'SIMULATE_DEMO_CAMPAIGN'
         : isConnected
-          ? 'SEND_TEMPLATE_CAMPAIGN'
+          ? 'SEND_CAMPAIGN'
           : 'SEND_DIRECT_CAMPAIGN';
       const res = await fetch('/api/expo/retailer/whatsapp', {
         method: 'POST',
@@ -415,8 +373,7 @@ export function RetailerCustomersAndShootsTab({
           listingId: listing.id,
           title: waCampaignForm.title,
           message: waCampaignForm.message,
-          templateName: waCampaignForm.templateName,
-          languageCode: waCampaignForm.languageCode,
+          extraNumbers: waCampaignForm.extraNumbers,
           customerIds: waCampaignForm.selectedIds,
         }),
       });
@@ -429,7 +386,7 @@ export function RetailerCustomersAndShootsTab({
         setStatusMsg(
           data.message || `Campaign finished: ${data.sentCount} Sent, ${data.failedCount} Failed.`
         );
-        setWaCampaignForm({ title: '', message: '', templateName: '', languageCode: 'en', selectedIds: [] });
+        setWaCampaignForm({ title: '', message: '', extraNumbers: '', selectedIds: [] });
         loadWhatsapp();
       }
     } finally {
@@ -458,7 +415,7 @@ export function RetailerCustomersAndShootsTab({
         <div>
           <h2 className="text-base font-black flex items-center gap-2">
             <MessageSquare className="w-4 h-4 text-emerald-600" />
-            <span>WhatsApp Shoot (Cloud API &amp; QR Connection)</span>
+            <span>WhatsApp Shoot (Direct QR Connection)</span>
           </h2>
           <p className="text-xs text-slate-500">
             Status: <strong>{waConfig?.connectionStatus || 'DISCONNECTED'}</strong> {waConfig?.displayPhone ? `(${waConfig.displayPhone})` : ''} • Monthly Usage: {waUsage.used} / {waUsage.limit}
@@ -488,121 +445,113 @@ export function RetailerCustomersAndShootsTab({
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-            <form onSubmit={saveCloudGateway} autoComplete="off" className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-2.5">
-              <div className="font-black text-emerald-700 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4" /> Official Meta Cloud API / Botmitra BSP
-              </div>
-              <select
-                value={waCloudForm.apiUrl}
-                onChange={(e) =>
-                  setWaCloudForm({
-                    ...waCloudForm,
-                    apiUrl: e.target.value,
-                    apiVersion: e.target.value.includes('botmitra') ? 'v19.0' : 'v20.0',
-                  })
-                }
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
-              >
-                <option value="https://graph.facebook.com">Meta Graph API (graph.facebook.com)</option>
-                <option value="https://crm.botmitra.com/api/meta">Botmitra BSP (crm.botmitra.com/api/meta)</option>
-              </select>
-              <input type="text" name="wa_phone_number_id" autoComplete="off" required placeholder="Phone Number ID (numeric)" value={waCloudForm.phoneNumberId} onChange={(e) => setWaCloudForm({ ...waCloudForm, phoneNumberId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
-              <input type="text" name="wa_waba_id" autoComplete="off" required placeholder="WhatsApp Business Account (WABA) ID" value={waCloudForm.wabaId} onChange={(e) => setWaCloudForm({ ...waCloudForm, wabaId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
-              <input type="password" name="wa_access_token" autoComplete="new-password" required placeholder="Permanent System User Access Token" value={waCloudForm.accessToken} onChange={(e) => setWaCloudForm({ ...waCloudForm, accessToken: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
-              <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={waBusy} className="bg-emerald-600 text-white font-bold rounded-xl text-xs">
-                  <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Verify &amp; Connect Cloud API
-                </Button>
-                {waConfig?.connectionStatus === 'CONNECTED' && waConfig?.mode === 'CLOUD_API' && (
-                  <Button type="button" variant="outline" onClick={fetchApprovedTemplates} disabled={waBusy} className="rounded-xl text-xs font-bold">
-                    Load Approved Templates
-                  </Button>
-                )}
-              </div>
-            </form>
-
-            <div className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-2.5">
-              <div className="font-black text-amber-700 flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4" /> Self-Hosted OpenWA / Evolution QR Gateway
+          {/* Direct QR Connection Card (No API keys or tokens required) */}
+          <div className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-4 text-xs">
+            <div className="space-y-1.5 max-w-xl">
+              <div className="font-black text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4" /> Scan WhatsApp QR Code (No API Setup Needed)
               </div>
               <p className="text-[11px] text-slate-500">
-                Connect your OpenWA Gateway (from whats-app-shoot Docker) or Evolution API QR server. If neither is configured, you can still use <strong>Direct WhatsApp Shoot</strong> below!
+                Open WhatsApp on your phone → <strong>Linked Devices</strong> → <strong>Link a Device</strong> → scan the QR code to send bulk WhatsApp shoots directly from your shop number to all existing customers &amp; enquiry leads.
               </p>
-              <form onSubmit={connectOpenWaGateway} className="space-y-2">
-                <input
-                  type="url"
-                  placeholder="OpenWA Gateway URL (e.g. https://wa.yourdomain.com)"
-                  value={openwaForm.openwaUrl}
-                  onChange={(e) => setOpenwaForm({ ...openwaForm, openwaUrl: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
-                />
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder="OpenWA API Key (optional)"
-                  value={openwaForm.openwaApiKey}
-                  onChange={(e) => setOpenwaForm({ ...openwaForm, openwaApiKey: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
-                />
-                <div className="flex flex-wrap gap-2">
-                  <Button type="submit" variant="outline" disabled={waBusy} className="rounded-xl text-xs font-bold">
-                    Connect OpenWA Gateway
-                  </Button>
-                  <Button type="button" variant="outline" onClick={checkEvolutionQr} disabled={waBusy} className="rounded-xl text-xs font-bold">
-                    Connect via QR Scan
-                  </Button>
-                </div>
-              </form>
-              {evoQr && <img src={evoQr} alt="WhatsApp QR" className="w-36 h-36 rounded-xl border p-1 bg-white" />}
+              <div className="pt-1 flex flex-wrap items-center gap-2">
+                <Button type="button" onClick={checkEvolutionQr} disabled={waBusy} className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold">
+                  {waBusy ? 'Generating QR...' : waConfig?.connectionStatus === 'CONNECTED' ? 'Refresh QR / Status' : 'Generate WhatsApp QR Code'}
+                </Button>
+                <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
+                  waConfig?.connectionStatus === 'CONNECTED'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}>
+                  {waConfig?.connectionStatus === 'CONNECTED'
+                    ? `Connected ${waConfig?.displayPhone ? `(${waConfig.displayPhone})` : ''}`
+                    : 'Not Paired (Direct Shoot Still Works)'}
+                </span>
+              </div>
             </div>
+            {evoQr && (
+              <div className="p-2 rounded-2xl bg-white border border-slate-200 shadow-xs text-center">
+                <img src={evoQr} alt="WhatsApp QR Code" className="w-40 h-40 rounded-xl" />
+                <div className="text-[10px] font-bold text-slate-500 mt-1">Scan with WhatsApp</div>
+              </div>
+            )}
           </div>
 
           <form onSubmit={sendWhatsappCampaign} className="space-y-3 p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-200 dark:border-zinc-800 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-black">Send Campaign to Opted-In Customers ({waCustomers.length} eligible)</div>
-              {!isDemo && waConfig?.connectionStatus !== 'CONNECTED' && (
-                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                  Direct WhatsApp Shoot Ready (No API Needed)
-                </span>
-              )}
+              <div className="font-black">
+                Select Existing Customers / Leads ({waCampaignForm.selectedIds.length > 0 ? `${waCampaignForm.selectedIds.length} selected` : `All ${waCustomers.length} numbers`})
+              </div>
+              <div className="flex items-center gap-2">
+                {waCustomers.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setWaCampaignForm({ ...waCampaignForm, selectedIds: waCustomers.map((c) => c.id) })}
+                      className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      Select All ({waCustomers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWaCampaignForm({ ...waCampaignForm, selectedIds: [] })}
+                      className="text-[11px] font-bold text-slate-500 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <input type="text" placeholder="Campaign Name" value={waCampaignForm.title} onChange={(e) => setWaCampaignForm({ ...waCampaignForm, title: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
-              {metaTemplates.length > 0 ? (
-                <select
-                  value={waCampaignForm.templateName}
-                  onChange={(e) => {
-                    const tpl = metaTemplates.find((t) => t.name === e.target.value);
-                    setWaCampaignForm({
-                      ...waCampaignForm,
-                      templateName: e.target.value,
-                      languageCode: tpl?.language || waCampaignForm.languageCode,
-                    });
-                  }}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                >
-                  <option value="">-- Select Approved Template --</option>
-                  {metaTemplates.map((t) => (
-                    <option key={`${t.name}-${t.language}`} value={t.name}>
-                      {t.name} ({t.language} • {t.status})
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input type="text" placeholder="Approved Template Name (optional for Cloud API)" value={waCampaignForm.templateName} onChange={(e) => setWaCampaignForm({ ...waCampaignForm, templateName: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
-              )}
-              <select
-                value={waCampaignForm.languageCode}
-                onChange={(e) => setWaCampaignForm({ ...waCampaignForm, languageCode: e.target.value })}
+
+            {waCustomers.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-40 overflow-y-auto p-2 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700">
+                {waCustomers.map((c) => {
+                  const checked = waCampaignForm.selectedIds.includes(c.id);
+                  return (
+                    <label key={c.id} className="flex items-center gap-2 text-[11px] cursor-pointer p-1 rounded hover:bg-slate-50 dark:hover:bg-zinc-800">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const next = e.target.checked
+                            ? [...waCampaignForm.selectedIds, c.id]
+                            : waCampaignForm.selectedIds.filter((id) => id !== c.id);
+                          setWaCampaignForm({ ...waCampaignForm, selectedIds: next });
+                        }}
+                      />
+                      <span className="truncate font-semibold">{c.name}</span>
+                      <span className="text-slate-400 shrink-0">{c.phone}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                placeholder="Campaign Name (e.g. Weekend Offer)"
+                value={waCampaignForm.title}
+                onChange={(e) => setWaCampaignForm({ ...waCampaignForm, title: e.target.value })}
                 className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-              >
-                <option value="en">Language: English (en)</option>
-                <option value="hi">Language: Hindi (hi)</option>
-                <option value="mr">Language: Marathi (mr)</option>
-              </select>
+              />
+              <input
+                type="text"
+                placeholder="Extra mobile numbers (comma separated, optional)"
+                value={waCampaignForm.extraNumbers}
+                onChange={(e) => setWaCampaignForm({ ...waCampaignForm, extraNumbers: e.target.value })}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+              />
             </div>
-            <textarea rows={3} placeholder="Message text (use {{name}} for customer name)..." value={waCampaignForm.message} onChange={(e) => setWaCampaignForm({ ...waCampaignForm, message: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
+            <textarea
+              rows={3}
+              required
+              placeholder="Message text (use {{name}} for customer name)..."
+              value={waCampaignForm.message}
+              onChange={(e) => setWaCampaignForm({ ...waCampaignForm, message: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+            />
             {waCampaignForm.message.trim() && (
               <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 text-[11px]">
                 <span className="font-black uppercase text-emerald-800 dark:text-emerald-300">Live Message Preview:</span>
@@ -613,7 +562,7 @@ export function RetailerCustomersAndShootsTab({
             )}
             <Button
               type="submit"
-              disabled={waBusy || waCustomers.length === 0}
+              disabled={waBusy || (waCustomers.length === 0 && !waCampaignForm.extraNumbers.trim())}
               className="bg-emerald-600 text-white font-black rounded-xl text-xs px-5"
             >
               {waBusy
@@ -621,8 +570,8 @@ export function RetailerCustomersAndShootsTab({
                 : isDemo
                   ? 'Simulate Demo WhatsApp Preview'
                   : waConfig?.connectionStatus === 'CONNECTED'
-                    ? 'Launch WhatsApp Campaign'
-                    : `Create Direct WhatsApp Shoot (${waCustomers.length} Customers)`}
+                    ? 'Shoot WhatsApp via Connected QR'
+                    : `Shoot WhatsApp Messages (${waCampaignForm.selectedIds.length || waCustomers.length} Customers)`}
             </Button>
           </form>
 
