@@ -30,11 +30,15 @@ export class EvolutionApiService {
     this.apiKey = customKey || DEFAULT_EVOLUTION_KEY;
   }
 
-  private getHeaders() {
+  private getHeaders(instanceToken?: string) {
     return {
       'Content-Type': 'application/json',
-      apikey: this.apiKey,
+      apikey: instanceToken || this.apiKey,
     };
+  }
+
+  private getInstanceToken(instanceName: string) {
+    return `tolee_token_${instanceName}`;
   }
 
   /**
@@ -77,7 +81,7 @@ export class EvolutionApiService {
   }
 
   /**
-   * 2. Connect / Fetch Live Real QR Code from Evolution Go (/instance/{name}/qrcode) or Evolution v2 (/instance/connect/{name})
+   * 2. Connect / Fetch Live Real QR Code from Evolution Go (/instance/connect + /instance/qr) or Evolution v2
    */
   async connectInstance(instanceName: string): Promise<{
     success: boolean;
@@ -88,36 +92,45 @@ export class EvolutionApiService {
   }> {
     try {
       await this.createInstance(instanceName);
+      const instToken = this.getInstanceToken(instanceName);
 
-      const candidateUrls = [
-        `${this.baseUrl}/instance/${encodeURIComponent(instanceName)}/qrcode`,
-        `${this.baseUrl}/instance/connect/${encodeURIComponent(instanceName)}`,
+      // Evolution Go: POST /instance/connect with instance token, then GET /instance/qr
+      try {
+        await fetch(`${this.baseUrl}/instance/connect`, {
+          method: 'POST',
+          headers: this.getHeaders(instToken),
+          body: JSON.stringify({}),
+          signal: AbortSignal.timeout(3500),
+        });
+      } catch {}
+
+      const candidateRequests: Array<{ url: string; headers: Record<string, string> }> = [
+        { url: `${this.baseUrl}/instance/qr`, headers: this.getHeaders(instToken) },
+        { url: `${this.baseUrl}/instance/${encodeURIComponent(instanceName)}/qrcode`, headers: this.getHeaders() },
+        { url: `${this.baseUrl}/instance/connect/${encodeURIComponent(instanceName)}`, headers: this.getHeaders() },
       ];
 
-      for (const url of candidateUrls) {
+      for (const reqInfo of candidateRequests) {
         try {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 3500);
-          const res = await fetch(url, {
-            headers: this.getHeaders(),
-            signal: controller.signal,
+          const res = await fetch(reqInfo.url, {
+            headers: reqInfo.headers,
+            signal: AbortSignal.timeout(4000),
           });
-          clearTimeout(timeout);
-
           const data = await res.json().catch(() => ({}));
-          const rawBase64 = data.base64 || data.qrcode?.base64 || data.qr;
-          const rawCode = data.code || data.qrcode?.code;
+          const payload = data?.data || data;
+          const rawBase64 = payload?.Qrcode || payload?.qrcode || payload?.base64 || payload?.qr || data?.qrcode?.base64;
+          const rawCode = payload?.Code || payload?.code || data?.qrcode?.code;
           if (res.ok && (rawBase64 || rawCode)) {
-            const qrUrl = rawBase64?.startsWith('data:image')
+            const qrUrl = typeof rawBase64 === 'string' && rawBase64.startsWith('data:image')
               ? rawBase64
-              : rawBase64
+              : typeof rawBase64 === 'string' && rawBase64.length > 30
               ? `data:image/png;base64,${rawBase64}`
               : null;
             return {
               success: true,
               qrCodeDataUrl: qrUrl || (await generateInstantQR(rawCode)),
               code: rawCode,
-              pairingCode: data.pairingCode,
+              pairingCode: payload?.pairingCode,
             };
           }
         } catch {
@@ -170,9 +183,27 @@ export class EvolutionApiService {
   }
 
   /**
-   * 3. Get Real Connection State (open, connecting, close)
+   * 3. Get Real Connection State (Evolution Go /instance/status + Evolution v2)
    */
   async getConnectionState(instanceName: string): Promise<EvolutionConnectionState> {
+    const instToken = this.getInstanceToken(instanceName);
+    try {
+      const goRes = await fetch(`${this.baseUrl}/instance/status`, {
+        headers: this.getHeaders(instToken),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (goRes.ok) {
+        const goData = await goRes.json().catch(() => ({}));
+        const st = goData?.data || goData;
+        const isOpen = Boolean(st?.Connected || st?.LoggedIn || st?.connected || st?.loggedIn);
+        return {
+          instanceName,
+          state: isOpen ? 'open' : 'connecting',
+          phoneNumber: st?.Jid || st?.jid || null,
+        };
+      }
+    } catch {}
+
     try {
       const url = `${this.baseUrl}/instance/connectionState/${encodeURIComponent(instanceName)}`;
       const controller = new AbortController();
@@ -203,7 +234,7 @@ export class EvolutionApiService {
   }
 
   /**
-   * 4. Send Real Text Message over Evolution Go (/message/sendText) or Evolution v2 (/message/sendText/{instance})
+   * 4. Send Real Text Message over Evolution Go (/send/text) or Evolution v2 (/message/sendText/{instance})
    */
   async sendTextMessage(
     instanceName: string,
@@ -211,24 +242,20 @@ export class EvolutionApiService {
     messageText: string
   ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     const cleanNumber = phoneNumber.replace(/[^\d]/g, '');
+    const instToken = this.getInstanceToken(instanceName);
 
-    const endpoints = [
-      `${this.baseUrl}/message/sendText/${encodeURIComponent(instanceName)}`,
-      `${this.baseUrl}/message/sendText`,
+    const attempts: Array<{ url: string; headers: Record<string, string> }> = [
+      { url: `${this.baseUrl}/send/text`, headers: this.getHeaders(instToken) },
+      { url: `${this.baseUrl}/message/sendText/${encodeURIComponent(instanceName)}`, headers: this.getHeaders() },
+      { url: `${this.baseUrl}/message/sendText`, headers: { ...this.getHeaders(), instanceName } },
     ];
 
-    for (const url of endpoints) {
+    for (const attempt of attempts) {
       try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 6000);
-
-        const res = await fetch(url, {
+        const res = await fetch(attempt.url, {
           method: 'POST',
-          headers: {
-            ...this.getHeaders(),
-            instanceName,
-          },
-          signal: controller.signal,
+          headers: attempt.headers,
+          signal: AbortSignal.timeout(6000),
           body: JSON.stringify({
             number: cleanNumber,
             text: messageText,
@@ -239,11 +266,11 @@ export class EvolutionApiService {
             },
           }),
         });
-        clearTimeout(timeout);
 
         const data = await res.json().catch(() => ({}));
-        if (res.ok && (data?.key?.id || data?.id || data?.messageId || data?.success)) {
-          return { success: true, messageId: data?.key?.id || data?.id || data?.messageId };
+        const payload = data?.data || data;
+        if (res.ok && (payload?.key?.id || payload?.id || payload?.ID || payload?.messageId || data?.message === 'success')) {
+          return { success: true, messageId: payload?.key?.id || payload?.ID || payload?.id || payload?.messageId };
         }
       } catch {
         // Try next endpoint format
