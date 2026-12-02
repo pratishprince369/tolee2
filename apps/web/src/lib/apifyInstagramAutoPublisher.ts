@@ -321,7 +321,44 @@ export async function publishSocialScrapedReelsBatch(
 
         usedCodes.add(item.shortCode);
 
-        // Compress and persist video on Cloudinary CDN (never fall back to Google Drive proxy for TikTok/IG)
+        // Module 11 Content Rights Gate:
+        // Do NOT copy & republish third-party IG/TikTok videos unless explicit authorization is verified in AuthorizedContentSource.
+        const platformKey = item.platform === 'instagram' ? 'INSTAGRAM_AUTHORIZED' : 'TIKTOK_AUTHORIZED';
+        const authSource = await prisma.authorizedContentSource.findFirst({
+          where: {
+            sourcePlatform: platformKey,
+            OR: [{ externalId: item.shortCode }, { sourceUrl: item.videoUrl }],
+          },
+          select: { id: true, permissionStatus: true },
+        }).catch(() => null);
+
+        if (!authSource || authSource.permissionStatus !== 'AUTHORIZED') {
+          await prisma.authorizedContentSource.upsert({
+            where: {
+              sourcePlatform_sourceUrl: {
+                sourcePlatform: platformKey,
+                sourceUrl: item.videoUrl,
+              },
+            },
+            create: {
+              sourcePlatform: platformKey,
+              externalId: item.shortCode,
+              sourceUrl: item.videoUrl,
+              title: item.caption.slice(0, 120),
+              category: acc.preferredCategory || 'Indian Entertainment',
+              language: 'hi',
+              permissionStatus: 'PENDING',
+              licenseType: 'UNVERIFIED',
+              attributionText: `Source platform: ${item.platform} (${item.shortCode}) — Pending creator authorization`,
+              posterUrl: item.posterUrl || null,
+            },
+            update: {},
+          }).catch(() => {});
+          logs.push(`Staged ${item.shortCode} as PENDING rights verification (republication blocked until AUTHORIZED).`);
+          continue;
+        }
+
+        // Compress and persist video on Cloudinary CDN ONLY for explicitly AUTHORIZED sources
         const optimized = await compressAndOptimizeReelVideo(item.shortCode, item.videoUrl);
         if (optimized.resourceType !== 'cloudinary') {
           logs.push(`Skipping ${item.shortCode}: Cloudinary upload unavailable.`);

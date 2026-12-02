@@ -209,7 +209,7 @@ export default function AgenticAiPage() {
     try {
       setTriggeringCron(true);
       setCronResult(null);
-      const res = await fetch('/api/cron/agentic-reels');
+      const res = await fetch('/api/cron/agentic-post');
       const data = await res.json();
       setCronResult(data);
       fetchConfig();

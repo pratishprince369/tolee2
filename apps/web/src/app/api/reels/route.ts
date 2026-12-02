@@ -6,6 +6,13 @@ import { authOptions } from '@/lib/auth';
 import { triggerBackgroundReelsPublisherIfNeeded } from '@/lib/reelsBundleAutoPublisher';
 import { isKnownUnplayable } from '@/lib/videoHealth';
 import { resolveUserGeoContext, isTextAllowedForGeo } from '@/lib/geoContent';
+import {
+  DEFAULT_REELS_POLICY,
+  loadUserFreshnessContext,
+  rankWithFreshnessControl,
+  resolveActorKey,
+  syncRecommendationSession,
+} from '@/lib/freshnessEngine';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -91,10 +98,16 @@ export async function GET(req: NextRequest) {
   const cursorParam = searchParams.get('cursor');
   const fingerprint = searchParams.get('fingerprint');
   const excludeIdsParam = searchParams.get('excludeIds');
+  const isRefresh = searchParams.get('refresh') === '1';
+  const reqSessionId = isRefresh ? null : searchParams.get('sessionId');
+  const visitSeed =
+    (!isRefresh && searchParams.get('visitSeed')) ||
+    `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
   const session = await getServerSession(authOptions);
   const currentUserId = (session?.user as any)?.id || searchParams.get('userId');
   const userGeo = await resolveUserGeoContext(currentUserId);
+  const actorKey = resolveActorKey(currentUserId, fingerprint);
 
   // Fire background publisher if needed (throttled) to keep geo-matched Google Drive + TikTok/IG reels injected
   triggerBackgroundReelsPublisherIfNeeded(userGeo.countryCode);
@@ -109,42 +122,35 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // 2. Fetch user-specific watch history for anti-repetition ranking
-    const viewedReelIds = new Set<string>();
+    const sessionState = await syncRecommendationSession({
+      actorKey,
+      userId: currentUserId,
+      surface: 'reels',
+      sessionId: reqSessionId,
+    });
+    if (reqSessionId) {
+      sessionState.deliveredIds.forEach(id => excludeIdSet.add(id));
+    }
+
+    // 2. Load unified freshness + watch-history context + legacy View video fingerprints
+    const freshnessCtx = await loadUserFreshnessContext({
+      userId: currentUserId,
+      fingerprint,
+      contentTypes: ['reel'],
+    });
     const viewedVideoFingerprints = new Set<string>();
-
-    if (currentUserId || fingerprint) {
+    const recentViewedIds = Array.from(freshnessCtx.impressionMap.keys()).slice(0, 80);
+    if (recentViewedIds.length > 0) {
       try {
-        const recentViews = await prisma.view.findMany({
-          where: {
-            contentType: 'reel',
-            OR: [
-              ...(currentUserId ? [{ viewer_user_id: currentUserId }] : []),
-              ...(fingerprint ? [{ device_fingerprint: fingerprint }] : [])
-            ]
-          },
-          select: { contentId: true },
-          take: 500,
-          orderBy: { createdAt: 'desc' }
+        const viewedPosts = await prisma.post.findMany({
+          where: { id: { in: recentViewedIds } },
+          select: { mediaUrls: true }
         });
-        (recentViews as any[]).forEach((v: any) => {
-          if (v.contentId) viewedReelIds.add(v.contentId);
-        });
-
-        if (viewedReelIds.size > 0) {
-          const sampleViewed = Array.from(viewedReelIds).slice(0, 80);
-          const viewedPosts = await prisma.post.findMany({
-            where: { id: { in: sampleViewed } },
-            select: { mediaUrls: true }
-          });
-          for (const vp of viewedPosts) {
-            const fp = extractVideoFingerprint(vp.mediaUrls);
-            if (fp) viewedVideoFingerprints.add(fp);
-          }
+        for (const vp of viewedPosts) {
+          const fp = extractVideoFingerprint(vp.mediaUrls);
+          if (fp) viewedVideoFingerprints.add(fp);
         }
-      } catch (err) {
-        // Fallback silently if views query encounters temporary DB glitch
-      }
+      } catch {}
     }
 
     // 3. Register fingerprints of reels currently displayed in the client's session
@@ -174,8 +180,7 @@ export async function GET(req: NextRequest) {
     ) : {};
 
     // 5. Query candidate reels from Neon PostgreSQL
-    // Buffer query size (limit * 3) to allow filtering unplayable/duplicate sources without running short
-    const fetchSize = Math.max(limit * 3, 30);
+    const fetchSize = Math.max(limit * 4, 45);
     const candidatePosts = await prisma.post.findMany({
       where: {
         postType: 'reel',
@@ -249,9 +254,8 @@ export async function GET(req: NextRequest) {
       }
     });
 
-    // 6. Filter invalid sources and partition into UNSEEN vs SEEN (with zero in-batch video duplicates)
-    const unseenCandidates: any[] = [];
-    const seenCandidates: any[] = [];
+    // 6. Filter invalid/duplicate video sources and rank with shared Freshness & Repeat-Control Engine
+    const eligibleCandidates: any[] = [];
     const localVideoFingerprints = new Set<string>();
 
     for (const post of candidatePosts) {
@@ -265,35 +269,79 @@ export async function GET(req: NextRequest) {
       if (fp && localVideoFingerprints.has(fp)) continue;
       if (fp) localVideoFingerprints.add(fp);
 
-      const isViewed = viewedReelIds.has(post.id) || (fp && viewedVideoFingerprints.has(fp));
-      if (isViewed) {
-        seenCandidates.push(post);
-      } else {
-        unseenCandidates.push(post);
+      // If duplicate video upload fingerprint was already seen under another ID, treat as viewed in freshnessCtx
+      if (fp && viewedVideoFingerprints.has(fp) && !freshnessCtx.impressionMap.has(post.id)) {
+        freshnessCtx.legacyViewedIds.add(post.id);
+      }
+
+      eligibleCandidates.push(post);
+    }
+
+    // Never run out fallback: if keyset slice returned too few non-duplicate candidates, pull wider catalog
+    if (eligibleCandidates.length < limit) {
+      const extraPool = await prisma.post.findMany({
+        where: {
+          postType: 'reel',
+          status: 'published',
+          isArchived: false,
+          mediaTypes: 'video',
+          mediaUrls: { not: null },
+          visibility: 'public',
+          OR: [{ sourceValidation: null }, { sourceValidation: { validationStatus: 'READY' } }],
+          NOT: [{ mediaUrls: { contains: '/image/upload/' } }, { mediaUrls: { contains: 'pexels.com' } }],
+          ...(excludeIdSet.size > 0 ? { id: { notIn: Array.from(excludeIdSet).slice(-120) } } : {}),
+        },
+        orderBy: [{ createdAt: 'desc' }],
+        take: 45,
+        include: {
+          sourceValidation: { select: { validationStatus: true, consecutiveFailureCount: true, sourceType: true, sourceFileId: true } },
+          author: { select: { id: true, name: true, username: true, avatar: true, isPrivate: true, isVerified: true } },
+          tolees: { include: { tolee: { select: { id: true, name: true, slug: true, ownerId: true } } } },
+          likes: currentUserId ? { where: { userId: currentUserId }, select: { userId: true } } : false,
+          savedBy: currentUserId ? { where: { userId: currentUserId }, select: { userId: true } } : false,
+          reposts: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { userId: true, user: { select: { id: true, name: true, username: true, avatar: true } } },
+          },
+          _count: { select: { likes: true, comments: true, reposts: true, views: true } },
+        },
+      }).catch(() => []);
+
+      for (const ep of extraPool) {
+        if (eligibleCandidates.some((c) => c.id === ep.id)) continue;
+        if (isKnownUnplayable(ep.mediaUrls)) continue;
+        const fp = extractVideoFingerprint(ep.mediaUrls);
+        if (fp && (sessionVideoFingerprints.has(fp) || localVideoFingerprints.has(fp))) continue;
+        if (fp) localVideoFingerprints.add(fp);
+        eligibleCandidates.push(ep);
       }
     }
 
-    // 7. Creator Diversity: Interleave round-robin across authors so consecutive reels feature different creators
-    const interleavedUnseen = interleaveByAuthor(unseenCandidates);
-    const selected: any[] = [];
+    // 7. Rank with shared Freshness + Repeat-Control + Creator Diversity Engine
+    const ranked = rankWithFreshnessControl({
+      candidates: eligibleCandidates,
+      ctx: freshnessCtx,
+      surface: 'reels',
+      userGeo,
+      userId: currentUserId,
+      limit,
+      sessionSeed: visitSeed,
+      excludeIds: excludeIdSet,
+      policy: DEFAULT_REELS_POLICY,
+    });
+    const selected = ranked.items;
 
-    for (const post of interleavedUnseen) {
-      if (selected.length >= limit) break;
-      selected.push(post);
-    }
-
-    // If unseen content in this keyset window is less than limit, backfill with seen items from the SAME window (never jump back to page 1)
-    if (selected.length < limit && seenCandidates.length > 0) {
-      const interleavedSeen = interleaveByAuthor(seenCandidates);
-      for (const post of interleavedSeen) {
-        if (selected.length >= limit) break;
-        selected.push(post);
-      }
-    }
+    const updatedSession = await syncRecommendationSession({
+      actorKey,
+      userId: currentUserId,
+      surface: 'reels',
+      sessionId: sessionState.sessionId,
+      newDeliveredIds: selected.map((s) => s.id),
+    });
 
     // Determine pagination status and stable nextCursor
-    const hasMore = candidatePosts.length === fetchSize;
-    // Derive nextCursor from the last evaluated DB row so pagination advances monotonically through the database
+    const hasMore = candidatePosts.length === fetchSize || selected.length >= limit;
     const nextCursor = candidatePosts.length > 0 ? encodeCursor(candidatePosts[candidatePosts.length - 1]) : null;
 
     // Follow relationships for authenticated user
@@ -379,10 +427,14 @@ export async function GET(req: NextRequest) {
       items: data, // standard alias
       nextCursor,
       hasMore,
+      sessionId: updatedSession.sessionId,
+      visitSeed,
       meta: {
         returned: data.length,
         hasMore,
-        unseenCount: unseenCandidates.length,
+        unseenCount: ranked.stats.unseenCount,
+        resurfacedCount: ranked.stats.resurfacedCount,
+        cooldownFallbackCount: ranked.stats.cooldownFallbackCount,
         executionTimeMs: elapsedMs
       }
     }, {

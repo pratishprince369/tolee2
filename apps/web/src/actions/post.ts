@@ -1716,6 +1716,14 @@ export async function recordView(contentId: string, contentType: 'post' | 'reel'
       }).catch((err: any) => console.error("Error incrementing ScreenVideo viewsCount:", err));
     }
 
+    // Sync unified UserContentImpression store for cross-visit freshness & cooldown tracking
+    const { recordImpressionBatch } = await import('@/lib/freshnessEngine');
+    await recordImpressionBatch({
+      userId,
+      fingerprint: deviceFingerprint,
+      events: [{ contentId, contentType, stage: 'seen' }],
+    }).catch(() => {});
+
     return { success: true };
   } catch (error: any) {
     if (error?.code === 'P2002') {
@@ -1887,6 +1895,24 @@ export async function submitPlaybackSession(data: {
     if (isVerified) {
       await recordView(data.contentId, data.contentType, data.deviceFingerprint);
     }
+
+    // Record watch depth / completion / skip signal in UserContentImpression
+    const { recordImpressionBatch } = await import('@/lib/freshnessEngine');
+    const isSkipSignal = !isSpam && data.watchTime > 0 && data.watchTime < 2.2 && ratio < 0.2;
+    await recordImpressionBatch({
+      userId,
+      fingerprint: data.deviceFingerprint,
+      events: [
+        {
+          contentId: data.contentId,
+          contentType: data.contentType,
+          stage: isSkipSignal ? 'skipped' : 'watched',
+          watchSeconds: data.watchTime,
+          pctWatched: Math.min(100, Math.round(ratio * 100)),
+          completed: reached75,
+        },
+      ],
+    }).catch(() => {});
 
     return { 
       success: true, 

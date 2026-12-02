@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { publishDailyBundleReelsBatch } from '@/lib/reelsBundleAutoPublisher';
 import { publishSocialScrapedReelsBatch } from '@/lib/apifyInstagramAutoPublisher';
 import { validateExistingPendingReels } from '@/lib/videoValidationService';
+import { ensureIndianCreatorNetworkProvisioned, runDueCreatorPublishJobs } from '@/lib/indianCreatorService';
+import { verifySuperAdminToken, SUPER_ADMIN_COOKIE } from '@/lib/superAdminAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,11 +19,12 @@ export async function POST(req: NextRequest) {
 async function handleBatchPublish(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const secret = searchParams.get('secret');
-    const envSecret = process.env.CRON_SECRET || 'tolee-cron-agentic-secret-key-2026';
+    const saToken = cookies().get(SUPER_ADMIN_COOKIE)?.value;
+    const isSuperAdmin = Boolean(saToken && verifySuperAdminToken(saToken));
+    const secret = searchParams.get('secret') || req.headers.get('x-cron-secret');
+    const envSecret = process.env.CRON_SECRET;
 
-    // Optional auth check for production security
-    if (secret && secret !== envSecret && process.env.NODE_ENV === 'production') {
+    if (!isSuperAdmin && process.env.NODE_ENV === 'production' && (!envSecret || secret !== envSecret)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -30,13 +34,18 @@ async function handleBatchPublish(req: NextRequest) {
     // 1. Run 2-hour multi-account Google Drive bundle publisher (validated fresh content)
     const publishResult = await publishDailyBundleReelsBatch(limit);
 
-    // 2. Also publish fresh TikTok + Instagram Reels via Apify (across the same 5 accounts)
+    // 2. Stage / process authorized TikTok + Instagram Reels via Apify
     const socialResult = process.env.APIFY_API_TOKEN
       ? await publishSocialScrapedReelsBatch(2, 2)
       : { success: false, count: 0, logs: ['APIFY_API_TOKEN missing'] };
 
-    // 3. Validate existing pending or temporary reels in background
+    // 3. Run scheduled jobs for the 5 Indian Creator Accounts
+    await ensureIndianCreatorNetworkProvisioned();
+    const indianCreatorsResult = await runDueCreatorPublishJobs();
+
+    // 4. Validate existing pending or temporary reels in background
     const validationResult = await validateExistingPendingReels(20);
+    void indianCreatorsResult;
 
     return NextResponse.json({
       success: true,

@@ -189,7 +189,15 @@ function useIsDesktop(): boolean {
 /* ═══════════════════════════════════════════════════════════════════════
    Main ReelsStream Component
    ═══════════════════════════════════════════════════════════════════════ */
-export function ReelsStream({ initialReels }: { initialReels: any[] }) {
+export function ReelsStream({
+  initialReels,
+  initialSessionId,
+  initialVisitSeed,
+}: {
+  initialReels: any[];
+  initialSessionId?: string;
+  initialVisitSeed?: string;
+}) {
   const { data: session } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -233,6 +241,16 @@ export function ReelsStream({ initialReels }: { initialReels: any[] }) {
   };
 
   const [reels, setReels] = useState(initialReels);
+  const sessionIdRef = useRef<string>(initialSessionId || '');
+  const visitSeedRef = useRef<string>(initialVisitSeed || '');
+  const lastReturnRefreshAtRef = useRef<number>(Date.now());
+  const activeReelIdRef = useRef<string>('');
+
+  useEffect(() => {
+    setReels(initialReels);
+    if (initialSessionId) sessionIdRef.current = initialSessionId;
+    if (initialVisitSeed) visitSeedRef.current = initialVisitSeed;
+  }, [initialReels, initialSessionId, initialVisitSeed]);
   // Instagram-style Reels Upload Flow
   const reelsFileInputRef = useRef<HTMLInputElement>(null);
   const [isUnifiedModalOpen, setIsUnifiedModalOpen] = useState(false);
@@ -406,8 +424,10 @@ export function ReelsStream({ initialReels }: { initialReels: any[] }) {
       // Send recently displayed reel IDs to prevent immediate duplicate delivery
       const excludeList = Array.from(sessionLoadedReelIds.current).slice(-80).join(',');
       const excludeParam = excludeList ? `&excludeIds=${encodeURIComponent(excludeList)}` : '';
+      const sessionParam = sessionIdRef.current ? `&sessionId=${encodeURIComponent(sessionIdRef.current)}` : '';
+      const seedParam = visitSeedRef.current ? `&visitSeed=${encodeURIComponent(visitSeedRef.current)}` : '';
 
-      const res = await fetch(`/api/reels?limit=10${cursorParam}${excludeParam}${fpParam}`, {
+      const res = await fetch(`/api/reels?limit=10${cursorParam}${excludeParam}${fpParam}${sessionParam}${seedParam}`, {
         cache: 'no-store'
       }).then(r => r.json()).catch(() => null);
 
@@ -417,6 +437,8 @@ export function ReelsStream({ initialReels }: { initialReels: any[] }) {
         if (res.nextCursor) {
           nextCursorRef.current = res.nextCursor;
         }
+        if (res.sessionId) sessionIdRef.current = res.sessionId;
+        if (res.visitSeed) visitSeedRef.current = res.visitSeed;
 
         if (newReels.length > 0) {
           setReels((prev) => {
@@ -574,6 +596,9 @@ export function ReelsStream({ initialReels }: { initialReels: any[] }) {
     const activeIdx = isDesktop ? desktopActiveIndex : mobileActiveIndex;
     const activeItem = itemsToRender[activeIdx];
     const activeId = activeItem?.type === 'reel' ? activeItem.data?.id : (activeItem?.data?.id || activeItem?.id);
+    if (activeId) {
+      activeReelIdRef.current = activeId;
+    }
     if (activeItem && activeId && typeof window !== 'undefined') {
       const currentPath = window.location.pathname;
       // Do not replace URL when browsing the general /reels stream to prevent Next.js router state corruption
@@ -588,15 +613,45 @@ export function ReelsStream({ initialReels }: { initialReels: any[] }) {
     }
   }, [mobileActiveIndex, desktopActiveIndex, isDesktop, itemsToRender]);
 
-  // Record view ONLY when video is verified ready and playing (Phase 3 & Section 22)
+  // Refresh fresh unseen reels when user returns to Reels after >= 60s away
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const elapsed = Date.now() - lastReturnRefreshAtRef.current;
+      const activeIdx = isDesktop ? desktopActiveIndex : mobileActiveIndex;
+      if (elapsed < 60_000 || activeIdx > 0) return;
+      try {
+        const fp = typeof window !== 'undefined' ? localStorage.getItem('device_fingerprint') || '' : '';
+        const fpParam = fp ? `&fingerprint=${encodeURIComponent(fp)}` : '';
+        const res = await fetch(`/api/reels?limit=12&refresh=1${fpParam}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => null);
+        if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+          setReels(res.data);
+          hasMoreRef.current = Boolean(res.hasMore);
+          nextCursorRef.current = res.nextCursor || null;
+          if (res.sessionId) sessionIdRef.current = res.sessionId;
+          if (res.visitSeed) visitSeedRef.current = res.visitSeed;
+          lastReturnRefreshAtRef.current = Date.now();
+        }
+      } catch {}
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [isDesktop, desktopActiveIndex, mobileActiveIndex]);
+
+  // Record view ONLY when video is verified active, ready, and playing
   const handlePlaybackSuccess = useCallback((reelId: string) => {
     consecutiveFailuresRef.current = 0;
     setFeedRecoveryMode(false);
 
     if (!reelId || viewedReelsRef.current.has(reelId)) return;
+    if (activeReelIdRef.current && activeReelIdRef.current !== reelId) return;
 
     if (viewTimerRef.current) clearTimeout(viewTimerRef.current);
     viewTimerRef.current = setTimeout(() => {
+      if (activeReelIdRef.current && activeReelIdRef.current !== reelId) return;
       if (!viewedReelsRef.current.has(reelId)) {
         viewedReelsRef.current.add(reelId);
         sessionLoadedReelIds.current.add(reelId);
@@ -625,6 +680,14 @@ export function ReelsStream({ initialReels }: { initialReels: any[] }) {
         }).catch(() => {
           recordView(reelId, 'reel', fp!).catch(() => {});
         });
+        fetch('/api/impressions/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fingerprint: fp,
+            events: [{ contentId: reelId, contentType: 'reel', stage: 'seen', watchDurationSec: 2 }],
+          }),
+        }).catch(() => {});
       }
     }, 2000);
   }, []);
@@ -1715,10 +1778,10 @@ const ReelSlide = memo(function ReelSlide({
     clearReadinessTimer();
     setIsReady(true);
     setIsError(false);
-    if (onPlaybackSuccess) {
+    if (isActive && onPlaybackSuccess) {
       onPlaybackSuccess(reel.id);
     }
-  }, [clearReadinessTimer, onPlaybackSuccess, reel.id]);
+  }, [clearReadinessTimer, isActive, onPlaybackSuccess, reel.id]);
 
   const handleVideoError = useCallback((e: any) => {
     clearReadinessTimer();

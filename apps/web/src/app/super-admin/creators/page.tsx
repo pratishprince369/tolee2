@@ -8,6 +8,7 @@ import {
   TrendingUp, Award, Phone, Mail, MapPin, Sparkles, X
 } from 'lucide-react';
 import { ClickableMessageText } from '@/components/chat/ClickableMessageText';
+import { IndianCreatorDistributionPanel } from '@/components/super-admin/IndianCreatorDistributionPanel';
 
 interface Creator {
   id: string;
@@ -70,6 +71,7 @@ const QUICK_TEMPLATES = [
 ];
 
 export default function SuperAdminCreatorsPage() {
+  const [activeTab, setActiveTab] = useState<'registered' | 'indian_network'>('registered');
   const [creators, setCreators] = useState<Creator[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -265,6 +267,46 @@ export default function SuperAdminCreatorsPage() {
         </button>
       </div>
 
+      {/* Tab Switcher */}
+      <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          onClick={() => setActiveTab('registered')}
+          style={{
+            padding: '10px 18px',
+            borderRadius: 12,
+            border: activeTab === 'registered' ? '1px solid #6366f1' : '1px solid #27272a',
+            background: activeTab === 'registered' ? '#4f46e5' : '#121215',
+            color: '#fff',
+            fontSize: 13,
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          Registered Creators
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('indian_network')}
+          style={{
+            padding: '10px 18px',
+            borderRadius: 12,
+            border: activeTab === 'indian_network' ? '1px solid #f59e0b' : '1px solid #27272a',
+            background: activeTab === 'indian_network' ? '#d97706' : '#121215',
+            color: '#fff',
+            fontSize: 13,
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          5 Indian Creators &amp; Distribution
+        </button>
+      </div>
+
+      {activeTab === 'indian_network' ? (
+        <IndianCreatorDistributionPanel />
+      ) : (
+        <>
       {/* KPI Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 16, marginBottom: 24 }}>
         <div style={{ background: '#121215', border: '1px solid #1f1f23', borderRadius: 16, padding: '18px 20px' }}>
@@ -890,6 +932,8 @@ export default function SuperAdminCreatorsPage() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

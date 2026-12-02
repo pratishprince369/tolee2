@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { publishSocialScrapedReelsBatch } from '@/lib/apifyInstagramAutoPublisher';
+import { verifySuperAdminToken, SUPER_ADMIN_COOKIE } from '@/lib/superAdminAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,11 +16,12 @@ export async function POST(req: NextRequest) {
 async function handleBatchPublish(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const secret = searchParams.get('secret');
-    const envSecret = process.env.CRON_SECRET || 'tolee-cron-agentic-secret-key-2026';
+    const saToken = cookies().get(SUPER_ADMIN_COOKIE)?.value;
+    const isSuperAdmin = Boolean(saToken && verifySuperAdminToken(saToken));
+    const secret = searchParams.get('secret') || req.headers.get('x-cron-secret');
+    const envSecret = process.env.CRON_SECRET;
 
-    // Optional auth check for production
-    if (secret && secret !== envSecret && process.env.NODE_ENV === 'production') {
+    if (!isSuperAdmin && process.env.NODE_ENV === 'production' && (!envSecret || secret !== envSecret)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

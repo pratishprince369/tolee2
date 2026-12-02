@@ -50,7 +50,17 @@ const StoryComposerModal = dynamic(() => import('@/components/StoryComposerModal
 import { savePostsToOfflinePocket } from '@/lib/offlineSmartPocket';
 import { LiveStreamPostCard } from '@/components/LiveStreamPostCard';
 
-export function FeedStream({ initialPosts }: { initialPosts: any[] }) {
+export function FeedStream({
+  initialPosts,
+  initialSessionId,
+  initialVisitSeed,
+  initialHasMore = true,
+}: {
+  initialPosts: any[];
+  initialSessionId?: string;
+  initialVisitSeed?: string;
+  initialHasMore?: boolean;
+}) {
   const { data: session } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -89,44 +99,46 @@ export function FeedStream({ initialPosts }: { initialPosts: any[] }) {
     };
   }, []);
 
-  // Restore previous scroll position or last viewed article when returning to feed
+  // Restore scroll position ONLY within the same fresh visit (< 60s), never over a fresh return batch
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const restorePosition = () => {
       try {
         const savedY = sessionStorage.getItem('tolee_feed_scroll_y');
-        const lastPostId = sessionStorage.getItem('tolee_feed_last_post_id');
+        const savedAt = parseInt(sessionStorage.getItem('tolee_feed_scroll_at') || '0', 10);
+        const savedSeed = sessionStorage.getItem('tolee_feed_visit_seed') || '';
+        const isSameFreshVisit = Boolean(initialVisitSeed && savedSeed === initialVisitSeed);
+        const isRecent = savedAt > 0 && Date.now() - savedAt < 60_000;
 
-        if (savedY && !searchParams?.get('postId') && !searchParams?.get('post')) {
+        if (savedY && (isSameFreshVisit || isRecent) && !searchParams?.get('postId') && !searchParams?.get('post')) {
           const parsedY = parseInt(savedY, 10);
           if (!isNaN(parsedY) && parsedY > 0) {
             requestAnimationFrame(() => {
               try {
                 window.scrollTo({ top: parsedY, behavior: 'instant' as ScrollBehavior });
-                if (lastPostId) {
-                  const el = document.getElementById(`post-${lastPostId}`);
-                  if (el) {
-                    el.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'nearest' });
-                  }
-                }
               } catch (e) {}
             });
           }
+        } else if (initialVisitSeed) {
+          sessionStorage.setItem('tolee_feed_visit_seed', initialVisitSeed);
+          sessionStorage.removeItem('tolee_feed_scroll_y');
         }
       } catch (e) {}
     };
 
     restorePosition();
-    window.addEventListener('pageshow', restorePosition);
-    return () => window.removeEventListener('pageshow', restorePosition);
-  }, [searchParams]);
+  }, [searchParams, initialVisitSeed]);
 
   const recordPostNavigation = (postId: string) => {
     try {
       if (typeof window !== 'undefined') {
         sessionStorage.setItem('tolee_feed_last_post_id', postId);
         sessionStorage.setItem('tolee_feed_scroll_y', window.scrollY.toString());
+        sessionStorage.setItem('tolee_feed_scroll_at', Date.now().toString());
+        if (visitSeedRef.current) {
+          sessionStorage.setItem('tolee_feed_visit_seed', visitSeedRef.current);
+        }
       }
     } catch (e) {}
   };
@@ -299,6 +311,108 @@ export function FeedStream({ initialPosts }: { initialPosts: any[] }) {
   const hasJoinedTolees = true;
   const [feedPosts, setFeedPosts] = useState(initialPosts);
   const [isPosting, setIsPosting] = useState(false);
+  const [hasMoreFeed, setHasMoreFeed] = useState(initialHasMore);
+  const [loadingMoreFeed, setLoadingMoreFeed] = useState(false);
+  const [refreshingFeed, setRefreshingFeed] = useState(false);
+  const sessionIdRef = useRef<string>(initialSessionId || '');
+  const visitSeedRef = useRef<string>(initialVisitSeed || '');
+  const lastReturnRefreshAtRef = useRef<number>(Date.now());
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setFeedPosts(initialPosts);
+    setHasMoreFeed(initialHasMore);
+    if (initialSessionId) sessionIdRef.current = initialSessionId;
+    if (initialVisitSeed) visitSeedRef.current = initialVisitSeed;
+  }, [initialPosts, initialSessionId, initialVisitSeed, initialHasMore]);
+
+  const refreshFreshFeed = async (scrollTop = false) => {
+    if (refreshingFeed) return;
+    setRefreshingFeed(true);
+    try {
+      const res = await fetch('/api/feed?refresh=1&limit=20', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.posts) && data.posts.length > 0) {
+          setFeedPosts(data.posts);
+          setHasMoreFeed(Boolean(data.hasMore));
+          if (data.sessionId) sessionIdRef.current = data.sessionId;
+          if (data.visitSeed) visitSeedRef.current = data.visitSeed;
+          lastReturnRefreshAtRef.current = Date.now();
+          if (scrollTop && typeof window !== 'undefined') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        }
+      }
+    } catch (e) {
+      console.error('Failed to refresh fresh feed:', e);
+    } finally {
+      setRefreshingFeed(false);
+    }
+  };
+
+  const loadMoreFeed = async () => {
+    if (loadingMoreFeed || !hasMoreFeed) return;
+    setLoadingMoreFeed(true);
+    try {
+      const excludeIds = feedPosts.slice(-60).map((p) => p.id).join(',');
+      const params = new URLSearchParams({ limit: '15' });
+      if (sessionIdRef.current) params.set('sessionId', sessionIdRef.current);
+      if (visitSeedRef.current) params.set('visitSeed', visitSeedRef.current);
+      if (excludeIds) params.set('excludeIds', excludeIds);
+
+      const res = await fetch(`/api/feed?${params.toString()}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.sessionId) sessionIdRef.current = data.sessionId;
+        if (data.visitSeed) visitSeedRef.current = data.visitSeed;
+        const incoming = Array.isArray(data.posts) ? data.posts : [];
+        if (incoming.length > 0) {
+          setFeedPosts((prev) => {
+            const seen = new Set(prev.map((p) => p.id));
+            const unique = incoming.filter((p: any) => !seen.has(p.id));
+            return unique.length > 0 ? [...prev, ...unique] : prev;
+          });
+        }
+        setHasMoreFeed(Boolean(data.hasMore) && incoming.length > 0);
+      }
+    } catch (e) {
+      console.error('Failed to load more feed posts:', e);
+    } finally {
+      setLoadingMoreFeed(false);
+    }
+  };
+
+  // Auto-refresh feed when user returns to tab/app after >= 60s away
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        const elapsed = Date.now() - lastReturnRefreshAtRef.current;
+        if (elapsed >= 60_000 && window.scrollY < 240) {
+          refreshFreshFeed(false);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
+  // Infinite scroll trigger for fresh feed pagination
+  useEffect(() => {
+    const el = loadMoreSentinelRef.current;
+    if (!el || !hasMoreFeed) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          loadMoreFeed();
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMoreFeed, loadingMoreFeed, feedPosts.length]);
 
   // Handle deep-link scrolling to target post from notification
   useEffect(() => {
@@ -2458,9 +2572,16 @@ export function FeedStream({ initialPosts }: { initialPosts: any[] }) {
                     })()}
 
                     <CardFooter className="px-5 pb-5 pt-0 flex flex-col gap-3">
-                      {(!post.mediaTypes?.includes('video') && !post.video) && (
-                        <ViewTracker contentId={post.id} contentType="post" />
-                      )}
+                      <ViewTracker
+                        contentId={post.id}
+                        contentType={
+                          post.mediaTypes?.includes('video') || post.video
+                            ? 'video'
+                            : post.postType === 'news'
+                              ? 'news'
+                              : 'post'
+                        }
+                      />
 
                       {/* Single Action Row: Icon + Count side-by-side, exactly like screenshot */}
                       <div className="flex items-center justify-between w-full pt-3 border-t border-zinc-100 dark:border-zinc-900/60">
@@ -2562,6 +2683,33 @@ export function FeedStream({ initialPosts }: { initialPosts: any[] }) {
                 );
               });
             })()}
+            {/* Fresh Feed Pagination & Return Refresh */}
+            <div ref={loadMoreSentinelRef} className="flex flex-col items-center justify-center py-6 gap-3">
+              {loadingMoreFeed && (
+                <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400 animate-pulse">
+                  Loading fresh posts...
+                </div>
+              )}
+              {!loadingMoreFeed && hasMoreFeed && (
+                <button
+                  type="button"
+                  onClick={loadMoreFeed}
+                  className="px-5 py-2 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold hover:opacity-90 transition cursor-pointer"
+                >
+                  Load More Fresh Posts
+                </button>
+              )}
+              {!loadingMoreFeed && !hasMoreFeed && (
+                <button
+                  type="button"
+                  onClick={() => refreshFreshFeed(true)}
+                  disabled={refreshingFeed}
+                  className="px-5 py-2 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 text-xs font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-900 transition cursor-pointer disabled:opacity-50"
+                >
+                  {refreshingFeed ? 'Refreshing...' : 'Show Fresh Posts'}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </main>
@@ -3221,6 +3369,17 @@ export function FeedStream({ initialPosts }: { initialPosts: any[] }) {
                 <button 
                   onClick={() => {
                     if (activeOptionsPost) {
+                      fetch('/api/impressions/batch', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          events: [{
+                            contentId: activeOptionsPost.id,
+                            contentType: activeOptionsPost.postType === 'reel' ? 'reel' : 'post',
+                            stage: 'not_interested',
+                          }],
+                        }),
+                      }).catch(() => {});
                       alert('Thank you for reporting. We will review this post.');
                       setHiddenPostIds(prev => [...prev, activeOptionsPost.id]);
                     }
@@ -3233,6 +3392,17 @@ export function FeedStream({ initialPosts }: { initialPosts: any[] }) {
                 <button 
                   onClick={() => {
                     if (activeOptionsPost) {
+                      fetch('/api/impressions/batch', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          events: [{
+                            contentId: activeOptionsPost.id,
+                            contentType: activeOptionsPost.postType === 'reel' ? 'reel' : 'post',
+                            stage: 'not_interested',
+                          }],
+                        }),
+                      }).catch(() => {});
                       setHiddenUsernames(prev => [...prev, activeOptionsPost.author]);
                       alert(`Hiding future posts from @${activeOptionsPost.author}.`);
                     }

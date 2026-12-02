@@ -3912,3 +3912,134 @@ model ExpoDemoSalesLead {
   @@index([createdAt])
   @@index([interestedPackage])
 }
+
+// ==========================================
+// SMART FRESH CONTENT ENGINE & INDIAN CREATOR DISTRIBUTION
+// ==========================================
+
+model UserContentImpression {
+  id                String    @id @default(cuid())
+  actorKey          String    // "user:<id>" | "fp:<fingerprint>"
+  userId            String?
+  contentId         String
+  contentType       String    // "post" | "reel" | "screen" | "news" | "video"
+  firstImpressionAt DateTime  @default(now())
+  lastImpressionAt  DateTime  @default(now())
+  impressionCount   Int       @default(0) // Genuine viewport/active impressions
+  renderedCount     Int       @default(0) // Screen renders (before dwell threshold)
+  maxWatchSeconds   Float     @default(0)
+  totalWatchSeconds Float     @default(0)
+  pctWatched        Float     @default(0)
+  completed         Boolean   @default(false)
+  skipped           Boolean   @default(false)
+  interacted        Boolean   @default(false)
+  notInterested     Boolean   @default(false)
+  lastSessionId     String?
+  cooldownUntil     DateTime?
+
+  @@unique([actorKey, contentId, contentType])
+  @@index([actorKey, lastImpressionAt])
+  @@index([userId, lastImpressionAt])
+  @@index([contentId, contentType])
+  @@index([cooldownUntil])
+}
+
+model RecommendationSession {
+  id             String   @id @default(cuid())
+  actorKey       String
+  userId         String?
+  surface        String   // "feed" | "reels"
+  deliveredIds   String[] @default([])
+  batchCount     Int      @default(1)
+  lastServedAt   DateTime @default(now())
+  createdAt      DateTime @default(now())
+  expiresAt      DateTime
+
+  @@index([actorKey, surface, expiresAt])
+  @@index([userId, surface])
+}
+
+model ManagedCreatorProfile {
+  id                String              @id @default(cuid())
+  userId            String              @unique
+  displayName       String
+  username          String              @unique
+  personaBadge      String              @default("Tolee Official Virtual Creator")
+  gender            String              @default("creator")
+  bio               String?             @db.Text
+  avatarUrl         String?
+  preferredLanguage String              @default("hi") // "hi" | "mr" | "en"
+  region            String              @default("India")
+  categories        String[]            @default([])
+  scheduleInterval  String              @default("DAILY") // "6H" | "12H" | "DAILY"
+  approvalMode      String              @default("MANUAL") // "MANUAL" | "AUTO_APPROVED_SOURCES"
+  isPaused          Boolean             @default(false)
+  nextScheduledAt   DateTime?
+  lastPublishedAt   DateTime?
+  publishedCount    Int                 @default(0)
+  failedCount       Int                 @default(0)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  jobs              CreatorPublishJob[]
+
+  @@index([isPaused, nextScheduledAt])
+}
+
+model AuthorizedContentSource {
+  id                    String              @id @default(cuid())
+  sourcePlatform        String              // "TOL_ORIGINAL" | "LICENSED_STOCK" | "YOUTUBE_OEMBED" | "INSTAGRAM_AUTHORIZED" | "TIKTOK_AUTHORIZED"
+  externalId            String?
+  sourceUrl             String
+  originalCreatorHandle String?
+  title                 String
+  category              String
+  language              String              @default("hi")
+  permissionStatus      String              @default("PENDING") // "PENDING" | "AUTHORIZED" | "ATTRIBUTION_ONLY" | "REJECTED"
+  licenseType           String              @default("UNVERIFIED") // "OWNED" | "CC_BY" | "EXPLICIT_CREATOR_PERMISSION" | "EMBED_ONLY" | "UNVERIFIED"
+  attributionText       String?
+  mediaUrl              String?
+  posterUrl             String?
+  durationSec           Float?
+  usedCount             Int                 @default(0)
+  approvedByAdmin       String?
+  approvedAt            DateTime?
+  importedAt            DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  jobs                  CreatorPublishJob[]
+
+  @@unique([sourcePlatform, sourceUrl])
+  @@index([permissionStatus, category, language])
+}
+
+model CreatorPublishJob {
+  id               String                   @id @default(cuid())
+  creatorProfileId String
+  sourceId         String?
+  postId           String?                  @unique
+  postType         String                   @default("reel") // "reel" | "video"
+  title            String
+  caption          String                   @db.Text
+  mediaUrl         String
+  posterUrl        String?
+  category         String
+  language         String                   @default("hi")
+  attributionText  String?
+  contentHash      String                   // Prevents duplicate video/caption publishing
+  status           String                   @default("PENDING_APPROVAL") // "PENDING_APPROVAL" | "APPROVED" | "SCHEDULED" | "PUBLISHED" | "REJECTED" | "FAILED"
+  scheduledFor     DateTime?
+  publishedAt      DateTime?
+  errorMessage     String?                  @db.Text
+  retryCount       Int                      @default(0)
+  approvedBy       String?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+
+  creatorProfile   ManagedCreatorProfile    @relation(fields: [creatorProfileId], references: [id], onDelete: Cascade)
+  source           AuthorizedContentSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+
+  @@index([creatorProfileId, status])
+  @@index([status, scheduledFor])
+  @@index([contentHash])
+}
