@@ -92,9 +92,17 @@ export default function SigninPage() {
     }
   }, [searchParams]);
 
+  const getSafePostLoginPath = () => {
+    const cb = (searchParams.get('callbackUrl') || '').trim();
+    if (cb.startsWith('/') && !cb.startsWith('//')) {
+      return cb;
+    }
+    return '/feed';
+  };
+
   useEffect(() => {
     if (status === 'authenticated') {
-      window.location.replace('/feed');
+      window.location.replace(getSafePostLoginPath());
     }
   }, [status]);
 
@@ -134,7 +142,7 @@ export default function SigninPage() {
         }
       } catch (e) {}
       setTimeout(() => {
-        window.location.replace('/feed');
+        window.location.replace(getSafePostLoginPath());
       }, 150);
     }
   };

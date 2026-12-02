@@ -602,9 +602,19 @@ export default function CreateExpoListingWizard() {
           {/* STEP 5: PACKAGE & PAYMENT */}
           {currentStep === 5 && (
             <div className="space-y-4">
-              <div>
-                <h2 className="text-xl font-black text-slate-900 dark:text-white">Select Expo Stall Package</h2>
-                <p className="text-xs text-slate-500">Choose your promotion tier to get preferred ranking and influencer shoot perks.</p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-black text-slate-900 dark:text-white">Select Expo Stall Package</h2>
+                  <p className="text-xs text-slate-500">Choose your promotion tier to get preferred ranking and influencer shoot perks.</p>
+                </div>
+                <Link
+                  href="/expo/demo"
+                  target="_blank"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shadow-sm"
+                >
+                  <span>LIVE DEMO — Explore Retailer Dashboard</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </Link>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

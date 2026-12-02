@@ -30,9 +30,10 @@ import { Badge } from '@/components/ui/badge';
 import { ExpoPackageManagerPanel } from '@/components/super-admin/ExpoPackageManagerPanel';
 import { ExpoAssignmentsPanel } from '@/components/super-admin/ExpoAssignmentsPanel';
 import { ExpoFulfilmentPanel } from '@/components/super-admin/ExpoFulfilmentPanel';
+import { ExpoDemoManagementPanel } from '@/components/super-admin/ExpoDemoManagementPanel';
 
 export default function SuperAdminExpoManagementPage() {
-  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'priority' | 'packages' | 'assignments' | 'fulfilment'>('packages');
+  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'priority' | 'packages' | 'assignments' | 'fulfilment' | 'demo'>('packages');
   const [listings, setListings] = useState<any[]>([]);
   const [packages, setPackages] = useState<any[]>([]);
   const [metrics, setMetrics] = useState<any>({
@@ -346,6 +347,7 @@ export default function SuperAdminExpoManagementPage() {
             { id: 'packages', label: `Packages &amp; Pricing (${packages.length})` },
             { id: 'assignments', label: `Retailer Assignments &amp; Payments` },
             { id: 'fulfilment', label: `External Services` },
+            { id: 'demo', label: `Live Demo Management` },
             { id: 'pending', label: `Pending Approvals (${metrics.pendingCount})` },
             { id: 'approved', label: `Approved (${metrics.approvedCount})` },
             { id: 'all', label: `All Listings (${metrics.totalCount})` },
@@ -384,6 +386,8 @@ export default function SuperAdminExpoManagementPage() {
         <ExpoAssignmentsPanel packages={packages} />
       ) : activeTab === 'fulfilment' ? (
         <ExpoFulfilmentPanel />
+      ) : activeTab === 'demo' ? (
+        <ExpoDemoManagementPanel />
       ) : activeTab === 'priority' ? (
         <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-6 space-y-4 shadow-sm">
           <div className="flex items-center justify-between">

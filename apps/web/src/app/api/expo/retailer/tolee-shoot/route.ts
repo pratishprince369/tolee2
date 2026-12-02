@@ -1,27 +1,29 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 import { createSystemNotification } from '@/lib/notification-service';
+import { getExpoRetailerActor } from '@/lib/expoListingAuth';
+import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
 // GET /api/expo/retailer/tolee-shoot?listingId=...
 export async function GET(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    const { searchParams } = new URL(req.url);
+    const listingId = searchParams.get('listingId');
+    const actor = await getExpoRetailerActor({ requestedListingId: listingId });
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { searchParams } = new URL(req.url);
-    const listingId = searchParams.get('listingId');
     const resolved = await resolveRetailerEntitlements({ userId, listingId });
-    if (!resolved.listing || resolved.listing.userId !== userId) {
+    if (!resolved.listing || resolved.listing.userId !== userId || Boolean(resolved.listing.isDemo) !== actor.isDemoActor) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
+
+    const isDemo = Boolean(resolved.listing.isDemo || actor.isDemoActor);
 
     const [shoots, eligibleCustomers] = await Promise.all([
       prisma.toleeShoot.findMany({
@@ -34,7 +36,7 @@ export async function GET(req: Request) {
           listingId: resolved.listing.id,
           ownerUserId: userId,
           toleeShootOptIn: true,
-          linkedUserId: { not: null },
+          ...(isDemo ? {} : { linkedUserId: { not: null } }),
         },
         select: { id: true, name: true, linkedUserId: true, source: true, tags: true },
       }),
@@ -42,6 +44,7 @@ export async function GET(req: Request) {
 
     return NextResponse.json({
       success: true,
+      isDemoMode: isDemo,
       shoots,
       eligibleCustomers,
       monthlyLimit: resolved.entitlements.monthlyToleeShootLimit,
@@ -56,13 +59,16 @@ export async function GET(req: Request) {
 // POST /api/expo/retailer/tolee-shoot — Send promotional Tolee Shoot strictly to opted-in retailer customers/followers
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    if (apiRateLimiter.isRateLimited(`retailer_tolee_shoot_${getClientIp()}`)) {
+      return createRateLimitResponse(60);
+    }
+    const body = await req.json();
+    const actor = await getExpoRetailerActor({ requestedListingId: body.listingId });
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const body = await req.json();
     const title = String(body.title || '').trim();
     const content = String(body.content || '').trim();
     const mediaUrl = body.mediaUrl ? String(body.mediaUrl).trim() : null;
@@ -73,7 +79,7 @@ export async function POST(req: Request) {
     }
 
     const resolved = await resolveRetailerEntitlements({ userId, listingId: body.listingId });
-    if (!resolved.listing || resolved.listing.userId !== userId) {
+    if (!resolved.listing || resolved.listing.userId !== userId || Boolean(resolved.listing.isDemo) !== actor.isDemoActor) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
     if (!resolved.canUseFeature('toleeShoot')) {
@@ -81,6 +87,44 @@ export async function POST(req: Request) {
     }
     if (resolved.usage.toleeShootsThisMonth >= resolved.entitlements.monthlyToleeShootLimit) {
       return NextResponse.json({ success: false, error: 'Monthly Tolee Shoot quota reached for your package.' }, { status: 429 });
+    }
+
+    // Strict Demo Mode safeguard: simulate preview without touching real users, chats, or notifications
+    if (resolved.listing.isDemo || actor.isDemoActor) {
+      const demoTargets = await prisma.retailerCustomer.findMany({
+        where: {
+          listingId: resolved.listing.id,
+          ownerUserId: userId,
+          toleeShootOptIn: true,
+          ...(customerIds.length > 0 ? { id: { in: customerIds } } : {}),
+        },
+        select: { id: true },
+      });
+      const simulatedCount = Math.max(1, demoTargets.length);
+      const demoShoot = await prisma.toleeShoot.create({
+        data: {
+          senderId: userId,
+          title: `[DEMO] ${title || `${resolved.listing.brandName} Offer`}`,
+          content,
+          mediaUrl,
+          targetingType: 'RETAILER_CUSTOMERS',
+          targetGroups: JSON.stringify([resolved.listing.id]),
+          contentType: 'STORE',
+          contentId: resolved.listing.id,
+          deliveredCount: simulatedCount,
+          seenCount: Math.max(1, Math.round(simulatedCount * 0.75)),
+          clickCount: Math.max(1, Math.round(simulatedCount * 0.3)),
+          status: 'demo_simulated',
+        },
+      });
+      return NextResponse.json({
+        success: true,
+        demoMode: true,
+        simulated: true,
+        shoot: demoShoot,
+        deliveredCount: simulatedCount,
+        message: 'DEMO MODE — Simulated campaign created. No real messages were sent to any Tolee user.',
+      });
     }
 
     const sender = await prisma.user.findUnique({

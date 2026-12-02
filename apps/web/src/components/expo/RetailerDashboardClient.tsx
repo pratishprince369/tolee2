@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   LayoutDashboard,
   Globe,
@@ -25,11 +25,17 @@ import {
   ExternalLink,
   Loader2,
   Bot,
+  Sparkles,
+  UserPlus,
+  LogOut,
+  X,
+  CheckCircle2,
 } from 'lucide-react';
 import { RetailerWebsiteAndCatalogTab } from './dashboard/RetailerWebsiteAndCatalogTab';
 import { RetailerCustomersAndShootsTab } from './dashboard/RetailerCustomersAndShootsTab';
 import { RetailerQrAndScratchTab } from './dashboard/RetailerQrAndScratchTab';
 import { RetailerAnalyticsAndPackageTab } from './dashboard/RetailerAnalyticsAndPackageTab';
+import { EXPO_GUIDED_TOUR_STEPS, ExpoGuidedDemoTour } from './dashboard/ExpoGuidedDemoTour';
 
 const SECTIONS: Array<{
   id: string;
@@ -57,18 +63,42 @@ const SECTIONS: Array<{
 ];
 
 export function RetailerDashboardClient() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialSec = searchParams?.get('section') || 'overview';
+  const preferDemo = searchParams?.get('demo') === '1' || searchParams?.get('demo') === 'true';
+
   const [activeSection, setActiveSection] = useState(initialSec);
   const [selectedListingId, setSelectedListingId] = useState<string>('');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
+  // Guided Tour & Sales Lead Capture state
+  const [tourOpen, setTourOpen] = useState(searchParams?.get('tour') === '1');
+  const [tourStep, setTourStep] = useState(0);
+  const [switchingPkg, setSwitchingPkg] = useState(false);
+  const [showLeadModal, setShowLeadModal] = useState(false);
+  const [leadSaving, setLeadSaving] = useState(false);
+  const [leadSuccess, setLeadSuccess] = useState<string | null>(null);
+  const [leadForm, setLeadForm] = useState({
+    shopName: '',
+    ownerName: '',
+    phone: '',
+    email: '',
+    city: '',
+    interestedPackage: 'gold',
+    notes: '',
+    consentGiven: false,
+  });
+
   const loadOverview = async (lid?: string) => {
     setLoading(true);
     try {
-      const qs = lid ? `?listingId=${encodeURIComponent(lid)}` : '';
-      const res = await fetch(`/api/expo/retailer/overview${qs}`, { cache: 'no-store' });
+      const qs = new URLSearchParams();
+      if (lid) qs.set('listingId', lid);
+      if (preferDemo) qs.set('demo', '1');
+      const query = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`/api/expo/retailer/overview${query}`, { cache: 'no-store' });
       const json = await res.json();
       if (json.success) {
         setData(json);
@@ -83,6 +113,77 @@ export function RetailerDashboardClient() {
     loadOverview();
   }, []);
 
+  const trackDemoAction = (payload: Record<string, any>) => {
+    if (!data?.isDemoMode) return;
+    fetch('/api/expo/demo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'TRACK_EVENT', sessionId: data?.demoSessionId, ...payload }),
+    }).catch(() => {});
+  };
+
+  const selectSection = (sectionId: string) => {
+    setActiveSection(sectionId);
+    trackDemoAction({ section: sectionId });
+  };
+
+  const handleSwitchDemoPackage = async (packageSlug: string) => {
+    setSwitchingPkg(true);
+    try {
+      const res = await fetch('/api/expo/demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'SWITCH_PACKAGE', packageSlug }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        await loadOverview(listing?.id);
+      }
+    } finally {
+      setSwitchingPkg(false);
+    }
+  };
+
+  const handleExitDemo = async () => {
+    await fetch('/api/expo/demo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'EXIT_DEMO_SESSION' }),
+    }).catch(() => {});
+    router.push('/expo/demo');
+  };
+
+  const handleSaveSalesLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLeadSaving(true);
+    setLeadSuccess(null);
+    try {
+      const res = await fetch('/api/expo/demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'CAPTURE_SALES_LEAD', ...leadForm }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        alert(json.error || 'Could not save lead.');
+      } else {
+        setLeadSuccess('Interested shopkeeper lead recorded cleanly.');
+        setLeadForm({
+          shopName: '',
+          ownerName: '',
+          phone: '',
+          email: '',
+          city: '',
+          interestedPackage: 'gold',
+          notes: '',
+          consentGiven: false,
+        });
+      }
+    } finally {
+      setLeadSaving(false);
+    }
+  };
+
   if (loading && !data) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-black">
@@ -96,6 +197,9 @@ export function RetailerDashboardClient() {
   const entitlementState = data?.entitlementState || {};
   const ent = entitlementState?.entitlements || {};
   const assign = entitlementState?.assignment;
+  const isDemoMode = Boolean(data?.isDemoMode || listing?.isDemo);
+  const packagesList = data?.packages || [];
+  const kpis = data?.kpis || {};
 
   if (!listing) {
     return (
@@ -104,9 +208,12 @@ export function RetailerDashboardClient() {
           <Package className="w-12 h-12 text-teal-600 mx-auto" />
           <h1 className="text-2xl font-black">Retailer Growth Dashboard</h1>
           <p className="text-xs text-slate-500 leading-relaxed">
-            No business store or Super Admin package assignment is linked to your account yet. Submit a listing or ask Super Admin to assign your Tolee Expo package to your registered email.
+            No business store or Super Admin package assignment is linked to your account yet. Submit a listing, explore our live demo, or ask Super Admin to assign your Tolee Expo package.
           </p>
-          <div className="flex justify-center gap-3 pt-2">
+          <div className="flex flex-wrap justify-center gap-3 pt-2">
+            <Link href="/expo/demo" className="px-5 py-2.5 rounded-xl bg-amber-400 text-slate-950 text-xs font-black">
+              Explore Live Demo
+            </Link>
             <Link href="/expo/my-listings/create" className="px-5 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-black">
               Create Expo Storefront
             </Link>
@@ -125,9 +232,92 @@ export function RetailerDashboardClient() {
     return !ent[key];
   };
 
+  const tourHighlightSection = tourOpen ? EXPO_GUIDED_TOUR_STEPS[tourStep]?.section : null;
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-black text-slate-800 dark:text-zinc-100 py-6 px-4 sm:px-6">
+    <div className="min-h-screen bg-[#F8FAFC] dark:bg-black text-slate-800 dark:text-zinc-100 py-5 px-4 sm:px-6 pb-24">
       <div className="max-w-7xl mx-auto space-y-5">
+        {/* DEMO SALES CONTROL BAR */}
+        {isDemoMode && (
+          <div className="rounded-3xl bg-gradient-to-r from-amber-500 via-amber-400 to-teal-500 p-[2px] shadow-md">
+            <div className="rounded-[22px] bg-slate-950 text-white px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider">
+                    DEMO MODE • SAMPLE DATA ONLY
+                  </span>
+                  <span className="text-xs font-bold text-teal-300">
+                    Isolated Sandbox — Safe for live shopkeeper demonstrations
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-300">
+                  Real WhatsApp sends, real customer DBs &amp; production scratch rewards are disabled.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {packagesList.length > 0 && (
+                  <select
+                    disabled={switchingPkg}
+                    value={listing.package?.slug || ''}
+                    onChange={(e) => handleSwitchDemoPackage(e.target.value)}
+                    aria-label="Preview Package Tier"
+                    className="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold"
+                  >
+                    {packagesList.map((p: any) => (
+                      <option key={p.id} value={p.slug}>
+                        Preview: {p.name} (₹{Number(p.price).toLocaleString('en-IN')})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTourStep(0);
+                    setTourOpen(true);
+                    selectSection('overview');
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold inline-flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Guided Tour</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLeadSuccess(null);
+                    setShowLeadModal(true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black inline-flex items-center gap-1.5"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Record Shop Lead</span>
+                </button>
+
+                <Link
+                  href="/expo/packages"
+                  target="_blank"
+                  className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black"
+                >
+                  Book Real Package
+                </Link>
+
+                <button
+                  type="button"
+                  onClick={handleExitDemo}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold inline-flex items-center gap-1"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Exit</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Top Bar */}
         <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
           <div>
@@ -135,6 +325,11 @@ export function RetailerDashboardClient() {
               <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300">
                 {assign ? `${assign.packageNameSnapshot} (${assign.status})` : 'No Package Assigned'}
               </span>
+              {isDemoMode && (
+                <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                  SAMPLE BUSINESS PROFILE
+                </span>
+              )}
               {entitlementState.daysRemaining !== null && (
                 <span className="text-[11px] font-bold text-slate-500">
                   {entitlementState.daysRemaining >= 0
@@ -143,11 +338,13 @@ export function RetailerDashboardClient() {
                 </span>
               )}
             </div>
-            <h1 className="text-xl sm:text-2xl font-black mt-1">{listing.brandName} — Retailer Dashboard</h1>
+            <h1 className="text-xl sm:text-2xl font-black mt-1">
+              {listing.brandName} — {isDemoMode ? 'Live Demo Retailer Dashboard' : 'Retailer Dashboard'}
+            </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
-            {userListings.length > 1 && (
+            {!isDemoMode && userListings.length > 1 && (
               <select
                 value={selectedListingId}
                 onChange={(e) => loadOverview(e.target.value)}
@@ -158,13 +355,18 @@ export function RetailerDashboardClient() {
                 ))}
               </select>
             )}
-            {ent.aiManager && entitlementState.isActive && (
+            {ent.aiManager && entitlementState.isActive && !isDemoMode && (
               <Link href="/ai-manager" className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white font-bold inline-flex items-center gap-1.5">
                 <Bot className="w-3.5 h-3.5" /> Tolee AI Manager
               </Link>
             )}
-            <Link href={`/expo/${listing.slug}`} target="_blank" className="px-3.5 py-2 rounded-xl bg-slate-900 text-white font-bold inline-flex items-center gap-1.5">
-              <ExternalLink className="w-3.5 h-3.5" /> Live Micro-Website
+            <Link
+              href={`/expo/${listing.slug}`}
+              target="_blank"
+              onClick={() => trackDemoAction({ openedMicrosite: true })}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 text-white font-bold inline-flex items-center gap-1.5"
+            >
+              <ExternalLink className="w-3.5 h-3.5" /> {isDemoMode ? 'Open Sample Micro-Website' : 'Live Micro-Website'}
             </Link>
           </div>
         </div>
@@ -183,65 +385,77 @@ export function RetailerDashboardClient() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* 17-Section Sidebar */}
-          <aside className="lg:col-span-3 bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-3 h-fit space-y-1">
+          {/* 17-Section Sidebar (responsive horizontal pills on mobile + vertical sidebar on lg) */}
+          <aside className="lg:col-span-3 bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-3 h-fit flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
             {SECTIONS.map((s) => {
               const Icon = s.icon;
               const locked = isSectionLocked(s.entitlementKey);
               const active = activeSection === s.id;
+              const tourFocused = tourHighlightSection === s.id;
               return (
                 <button
                   key={s.id}
-                  onClick={() => setActiveSection(s.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition text-left ${
+                  onClick={() => selectSection(s.id)}
+                  className={`shrink-0 lg:w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition text-left ${
                     active
                       ? 'bg-teal-600 text-white'
                       : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
-                  }`}
+                  } ${tourFocused ? 'ring-2 ring-amber-400 ring-offset-1 dark:ring-offset-zinc-900' : ''}`}
                 >
                   <span className="flex items-center gap-2 truncate">
                     <Icon className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{s.label}</span>
                   </span>
-                  {locked && <Lock className="w-3 h-3 opacity-60 shrink-0" />}
+                  {locked && <Lock className="w-3 h-3 opacity-60 shrink-0 ml-1" />}
                 </button>
               );
             })}
           </aside>
 
           {/* Active Panel */}
-          <main className="lg:col-span-9 space-y-5">
+          <main className={`lg:col-span-9 space-y-5 ${tourHighlightSection === activeSection ? 'ring-2 ring-amber-400 rounded-3xl' : ''}`}>
             {activeSection === 'overview' && (
               <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-6 space-y-5">
-                <h2 className="text-lg font-black">Business Overview — {listing.brandName}</h2>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50">
-                    <div className="text-[10px] uppercase font-bold text-slate-400">Microsite Views</div>
-                    <div className="text-2xl font-black mt-1">{listing.microsite?.viewsCount || 0}</div>
-                  </div>
-                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50">
-                    <div className="text-[10px] uppercase font-bold text-slate-400">Total Enquiries</div>
-                    <div className="text-2xl font-black mt-1 text-teal-600">{listing._count?.enquiries || 0}</div>
-                  </div>
-                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50">
-                    <div className="text-[10px] uppercase font-bold text-slate-400">CRM Customers</div>
-                    <div className="text-2xl font-black mt-1 text-emerald-600">{listing._count?.customers || 0}</div>
-                  </div>
-                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50">
-                    <div className="text-[10px] uppercase font-bold text-slate-400">QR Standee Scans</div>
-                    <div className="text-2xl font-black mt-1 text-amber-600">{listing.qrStandee?.totalScans || 0}</div>
-                  </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-lg font-black">Business Overview — {listing.brandName}</h2>
+                  {isDemoMode && (
+                    <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+                      SAMPLE DATA (DEMONSTRATION ONLY)
+                    </span>
+                  )}
                 </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
+                  {[
+                    { label: 'Micro Website Visitors', val: listing.microsite?.viewsCount || 0, color: 'text-slate-900 dark:text-white' },
+                    { label: 'Unique Visitors', val: kpis.uniqueVisitors ?? 0, color: 'text-teal-600' },
+                    { label: 'Product Views', val: kpis.productViews ?? 0, color: 'text-indigo-600' },
+                    { label: 'Total Enquiries', val: listing._count?.enquiries || 0, color: 'text-teal-600' },
+                    { label: 'QR Code Scans', val: listing.qrStandee?.totalScans || 0, color: 'text-amber-600' },
+                    { label: 'New Followers', val: kpis.newFollowers ?? 0, color: 'text-emerald-600' },
+                    { label: 'CRM Customers', val: listing._count?.customers || 0, color: 'text-emerald-600' },
+                    { label: 'WhatsApp Campaigns', val: kpis.whatsappCampaigns ?? 0, color: 'text-sky-600' },
+                    { label: 'Scratch Cards Issued', val: kpis.scratchCardsIssued ?? 0, color: 'text-amber-600' },
+                    { label: 'Scratch Cards Redeemed', val: kpis.scratchCardsRedeemed ?? 0, color: 'text-emerald-600' },
+                  ].map((m) => (
+                    <div key={m.label} className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 space-y-1">
+                      <div className="text-[10px] uppercase font-bold text-slate-400">{m.label}</div>
+                      <div className={`text-2xl font-black ${m.color}`}>{m.val}</div>
+                      {isDemoMode && <div className="text-[9px] font-bold uppercase text-amber-600">Sample Data</div>}
+                    </div>
+                  ))}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <button onClick={() => setActiveSection('micro-website')} className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 text-left hover:border-teal-500 transition">
+                  <button onClick={() => selectSection('micro-website')} className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 text-left hover:border-teal-500 transition">
                     <div className="font-black">Manage Micro-Website</div>
                     <p className="text-slate-500 mt-1">Edit products, services, gallery &amp; offers</p>
                   </button>
-                  <button onClick={() => setActiveSection('qr-standee')} className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 text-left hover:border-teal-500 transition">
+                  <button onClick={() => selectSection('qr-standee')} className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 text-left hover:border-teal-500 transition">
                     <div className="font-black">Print QR Standee</div>
                     <p className="text-slate-500 mt-1">Download shop counter QR &amp; track scans</p>
                   </button>
-                  <button onClick={() => setActiveSection('scratch-cards')} className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 text-left hover:border-teal-500 transition">
+                  <button onClick={() => selectSection('scratch-cards')} className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 text-left hover:border-teal-500 transition">
                     <div className="font-black">Issue Scratch Card</div>
                     <p className="text-slate-500 mt-1">Send customer purchase rewards by mobile</p>
                   </button>
@@ -280,11 +494,122 @@ export function RetailerDashboardClient() {
                 section={activeSection}
                 listing={listing}
                 entitlementState={entitlementState}
+                packages={packagesList}
+                onSwitchDemoPackage={isDemoMode ? handleSwitchDemoPackage : undefined}
               />
             )}
           </main>
         </div>
       </div>
+
+      {/* Optional Guided Tour */}
+      {isDemoMode && tourOpen && (
+        <ExpoGuidedDemoTour
+          stepIndex={tourStep}
+          onStepChange={setTourStep}
+          onSkip={() => setTourOpen(false)}
+          onOpenSection={selectSection}
+        />
+      )}
+
+      {/* Sales Lead Capture Modal (with Shopkeeper Consent) */}
+      {showLeadModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black">Record Interested Shopkeeper Lead</h3>
+              <button onClick={() => setShowLeadModal(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Separate sales follow-up record stored safely apart from Demo Fashion Store data. Does not auto-activate a paid account.
+            </p>
+            {leadSuccess && (
+              <div className="p-3 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4" /> {leadSuccess}
+              </div>
+            )}
+            <form onSubmit={handleSaveSalesLead} className="space-y-2.5 text-xs">
+              <input
+                type="text"
+                required
+                placeholder="Shop / Business Name *"
+                value={leadForm.shopName}
+                onChange={(e) => setLeadForm({ ...leadForm, shopName: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+              />
+              <input
+                type="text"
+                required
+                placeholder="Shop Owner Name *"
+                value={leadForm.ownerName}
+                onChange={(e) => setLeadForm({ ...leadForm, ownerName: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="tel"
+                  required
+                  placeholder="Mobile Number *"
+                  value={leadForm.phone}
+                  onChange={(e) => setLeadForm({ ...leadForm, phone: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="City *"
+                  value={leadForm.city}
+                  onChange={(e) => setLeadForm({ ...leadForm, city: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+                />
+              </div>
+              <input
+                type="email"
+                placeholder="Email (optional)"
+                value={leadForm.email}
+                onChange={(e) => setLeadForm({ ...leadForm, email: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+              />
+              <select
+                value={leadForm.interestedPackage}
+                onChange={(e) => setLeadForm({ ...leadForm, interestedPackage: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 font-bold"
+              >
+                {packagesList.map((p: any) => (
+                  <option key={p.id} value={p.slug}>
+                    Interested: {p.name} (₹{Number(p.price).toLocaleString('en-IN')})
+                  </option>
+                ))}
+              </select>
+              <textarea
+                rows={2}
+                placeholder="Follow-up notes..."
+                value={leadForm.notes}
+                onChange={(e) => setLeadForm({ ...leadForm, notes: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+              />
+              <label className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-zinc-300 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={leadForm.consentGiven}
+                  onChange={(e) => setLeadForm({ ...leadForm, consentGiven: e.target.checked })}
+                  className="mt-0.5"
+                />
+                <span>Shop owner gave explicit consent for Tolee Expo team to contact regarding onboarding.</span>
+              </label>
+              <button
+                type="submit"
+                disabled={leadSaving}
+                className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black"
+              >
+                {leadSaving ? 'Saving...' : 'Save Sales Follow-Up Lead'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

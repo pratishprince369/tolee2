@@ -79,6 +79,7 @@ export function RetailerCustomersAndShootsTab({
     if (section === 'whatsapp-shoot') loadWhatsapp();
   }, [section, listing?.id, sourceFilter]);
 
+  const isDemo = Boolean(listing?.isDemo);
   const isLocked = (feature: string) =>
     entitlementState?.hasAssignment && !entitlementState?.entitlements?.[feature];
   const isExpiredOrSuspended =
@@ -117,8 +118,17 @@ export function RetailerCustomersAndShootsTab({
               <h2 className="text-base font-black flex items-center gap-2">
                 <Users className="w-4 h-4 text-teal-600" />
                 <span>Customer Management Dashboard ({customers.length})</span>
+                {isDemo && (
+                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                    Fictional Demo Records
+                  </span>
+                )}
               </h2>
-              <p className="text-xs text-slate-500">Isolated per-retailer CRM synced from enquiries, QR follows, scratch cards, and manual entry.</p>
+              <p className="text-xs text-slate-500">
+                {isDemo
+                  ? 'Sample CRM with fictional demo customer phone numbers & consent history for demonstration only.'
+                  : 'Isolated per-retailer CRM synced from enquiries, QR follows, scratch cards, and manual entry.'}
+              </p>
             </div>
             <div className="flex gap-2">
               <input
@@ -208,7 +218,9 @@ export function RetailerCustomersAndShootsTab({
         const data = await res.json();
         if (!data.success) alert(data.error || 'Failed to send Tolee Shoot');
         else {
-          setStatusMsg(`Delivered Tolee Shoot to ${data.deliveredCount} opted-in customer(s).`);
+          setStatusMsg(
+            data.message || `Delivered Tolee Shoot to ${data.deliveredCount} opted-in customer(s).`
+          );
           setToleeForm({ title: '', content: '', selectedIds: [] });
           loadToleeShoot();
         }
@@ -226,9 +238,14 @@ export function RetailerCustomersAndShootsTab({
               <span>Tolee Shoot (In-App Customer Broadcasts)</span>
             </h2>
             <p className="text-xs text-slate-500">
-              Eligible opted-in Tolee followers/customers: <strong>{toleeEligible.length}</strong> • Monthly Usage: {toleeUsage.used} / {toleeUsage.limit}
+              Eligible opted-in {isDemo ? 'demo customers' : 'Tolee followers/customers'}: <strong>{toleeEligible.length}</strong> • Monthly Usage: {toleeUsage.used} / {toleeUsage.limit}
             </p>
           </div>
+          {isDemo && (
+            <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+              DEMO MODE — Simulated Preview Only (No Real Sends)
+            </span>
+          )}
         </div>
 
         {statusMsg && <div className="p-3 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-bold">{statusMsg}</div>}
@@ -265,7 +282,7 @@ export function RetailerCustomersAndShootsTab({
               })}
             </div>
             <Button type="submit" disabled={sendingTolee} className="bg-teal-600 text-white font-black rounded-xl text-xs px-5">
-              {sendingTolee ? 'Sending...' : 'Send Tolee Shoot'}
+              {sendingTolee ? 'Sending...' : isDemo ? 'Simulate & Preview Tolee Shoot' : 'Send Tolee Shoot'}
             </Button>
           </form>
         )}
@@ -347,7 +364,9 @@ export function RetailerCustomersAndShootsTab({
       const data = await res.json();
       if (!data.success) alert(data.error || 'Campaign failed');
       else {
-        setStatusMsg(`Campaign finished: ${data.sentCount} Sent, ${data.failedCount} Failed.`);
+        setStatusMsg(
+          data.message || `Campaign finished: ${data.sentCount} Sent, ${data.failedCount} Failed.`
+        );
         setWaCampaignForm({ title: '', message: '', templateName: '', selectedIds: [] });
         loadWhatsapp();
       }
@@ -368,7 +387,21 @@ export function RetailerCustomersAndShootsTab({
             Status: <strong>{waConfig?.connectionStatus || 'DISCONNECTED'}</strong> {waConfig?.displayPhone ? `(${waConfig.displayPhone})` : ''} • Monthly Usage: {waUsage.used} / {waUsage.limit}
           </p>
         </div>
+        {isDemo && (
+          <span className="text-[10px] font-black uppercase px-3 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+            DEMO MODE — Messages are not actually sent.
+          </span>
+        )}
       </div>
+
+      {isDemo && (
+        <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs space-y-1">
+          <div className="font-black">DEMO MODE — Messages are not actually sent.</div>
+          <p className="text-[11px]">
+            In a purchased retailer account, you connect your own verified Meta Cloud API Phone Number ID or Evolution QR session below. No real WhatsApp number is connected in Demo Mode; campaigns create an isolated preview history only.
+          </p>
+        </div>
+      )}
 
       {statusMsg && <div className="p-3 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-bold">{statusMsg}</div>}
 
@@ -412,8 +445,20 @@ export function RetailerCustomersAndShootsTab({
               <input type="text" placeholder="Approved Template Name (optional for Cloud API)" value={waCampaignForm.templateName} onChange={(e) => setWaCampaignForm({ ...waCampaignForm, templateName: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
             </div>
             <textarea rows={3} placeholder="Message text (use {{name}} for customer name)..." value={waCampaignForm.message} onChange={(e) => setWaCampaignForm({ ...waCampaignForm, message: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
-            <Button type="submit" disabled={waBusy || waConfig?.connectionStatus !== 'CONNECTED'} className="bg-emerald-600 text-white font-black rounded-xl text-xs px-5">
-              {waBusy ? 'Sending...' : 'Launch WhatsApp Campaign'}
+            {waCampaignForm.message.trim() && (
+              <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 text-[11px]">
+                <span className="font-black uppercase text-emerald-800 dark:text-emerald-300">Live Message Preview:</span>
+                <p className="mt-1 whitespace-pre-line text-slate-700 dark:text-zinc-200">
+                  {waCampaignForm.message.replace(/\{\{name\}\}/gi, waCustomers[0]?.name || 'Aarav Sharma')}
+                </p>
+              </div>
+            )}
+            <Button
+              type="submit"
+              disabled={waBusy || (!isDemo && waConfig?.connectionStatus !== 'CONNECTED')}
+              className="bg-emerald-600 text-white font-black rounded-xl text-xs px-5"
+            >
+              {waBusy ? 'Sending...' : isDemo ? 'Simulate Demo WhatsApp Preview' : 'Launch WhatsApp Campaign'}
             </Button>
           </form>
         </>

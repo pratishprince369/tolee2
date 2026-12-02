@@ -130,6 +130,11 @@ export default function CustomerScratchCardPage() {
                 <Store className="w-3.5 h-3.5" />
                 <span>{card.brandName}</span>
               </div>
+              {card.isDemo && (
+                <div className="mt-2 p-2 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-black uppercase tracking-wide">
+                  DEMO REWARD — NOT VALID FOR REAL PURCHASES
+                </div>
+              )}
               <h1 className="text-xl font-black mt-2">{card.campaignName}</h1>
               <p className="text-xs text-zinc-400">
                 Hello {card.customerName || 'Customer'} • Valid until {new Date(card.expiresAt).toLocaleDateString('en-IN')}

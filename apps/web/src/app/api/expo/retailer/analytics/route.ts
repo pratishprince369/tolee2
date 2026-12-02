@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
+import { getExpoRetailerActor } from '@/lib/expoListingAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,19 +34,19 @@ function resolveDateRange(range: string, fromParam?: string | null, toParam?: st
 // GET /api/expo/retailer/analytics?listingId=...&range=today|7d|30d|90d|custom&from=...&to=...
 export async function GET(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    const { searchParams } = new URL(req.url);
+    const listingId = searchParams.get('listingId');
+    const actor = await getExpoRetailerActor({ requestedListingId: listingId });
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { searchParams } = new URL(req.url);
-    const listingId = searchParams.get('listingId');
     const range = searchParams.get('range') || '30d';
     const { start, end } = resolveDateRange(range, searchParams.get('from'), searchParams.get('to'));
 
     const resolved = await resolveRetailerEntitlements({ userId, listingId });
-    if (!resolved.listing || resolved.listing.userId !== userId) {
+    if (!resolved.listing || resolved.listing.userId !== userId || Boolean(resolved.listing.isDemo) !== actor.isDemoActor) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
 
@@ -76,7 +75,7 @@ export async function GET(req: Request) {
       prisma.qRStandee.findUnique({ where: { listingId: lid } }),
       prisma.qRScanEvent.findMany({
         where: { listingId: lid, createdAt: { gte: start, lte: end } },
-        select: { isUniqueScan: true, convertedFollow: true, convertedEnquiry: true },
+        select: { isUniqueScan: true, convertedFollow: true, convertedEnquiry: true, createdAt: true },
       }),
       prisma.expoEnquiry.count({
         where: { listingId: lid, createdAt: { gte: start, lte: end } },
@@ -84,9 +83,11 @@ export async function GET(req: Request) {
       prisma.retailerCustomer.count({
         where: { listingId: lid, createdAt: { gte: start, lte: end } },
       }),
-      prisma.follow.count({
-        where: { followingId: userId, createdAt: { gte: start, lte: end } },
-      }),
+      resolved.listing.isDemo
+        ? Promise.resolve(14)
+        : prisma.follow.count({
+            where: { followingId: userId, createdAt: { gte: start, lte: end } },
+          }),
       prisma.toleeShoot.findMany({
         where: { senderId: userId, createdAt: { gte: start, lte: end } },
         select: { id: true, title: true, deliveredCount: true, seenCount: true, clickCount: true, status: true, createdAt: true },
@@ -123,9 +124,27 @@ export async function GET(req: Request) {
     const totalQrScansPeriod = qrEvents.length;
     const uniqueQrScansPeriod = qrEvents.filter((q) => q.isUniqueScan).length;
 
+    const dailyMap = new Map<string, { date: string; visitors: number; productViews: number; qrScans: number }>();
+    const bumpDay = (d: Date, field: 'visitors' | 'productViews' | 'qrScans') => {
+      const key = new Date(d).toISOString().slice(0, 10);
+      const row = dailyMap.get(key) || { date: key, visitors: 0, productViews: 0, qrScans: 0 };
+      row[field] += 1;
+      dailyMap.set(key, row);
+    };
+    for (const ev of events) {
+      if (ev.eventType === 'microsite_view') bumpDay(ev.createdAt, 'visitors');
+      if (ev.eventType === 'product_view') bumpDay(ev.createdAt, 'productViews');
+    }
+    for (const qv of qrEvents) {
+      bumpDay(qv.createdAt, 'qrScans');
+    }
+    const dailySeries = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date)).slice(-14);
+
     return NextResponse.json({
       success: true,
+      isDemoMode: Boolean(resolved.listing.isDemo || actor.isDemoActor),
       range: { start: start.toISOString(), end: end.toISOString() },
+      dailySeries,
       websiteAnalytics: {
         totalPageViews: pageViews,
         lifetimeMicrositeViews: resolved.listing.microsite?.viewsCount || 0,

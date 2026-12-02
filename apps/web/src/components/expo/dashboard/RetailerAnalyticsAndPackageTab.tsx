@@ -9,11 +9,16 @@ export function RetailerAnalyticsAndPackageTab({
   section,
   listing,
   entitlementState,
+  packages = [],
+  onSwitchDemoPackage,
 }: {
   section: string;
   listing: any;
   entitlementState: any;
+  packages?: any[];
+  onSwitchDemoPackage?: (packageSlug: string) => void;
 }) {
+  const isDemo = Boolean(listing?.isDemo);
   const [range, setRange] = useState('30d');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -64,32 +69,72 @@ export function RetailerAnalyticsAndPackageTab({
 
   if (section === 'website-analytics') {
     const wa = analytics?.websiteAnalytics || {};
+    const cust = analytics?.customerAnalytics || {};
+    const ca = analytics?.campaignAnalytics || {};
+    const daily = analytics?.dailySeries || [];
+    const maxVisits = Math.max(1, ...daily.map((d: any) => d.visitors || 0));
+    const totalScratchActivity = Object.values(ca.scratchSummary || {}).reduce((sum: number, n: any) => sum + Number(n || 0), 0);
+
     return (
       <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-black flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-teal-600" />
-            <span>Micro Website Analytics (Measured Events)</span>
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-black flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-teal-600" />
+              <span>Micro Website &amp; Business Analytics</span>
+            </h2>
+            {isDemo && (
+              <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                SAMPLE DATA (DEMO)
+              </span>
+            )}
+          </div>
           {filterBar}
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           {[
             { label: 'Total Page Views (Period)', value: wa.totalPageViews ?? 0 },
             { label: 'Unique Visitors', value: wa.uniqueVisitors ?? 0 },
-            { label: 'Repeat Visitors', value: wa.repeatVisitors ?? 0 },
             { label: 'Product Views', value: wa.productViews ?? 0 },
-            { label: 'Gallery Views', value: wa.galleryViews ?? 0 },
             { label: 'Enquiries Submitted', value: wa.enquirySubmissions ?? 0 },
-            { label: 'WhatsApp Clicks', value: wa.whatsappClicks ?? 0 },
             { label: 'QR Attributed Visits', value: wa.qrAttributedVisits ?? 0 },
+            { label: 'Customer Acquisition', value: cust.newCustomers ?? 0 },
+            { label: 'Scratch Card Activity', value: totalScratchActivity },
+            { label: 'WhatsApp Clicks', value: wa.whatsappClicks ?? 0 },
           ].map((m) => (
             <div key={m.label} className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800/50">
               <div className="text-[10px] text-slate-400 uppercase font-bold">{m.label}</div>
               <div className="text-xl font-black mt-1">{m.value}</div>
+              {isDemo && <div className="text-[9px] font-bold uppercase text-amber-600 mt-0.5">Sample Data</div>}
             </div>
           ))}
         </div>
+
+        {/* Daily Activity Bar Chart */}
+        {daily.length > 0 && (
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/40 space-y-2">
+            <div className="flex items-center justify-between text-[10px] font-black uppercase text-slate-400">
+              <span>Daily Website Visitors &amp; QR Trend</span>
+              {isDemo && <span className="text-amber-600">Demonstration Series</span>}
+            </div>
+            <div className="flex items-end gap-1.5 h-28 pt-2">
+              {daily.map((d: any) => {
+                const hPct = Math.max(12, Math.round(((d.visitors || 0) / maxVisits) * 100));
+                return (
+                  <div key={d.date} className="flex-1 flex flex-col items-center gap-1 group" title={`${d.date}: ${d.visitors} visitors, ${d.productViews} product views, ${d.qrScans} QR scans`}>
+                    <div className="w-full flex items-end justify-center h-20">
+                      <div
+                        style={{ height: `${hPct}%` }}
+                        className="w-full max-w-[26px] rounded-t-lg bg-teal-600 group-hover:bg-amber-400 transition-colors"
+                      />
+                    </div>
+                    <span className="text-[9px] font-bold text-slate-400">{d.date.slice(5)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="text-xs space-y-1.5">
           <div className="font-black text-slate-400 uppercase text-[10px]">Traffic Sources</div>
           {(wa.trafficSources || []).map((t: any) => (
@@ -109,10 +154,17 @@ export function RetailerAnalyticsAndPackageTab({
     return (
       <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-black flex items-center gap-2">
-            <QrCode className="w-4 h-4 text-teal-600" />
-            <span>QR Standee Scan &amp; Follow Attribution Analytics</span>
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-black flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-teal-600" />
+              <span>QR Standee Scan &amp; Follow Attribution Analytics</span>
+            </h2>
+            {isDemo && (
+              <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                SAMPLE DATA (DEMO)
+              </span>
+            )}
+          </div>
           {filterBar}
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
@@ -187,10 +239,17 @@ export function RetailerAnalyticsAndPackageTab({
     const ent = entitlementState?.entitlements || {};
     return (
       <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-6 space-y-5 text-xs">
-        <h2 className="text-base font-black flex items-center gap-2">
-          <Package className="w-4 h-4 text-teal-600" />
-          <span>Assigned Package Details &amp; External Deliverables</span>
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-black flex items-center gap-2">
+            <Package className="w-4 h-4 text-teal-600" />
+            <span>Assigned Package Details &amp; Tolee Expo Plan Comparison</span>
+          </h2>
+          {isDemo && (
+            <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+              LIVE DB PRICING • DEMO PREVIEW
+            </span>
+          )}
+        </div>
         {a ? (
           <>
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -199,6 +258,69 @@ export function RetailerAnalyticsAndPackageTab({
               <div><span className="text-[10px] text-slate-400 uppercase font-bold">Sponsored Ads</span><p className="font-bold">{ent.sponsoredAdsMonths} Months</p></div>
               <div><span className="text-[10px] text-slate-400 uppercase font-bold">PR / YT / Meta</span><p className="font-bold">{ent.prSitesCount} Sites • {ent.youtubeBoostDays}d YT • {ent.metaBoostDays}d Meta</p></div>
             </div>
+
+            {packages.length > 0 && (
+              <div className="space-y-3">
+                <div className="font-black uppercase text-[10px] text-slate-400">
+                  Compare All Tolee Expo Packages (Silver / Gold / Platinum / Diamond)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {packages.map((p: any) => {
+                    const pEnt = p.entitlements || {};
+                    const isCurrent = listing?.packageId === p.id;
+                    return (
+                      <div
+                        key={p.id}
+                        className={`p-4 rounded-2xl border space-y-2 flex flex-col justify-between ${
+                          isCurrent ? 'border-teal-500 bg-teal-50/40 dark:bg-teal-950/20' : 'border-slate-200 dark:border-zinc-800'
+                        }`}
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-400 text-slate-950">
+                              {p.tier}
+                            </span>
+                            {isCurrent && (
+                              <span className="text-[10px] font-black text-teal-600">Current</span>
+                            )}
+                          </div>
+                          <div className="font-black text-sm">{p.name}</div>
+                          <div className="text-lg font-black text-teal-600">
+                            ₹{Number(p.price).toLocaleString('en-IN')}/-
+                          </div>
+                          <div className="space-y-0.5 text-[11px] text-slate-600 dark:text-zinc-300">
+                            <div>Ads: {pEnt.sponsoredAdsMonths || 0} Mo Free</div>
+                            <div>PR News: {pEnt.prSitesCount || 0} Sites</div>
+                            <div>YT/Meta Boost: {pEnt.youtubeBoostDays || 0}d / {pEnt.metaBoostDays || 0}d</div>
+                            <div>
+                              Google Wikimedia:{' '}
+                              <span className={pEnt.bioWikimedia ? 'text-emerald-600 font-bold' : 'text-amber-600 font-bold'}>
+                                {pEnt.bioWikimedia ? 'Included' : 'Upgrade Benefit'}
+                              </span>
+                            </div>
+                            <div>
+                              ChatGPT Listing:{' '}
+                              <span className={pEnt.chatgptListing ? 'text-emerald-600 font-bold' : 'text-amber-600 font-bold'}>
+                                {pEnt.chatgptListing ? 'Included' : 'Upgrade Benefit'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        {isDemo && onSwitchDemoPackage && !isCurrent && (
+                          <button
+                            type="button"
+                            onClick={() => onSwitchDemoPackage(p.slug)}
+                            className="w-full py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-[11px]"
+                          >
+                            Preview {p.tier} in Demo
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2">
               <div className="font-black uppercase text-[10px] text-slate-400">External Services Fulfilment Status</div>

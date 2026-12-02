@@ -64,6 +64,7 @@ model User {
   lastLoginIp         String?
   lastLoginAt         DateTime?
   lastLoginDevice     String?
+  isDemoAccount       Boolean  @default(false)
 
   posts         Post[]
   tolees        ToleeMember[]
@@ -3453,6 +3454,7 @@ model ExpoListing {
   packageExpiryDate DateTime?
 
   // Administrative Tracking
+  isDemo            Boolean           @default(false)
   createdById       String?           // Populated if created by Super Admin for client
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
@@ -3477,6 +3479,7 @@ model ExpoListing {
   @@index([displayOrder])
   @@index([isFeatured])
   @@index([isPinned])
+  @@index([isDemo])
 }
 
 model ExpoMicrosite {
@@ -3850,4 +3853,62 @@ model ExternalServiceTask {
   @@unique([assignmentId, serviceType])
   @@index([listingId])
   @@index([status])
+}
+
+// ==========================================
+// RETAILER DEMO & SALES DEMONSTRATION SYSTEM
+// ==========================================
+
+model ExpoDemoConfig {
+  id                  String    @id @default("default")
+  demoUserId          String?
+  demoListingId       String?
+  demoEmail           String    @default("demo.retailer@tolee.in")
+  encryptedPassword   String?   @db.Text
+  demoPackageId       String?
+  isEnabled           Boolean   @default(true)
+  lastResetAt         DateTime?
+  lastPasswordResetAt DateTime?
+  updatedByAdmin      String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+}
+
+model ExpoDemoSession {
+  id              String    @id @default(cuid())
+  salespersonId   String?
+  salespersonName String?
+  visitorIp       String?
+  entryMode       String    @default("CONTROLLED_SESSION") // "CONTROLLED_SESSION" | "DEMO_CREDENTIALS" | "SUPER_ADMIN"
+  packageViewed   String?
+  sectionsVisited String[]  @default([])
+  openedMicrosite Boolean   @default(false)
+  leadCaptured    Boolean   @default(false)
+  status          String    @default("ACTIVE") // "ACTIVE" | "COMPLETED" | "ABANDONED"
+  startedAt       DateTime  @default(now())
+  endedAt         DateTime?
+  lastActivityAt  DateTime  @default(now())
+
+  @@index([startedAt])
+  @@index([status])
+  @@index([salespersonId])
+}
+
+model ExpoDemoSalesLead {
+  id                String   @id @default(cuid())
+  sessionId         String?
+  salespersonId     String?
+  salespersonName   String?
+  shopName          String
+  ownerName         String
+  phone             String
+  email             String?
+  city              String
+  interestedPackage String?
+  consentGiven      Boolean  @default(false)
+  notes             String?  @db.Text
+  createdAt         DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([interestedPackage])
 }

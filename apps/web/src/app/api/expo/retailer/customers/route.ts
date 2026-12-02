@@ -1,27 +1,27 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
+import { getExpoRetailerActor } from '@/lib/expoListingAuth';
+import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
 // GET /api/expo/retailer/customers?listingId=...&source=...&q=...
 export async function GET(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    const { searchParams } = new URL(req.url);
+    const listingId = searchParams.get('listingId');
+    const actor = await getExpoRetailerActor({ requestedListingId: listingId });
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { searchParams } = new URL(req.url);
-    const listingId = searchParams.get('listingId');
     const source = searchParams.get('source');
     const q = (searchParams.get('q') || '').trim();
 
     const resolved = await resolveRetailerEntitlements({ userId, listingId });
-    if (!resolved.listing || resolved.listing.userId !== userId) {
+    if (!resolved.listing || resolved.listing.userId !== userId || Boolean(resolved.listing.isDemo) !== actor.isDemoActor) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
 
@@ -70,13 +70,16 @@ export async function GET(req: Request) {
 // POST /api/expo/retailer/customers — Add customer record manually with explicit consent flag
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    if (apiRateLimiter.isRateLimited(`retailer_cust_post_${getClientIp()}`)) {
+      return createRateLimitResponse(60);
+    }
+    const body = await req.json();
+    const actor = await getExpoRetailerActor({ requestedListingId: body.listingId });
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const body = await req.json();
     const name = String(body.name || '').trim();
     const phone = body.phone ? String(body.phone).trim() : null;
     const email = body.email ? String(body.email).trim().toLowerCase() : null;
@@ -85,7 +88,7 @@ export async function POST(req: Request) {
     }
 
     const resolved = await resolveRetailerEntitlements({ userId, listingId: body.listingId });
-    if (!resolved.listing || resolved.listing.userId !== userId) {
+    if (!resolved.listing || resolved.listing.userId !== userId || Boolean(resolved.listing.isDemo) !== actor.isDemoActor) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
     if (!resolved.canUseFeature('customerDashboard')) {
@@ -131,13 +134,12 @@ export async function POST(req: Request) {
 // PATCH /api/expo/retailer/customers — Update tags, notes, or opt-in/opt-out consent
 export async function PATCH(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    const body = await req.json();
+    const actor = await getExpoRetailerActor({ requestedListingId: body.listingId });
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
-
-    const body = await req.json();
     const customerId = String(body.customerId || '').trim();
     if (!customerId) {
       return NextResponse.json({ success: false, error: 'Customer ID is required.' }, { status: 400 });

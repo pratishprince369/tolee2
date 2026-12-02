@@ -179,6 +179,14 @@ export function ExpoMicrositeView({
 
   return (
     <div className="min-h-screen bg-[#F1F5F9] dark:bg-black font-sans pb-24 md:pb-12 text-slate-800 dark:text-zinc-100">
+      {listing.isDemo && (
+        <div className="bg-amber-400 text-slate-950 text-center px-4 py-2 text-xs font-black flex flex-wrap items-center justify-center gap-3">
+          <span>DEMO STOREFRONT — SAMPLE BUSINESS MICROSITE (NO REAL PURCHASES OR PRODUCTION MESSAGES)</span>
+          <Link href="/expo/demo" className="underline font-extrabold">
+            Explore Demo Dashboard →
+          </Link>
+        </div>
+      )}
       
       {/* TOP NAVIGATION / BRANDING BAR */}
       <header className="sticky top-0 z-40 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md border-b border-slate-200 dark:border-zinc-800 px-4 py-3">

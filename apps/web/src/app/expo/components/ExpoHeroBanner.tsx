@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { Tent, Flame, PhoneCall } from 'lucide-react';
+import Link from 'next/link';
+import { Tent, Flame, PhoneCall, Play } from 'lucide-react';
 import { EXPO_CONTACT } from '../data/listings';
 
 export function ExpoHeroBanner() {
@@ -37,15 +38,24 @@ export function ExpoHeroBanner() {
           <p className="text-xs text-teal-100">
             1 Influencer Reel + PR News + YouTube Boost + 3 Mo Free Tolee Feed Ads!
           </p>
-          <a 
-            href={`https://wa.me/${EXPO_CONTACT.phone}?text=Hello%20Tolee%20Team,%20I%20am%20interested%20in%20booking%20a%20stall%20in%20Tolee%20Expo.`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-900 font-extrabold text-xs transition-colors shadow-md"
-          >
-            <PhoneCall className="w-3.5 h-3.5" />
-            <span>Book Expo Slot ({EXPO_CONTACT.displayPhone})</span>
-          </a>
+          <div className="space-y-2">
+            <a 
+              href={`https://wa.me/${EXPO_CONTACT.phone}?text=Hello%20Tolee%20Team,%20I%20am%20interested%20in%20booking%20a%20stall%20in%20Tolee%20Expo.`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-900 font-extrabold text-xs transition-colors shadow-md"
+            >
+              <PhoneCall className="w-3.5 h-3.5" />
+              <span>Book Expo Slot ({EXPO_CONTACT.displayPhone})</span>
+            </a>
+            <Link
+              href="/expo/demo"
+              className="inline-flex items-center justify-center w-full gap-1.5 px-4 py-2 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white font-bold text-xs transition-colors"
+            >
+              <Play className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
+              <span>LIVE DEMO — Explore Retailer Dashboard</span>
+            </Link>
+          </div>
         </div>
       </div>
     </div>

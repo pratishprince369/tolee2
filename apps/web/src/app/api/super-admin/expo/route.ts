@@ -26,7 +26,7 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const statusFilter = searchParams.get('status');
 
-    const whereClause: any = {};
+    const whereClause: any = { isDemo: false };
     if (statusFilter && statusFilter !== 'ALL') {
       whereClause.status = statusFilter;
     }
@@ -48,12 +48,12 @@ export async function GET(req: Request) {
         }
       }),
       prisma.expoPackage.findMany({ orderBy: { defaultPriority: 'asc' } }),
-      prisma.expoListing.count(),
-      prisma.expoListing.count({ where: { status: 'PENDING_APPROVAL' } }),
-      prisma.expoListing.count({ where: { status: 'APPROVED' } }),
-      prisma.expoListing.count({ where: { status: 'REJECTED' } }),
-      prisma.expoListing.count({ where: { status: 'BLOCKED' } }),
-      prisma.expoEnquiry.count(),
+      prisma.expoListing.count({ where: { isDemo: false } }),
+      prisma.expoListing.count({ where: { status: 'PENDING_APPROVAL', isDemo: false } }),
+      prisma.expoListing.count({ where: { status: 'APPROVED', isDemo: false } }),
+      prisma.expoListing.count({ where: { status: 'REJECTED', isDemo: false } }),
+      prisma.expoListing.count({ where: { status: 'BLOCKED', isDemo: false } }),
+      prisma.expoEnquiry.count({ where: { listing: { isDemo: false } } }),
     ]);
 
     return NextResponse.json({

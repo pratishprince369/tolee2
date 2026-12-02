@@ -15,7 +15,7 @@ export async function GET(_req: Request, { params }: { params: { cardToken: stri
     const card = await prisma.scratchCard.findUnique({
       where: { cardToken: token },
       include: {
-        listing: { select: { id: true, brandName: true, slug: true, logoUrl: true, city: true, whatsappNumber: true } },
+        listing: { select: { id: true, brandName: true, slug: true, logoUrl: true, city: true, whatsappNumber: true, isDemo: true } },
         campaign: { select: { name: true, rulesText: true } },
       },
     });
@@ -48,6 +48,7 @@ export async function GET(_req: Request, { params }: { params: { cardToken: stri
         brandCity: card.listing.city,
         campaignName: card.campaign.name,
         rulesText: card.campaign.rulesText,
+        isDemo: Boolean(card.listing.isDemo || card.claimCode.startsWith('DEMO-')),
         // Strictly withheld while ISSUED
         reward: revealed ? card.rewardSnapshot : null,
         claimCode: revealed ? card.claimCode : null,

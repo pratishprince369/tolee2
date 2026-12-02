@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { ArrowRight } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowRight, Play } from 'lucide-react';
 import { EXPO_CONTACT } from '../data/listings';
 
 export function ExpoFooterVendorCta() {
@@ -27,15 +28,24 @@ export function ExpoFooterVendorCta() {
               {EXPO_CONTACT.slotPriceFormatted}
             </div>
           </div>
-          <a
-            href={`https://wa.me/${EXPO_CONTACT.phone}?text=Hello%20Tolee%20Team,%20I%20want%20to%20register%20my%20brand%20for%20a%20Tolee%20Expo%20Stall.`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 font-extrabold text-xs transition-all shadow-md"
-          >
-            <span>Book Expo Stall Today</span>
-            <ArrowRight className="w-4 h-4" />
-          </a>
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            <Link
+              href="/expo/demo"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs transition-all shadow-sm"
+            >
+              <Play className="w-3.5 h-3.5 fill-slate-950" />
+              <span>LIVE DEMO</span>
+            </Link>
+            <a
+              href={`https://wa.me/${EXPO_CONTACT.phone}?text=Hello%20Tolee%20Team,%20I%20want%20to%20register%20my%20brand%20for%20a%20Tolee%20Expo%20Stall.`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 font-extrabold text-xs transition-all shadow-md"
+            >
+              <span>Book Expo Stall Today</span>
+              <ArrowRight className="w-4 h-4" />
+            </a>
+          </div>
         </div>
       </div>
     </div>

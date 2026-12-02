@@ -1,26 +1,26 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { decryptSecret, encryptSecret, resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 import { EvolutionEngine } from '@/lib/evolutionApiService';
 import { sendWhatomateCloudMessage } from '@/lib/whatomateService';
+import { getExpoRetailerActor } from '@/lib/expoListingAuth';
+import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
 // GET /api/expo/retailer/whatsapp?listingId=...
 export async function GET(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    const { searchParams } = new URL(req.url);
+    const listingId = searchParams.get('listingId');
+    const actor = await getExpoRetailerActor({ requestedListingId: listingId });
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { searchParams } = new URL(req.url);
-    const listingId = searchParams.get('listingId');
     const resolved = await resolveRetailerEntitlements({ userId, listingId });
-    if (!resolved.listing || resolved.listing.userId !== userId) {
+    if (!resolved.listing || resolved.listing.userId !== userId || Boolean(resolved.listing.isDemo) !== actor.isDemoActor) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
 
@@ -57,6 +57,7 @@ export async function GET(req: Request) {
 
     return NextResponse.json({
       success: true,
+      isDemoMode: Boolean(resolved.listing.isDemo || actor.isDemoActor),
       config: config
         ? {
             id: config.id,
@@ -83,20 +84,37 @@ export async function GET(req: Request) {
 // POST /api/expo/retailer/whatsapp
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    if (apiRateLimiter.isRateLimited(`retailer_wa_post_${getClientIp()}`)) {
+      return createRateLimitResponse(60);
+    }
+    const body = await req.json();
+    const actor = await getExpoRetailerActor({ requestedListingId: body.listingId });
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const body = await req.json();
     const action = String(body.action || '');
     const resolved = await resolveRetailerEntitlements({ userId, listingId: body.listingId });
-    if (!resolved.listing || resolved.listing.userId !== userId) {
+    if (!resolved.listing || resolved.listing.userId !== userId || Boolean(resolved.listing.isDemo) !== actor.isDemoActor) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
     if (!resolved.canUseFeature('whatsappShoot')) {
       return NextResponse.json({ success: false, error: 'WhatsApp Shoot is not active in your current package.' }, { status: 403 });
+    }
+
+    const isDemo = Boolean(resolved.listing.isDemo || actor.isDemoActor);
+
+    if (isDemo && (action === 'SAVE_CLOUD_CONFIG' || action === 'CHECK_EVOLUTION_QR')) {
+      return NextResponse.json(
+        {
+          success: false,
+          demoMode: true,
+          error:
+            'DEMO MODE — Live WhatsApp numbers and Meta Cloud API tokens are disabled in the demo account. Purchased retailer accounts verify credentials here.',
+        },
+        { status: 403 }
+      );
     }
 
     if (action === 'SAVE_CLOUD_CONFIG') {
@@ -208,7 +226,7 @@ export async function POST(req: Request) {
       });
     }
 
-    if (action === 'SEND_CAMPAIGN') {
+    if (action === 'SEND_CAMPAIGN' || action === 'SEND_TEMPLATE_CAMPAIGN' || action === 'SIMULATE_DEMO_CAMPAIGN') {
       const title = String(body.title || 'WhatsApp Offer').trim();
       const messageText = String(body.message || '').trim();
       const templateName = body.templateName ? String(body.templateName).trim() : '';
@@ -216,16 +234,6 @@ export async function POST(req: Request) {
 
       if (!messageText && !templateName) {
         return NextResponse.json({ success: false, error: 'Message or approved template name is required.' }, { status: 400 });
-      }
-
-      const config = await prisma.retailerWhatsappConfig.findUnique({
-        where: { listingId: resolved.listing.id },
-      });
-      if (!config || config.connectionStatus !== 'CONNECTED') {
-        return NextResponse.json(
-          { success: false, error: 'Connect and verify your WhatsApp gateway first before sending campaigns.' },
-          { status: 400 }
-        );
       }
 
       const customers = await prisma.retailerCustomer.findMany({
@@ -242,6 +250,43 @@ export async function POST(req: Request) {
 
       if (customers.length === 0) {
         return NextResponse.json({ success: false, error: 'No opted-in customers with phone numbers selected.' }, { status: 400 });
+      }
+
+      // Strict Demo Mode safeguard: never call Meta or Evolution external APIs, never send real WhatsApp messages
+      if (isDemo) {
+        const previewShoot = await prisma.whatsAppShoot.create({
+          data: {
+            userId,
+            title: `[DEMO] ${title}`,
+            templateMessage: messageText || `[Template: ${templateName}]`,
+            totalMessages: customers.length,
+            sentCount: customers.length,
+            failedCount: 0,
+            pendingCount: 0,
+            status: 'DEMO_SIMULATED',
+            startedAt: new Date(),
+            completedAt: new Date(),
+          },
+        });
+        return NextResponse.json({
+          success: true,
+          demoMode: true,
+          simulated: true,
+          shoot: previewShoot,
+          sentCount: customers.length,
+          failedCount: 0,
+          message: 'DEMO MODE — Messages are not actually sent. Sample campaign preview recorded.',
+        });
+      }
+
+      const config = await prisma.retailerWhatsappConfig.findUnique({
+        where: { listingId: resolved.listing.id },
+      });
+      if (!config || config.connectionStatus !== 'CONNECTED') {
+        return NextResponse.json(
+          { success: false, error: 'Connect and verify your WhatsApp gateway first before sending campaigns.' },
+          { status: 400 }
+        );
       }
 
       if (resolved.usage.whatsappMessagesThisMonth + customers.length > resolved.entitlements.monthlyWhatsappLimit) {

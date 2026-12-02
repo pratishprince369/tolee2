@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
 import crypto from 'crypto';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 import { createSystemNotification } from '@/lib/notification-service';
+import { getExpoRetailerActor } from '@/lib/expoListingAuth';
+import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,16 +15,16 @@ function getBaseSiteUrl(): string {
 // GET /api/expo/retailer/scratch-cards?listingId=...
 export async function GET(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    const { searchParams } = new URL(req.url);
+    const listingId = searchParams.get('listingId');
+    const actor = await getExpoRetailerActor({ requestedListingId: listingId });
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { searchParams } = new URL(req.url);
-    const listingId = searchParams.get('listingId');
     const resolved = await resolveRetailerEntitlements({ userId, listingId });
-    if (!resolved.listing || resolved.listing.userId !== userId) {
+    if (!resolved.listing || resolved.listing.userId !== userId || Boolean(resolved.listing.isDemo) !== actor.isDemoActor) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
 
@@ -64,6 +64,7 @@ export async function GET(req: Request) {
 
     return NextResponse.json({
       success: true,
+      isDemoMode: Boolean(resolved.listing.isDemo || actor.isDemoActor),
       campaigns,
       cards,
       summary,
@@ -79,16 +80,19 @@ export async function GET(req: Request) {
 // POST /api/expo/retailer/scratch-cards
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    if (apiRateLimiter.isRateLimited(`retailer_scratch_post_${getClientIp()}`)) {
+      return createRateLimitResponse(60);
+    }
+    const body = await req.json();
+    const actor = await getExpoRetailerActor({ requestedListingId: body.listingId });
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const body = await req.json();
     const action = String(body.action || '');
     const resolved = await resolveRetailerEntitlements({ userId, listingId: body.listingId });
-    if (!resolved.listing || resolved.listing.userId !== userId) {
+    if (!resolved.listing || resolved.listing.userId !== userId || Boolean(resolved.listing.isDemo) !== actor.isDemoActor) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
     if (!resolved.canUseFeature('scratchCard')) {
@@ -174,16 +178,20 @@ export async function POST(req: Request) {
         );
       }
 
-      // Link registered Tolee user if phone matches, plus upsert RetailerCustomer
-      const matchedUser = await prisma.user.findFirst({
-        where: {
-          OR: [
-            { phone: cleanPhone },
-            { phone: cleanPhone.replace(/^\+?91/, '') },
-          ],
-        },
-        select: { id: true, name: true },
-      }).catch(() => null);
+      const isDemo = Boolean(resolved.listing.isDemo || actor.isDemoActor);
+
+      // Link registered Tolee user ONLY for real non-demo listings (strict demo isolation)
+      const matchedUser = isDemo
+        ? null
+        : await prisma.user.findFirst({
+            where: {
+              OR: [
+                { phone: cleanPhone },
+                { phone: cleanPhone.replace(/^\+?91/, '') },
+              ],
+            },
+            select: { id: true, name: true },
+          }).catch(() => null);
 
       let customer = await prisma.retailerCustomer.findFirst({
         where: { listingId: resolved.listing.id, ownerUserId: userId, phone: cleanPhone },
@@ -201,16 +209,19 @@ export async function POST(req: Request) {
         });
       }
 
-      // Secure server-side token + short redemption code
-      const cardToken = crypto.randomBytes(16).toString('hex');
-      const claimCode = `TL-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      // Secure server-side token + demo-prefixed code in Demo Mode (never production codes)
+      const cardToken = isDemo
+        ? `demo_${crypto.randomBytes(12).toString('hex')}`
+        : crypto.randomBytes(16).toString('hex');
+      const claimCode = `${isDemo ? 'DEMO' : 'TL'}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
       // Server-side secure RNG: reward snapshot chosen securely on backend
       const rewardSnapshot = {
         type: campaign.rewardType,
         value: campaign.rewardValue,
         title: campaign.rewardTitle,
-        rules: campaign.rulesText || null,
+        rules: isDemo ? 'DEMO REWARD — NOT VALID FOR REAL PURCHASES.' : (campaign.rulesText || null),
+        isDemo,
       };
 
       const card = await prisma.$transaction(async (tx) => {
@@ -228,7 +239,7 @@ export async function POST(req: Request) {
             rewardSnapshot,
             status: 'ISSUED',
             expiresAt: campaign.validUntil,
-            deliveryChannel: matchedUser ? 'TOLEE_NOTIFICATION_AND_LINK' : 'SHARE_LINK',
+            deliveryChannel: isDemo ? 'DEMO_PREVIEW' : (matchedUser ? 'TOLEE_NOTIFICATION_AND_LINK' : 'SHARE_LINK'),
           },
         });
 
@@ -241,7 +252,7 @@ export async function POST(req: Request) {
       });
 
       const shareUrl = `${getBaseSiteUrl()}/scratch/${cardToken}`;
-      if (matchedUser?.id) {
+      if (!isDemo && matchedUser?.id) {
         await createSystemNotification({
           userId: matchedUser.id,
           type: 'scratch_card_reward',
@@ -253,11 +264,14 @@ export async function POST(req: Request) {
 
       return NextResponse.json({
         success: true,
+        demoMode: isDemo,
         card,
         shareUrl,
-        whatsappShareHref: `https://wa.me/${cleanPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-          `Thank you for shopping at ${resolved.listing.brandName}! Scratch your Tolee reward card here: ${shareUrl}`
-        )}`,
+        whatsappShareHref: isDemo
+          ? null
+          : `https://wa.me/${cleanPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+              `Thank you for shopping at ${resolved.listing.brandName}! Scratch your Tolee reward card here: ${shareUrl}`
+            )}`,
       }, { status: 201 });
     }
 

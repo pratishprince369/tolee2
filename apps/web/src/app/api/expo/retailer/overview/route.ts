@@ -1,26 +1,37 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
+import { ensureDefaultExpoPackages, normalizeEntitlements, resolveRetailerEntitlements } from '@/lib/expoEntitlements';
+import { getExpoRetailerActor } from '@/lib/expoListingAuth';
+import { ensureExpoDemoProvisioned } from '@/lib/expoDemoService';
 
 export const dynamic = 'force-dynamic';
 
 // GET /api/expo/retailer/overview?listingId=...
 export async function GET(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session?.user as any)?.id;
+    const { searchParams } = new URL(req.url);
+    const requestedListingId = searchParams.get('listingId');
+    const preferDemo = searchParams.get('demo') === '1' || searchParams.get('demo') === 'true';
+
+    const actor = await getExpoRetailerActor({ preferDemo, requestedListingId });
+    if (actor.demoDisabled) {
+      return NextResponse.json({ success: false, error: 'Live demo access is currently paused by Super Admin.' }, { status: 403 });
+    }
+    const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { searchParams } = new URL(req.url);
-    const requestedListingId = searchParams.get('listingId');
+    if (actor.isDemoActor) {
+      await ensureExpoDemoProvisioned();
+    }
 
     const userListings = await prisma.expoListing.findMany({
-      where: { userId },
-      select: { id: true, brandName: true, slug: true, status: true },
+      where: {
+        userId,
+        isDemo: actor.isDemoActor,
+      },
+      select: { id: true, brandName: true, slug: true, status: true, isDemo: true },
       orderBy: { createdAt: 'desc' },
     });
 
@@ -57,8 +68,47 @@ export async function GET(req: Request) {
       });
     }
 
-    // Also include any pending email invites for user's email
-    const userEmail = (session?.user as any)?.email?.toLowerCase();
+    await ensureDefaultExpoPackages();
+    const activePackages = await prisma.expoPackage.findMany({
+      where: { isActive: true },
+      orderBy: [{ sortOrder: 'asc' }, { price: 'asc' }],
+    });
+
+    // Overview KPI breakdown (strictly scoped to this listing/owner)
+    let kpis = {
+      uniqueVisitors: 0,
+      productViews: 0,
+      newFollowers: 0,
+      whatsappCampaigns: 0,
+      scratchCardsIssued: fullListing?._count?.scratchCards || 0,
+      scratchCardsRedeemed: 0,
+    };
+
+    if (fullListing?.id) {
+      const [uniqueSessions, prodViews, followers, waShoots, redeemedScratch] = await Promise.all([
+        prisma.visitorSession.count({ where: { expoListingId: fullListing.id } }),
+        prisma.analyticsEvent.count({ where: { expoListingId: fullListing.id, eventType: 'product_view' } }),
+        fullListing.isDemo
+          ? Promise.resolve(fullListing.qrStandee?.attributedFollows || 14)
+          : prisma.follow.count({ where: { followingId: userId } }),
+        prisma.whatsAppShoot.count({ where: { userId } }),
+        prisma.scratchCard.count({ where: { listingId: fullListing.id, status: 'REDEEMED' } }),
+      ]);
+      kpis = {
+        uniqueVisitors: uniqueSessions,
+        productViews: prodViews,
+        newFollowers: followers,
+        whatsappCampaigns: waShoots,
+        scratchCardsIssued: fullListing._count?.scratchCards || 0,
+        scratchCardsRedeemed: redeemedScratch,
+      };
+    }
+
+    // Also include pending invites for normal non-demo user
+    const userRow = !actor.isDemoActor
+      ? await prisma.user.findUnique({ where: { id: userId }, select: { email: true } }).catch(() => null)
+      : null;
+    const userEmail = userRow?.email?.toLowerCase();
     const pendingInvites = userEmail
       ? await prisma.expoPackageAssignment.findMany({
           where: { retailerEmail: userEmail, status: 'PENDING_CLAIM' },
@@ -68,9 +118,16 @@ export async function GET(req: Request) {
 
     return NextResponse.json({
       success: true,
+      isDemoMode: Boolean(actor.isDemoActor || fullListing?.isDemo),
+      demoSessionId: actor.demoSessionId,
       userListings,
       listing: fullListing,
       pendingInvites,
+      kpis,
+      packages: activePackages.map((p) => ({
+        ...p,
+        entitlements: normalizeEntitlements(p.entitlements),
+      })),
       entitlementState: {
         hasAssignment: resolved.hasAssignment,
         isActive: resolved.isActive,

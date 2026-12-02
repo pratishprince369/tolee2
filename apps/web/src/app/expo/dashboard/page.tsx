@@ -1,14 +1,26 @@
 import React, { Suspense } from 'react';
-import { getServerSession } from 'next-auth/next';
 import { redirect } from 'next/navigation';
-import { authOptions } from '@/lib/auth';
+import { getExpoRetailerActor } from '@/lib/expoListingAuth';
 import { RetailerDashboardClient } from '@/components/expo/RetailerDashboardClient';
 
 export const dynamic = 'force-dynamic';
 
-export default async function ExpoRetailerDashboardPage() {
-  const session = await getServerSession(authOptions);
-  if (!session?.user) {
+export default async function ExpoRetailerDashboardPage({
+  searchParams,
+}: {
+  searchParams?: { demo?: string; listingId?: string };
+}) {
+  const preferDemo = searchParams?.demo === '1' || searchParams?.demo === 'true';
+  const actor = await getExpoRetailerActor({
+    preferDemo,
+    requestedListingId: searchParams?.listingId || null,
+  });
+
+  if (actor.demoDisabled) {
+    redirect('/expo/demo?disabled=1');
+  }
+
+  if (!actor.userId) {
     redirect('/auth/signin?callbackUrl=/expo/dashboard');
   }
 

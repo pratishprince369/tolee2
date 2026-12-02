@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { EXPO_LISTINGS } from './data/listings';
 import { ExpoClientGrid } from './components/ExpoClientGrid';
 import Link from 'next/link';
-import { PlusCircle, LayoutDashboard } from 'lucide-react';
+import { PlusCircle, LayoutDashboard, Play, Sparkles } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,6 +14,7 @@ export default async function ToleeExpoPage() {
     dbListings = await prisma.expoListing.findMany({
       where: {
         status: 'APPROVED',
+        isDemo: false,
       },
       orderBy: [
         { isPinned: 'desc' },
@@ -46,7 +47,23 @@ export default async function ToleeExpoPage() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              href="/expo/demo"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black shadow-sm transition-all"
+            >
+              <Play className="w-3.5 h-3.5 fill-slate-950" />
+              <span>LIVE DEMO — Explore Retailer Dashboard</span>
+            </Link>
+
+            <Link
+              href="/expo/packages"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 text-xs font-bold transition-all"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Packages</span>
+            </Link>
+
             <Link
               href="/expo/dashboard"
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-all"
