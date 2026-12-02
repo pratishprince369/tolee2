@@ -354,21 +354,6 @@ export const WhatsAppQueueService = {
               pendingCount: { decrement: 1 },
             },
           });
-        } else {
-          await (prismaAI as any).whatsAppShootMessage.update({
-            where: { id: msg.id },
-            data: {
-              status: 'FAILED',
-              errorMessage: errorMsg,
-            },
-          });
-          await (prismaAI as any).whatsAppShoot.update({
-            where: { id: shootId },
-            data: {
-              failedCount: { increment: 1 },
-              pendingCount: { decrement: 1 },
-            },
-          });
         }
 
         // Anti-spam delay between sends
