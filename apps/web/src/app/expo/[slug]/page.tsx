@@ -1,12 +1,19 @@
 import React from 'react';
 import { notFound } from 'next/navigation';
+import { getServerSession } from 'next-auth/next';
+import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { Metadata } from 'next';
 import { ExpoMicrositeView } from '../components/ExpoMicrositeView';
+import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 
 interface PageProps {
   params: {
     slug: string;
+  };
+  searchParams?: {
+    src?: string;
+    qrId?: string;
   };
 }
 
@@ -35,7 +42,10 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   };
 }
 
-export default async function ExpoBusinessMicrositePage({ params }: PageProps) {
+export default async function ExpoBusinessMicrositePage({ params, searchParams }: PageProps) {
+  const session = await getServerSession(authOptions);
+  const currentUserId = (session?.user as any)?.id || null;
+
   const listing = await prisma.expoListing.findUnique({
     where: { slug: params.slug },
     include: {
@@ -46,13 +56,29 @@ export default async function ExpoBusinessMicrositePage({ params }: PageProps) {
           sections: { where: { isVisible: true }, orderBy: { sortOrder: 'asc' } }
         }
       },
-      package: true
+      package: true,
+      qrStandee: { select: { id: true, standeeCode: true } },
     }
   });
 
   // Strict approval & active state check
   if (!listing || listing.status !== 'APPROVED' || (listing.microsite && !listing.microsite.isActive)) {
     notFound();
+  }
+
+  const resolvedEntitlements = await resolveRetailerEntitlements({ listingId: listing.id });
+  if (resolvedEntitlements.hasAssignment && resolvedEntitlements.isExpired && resolvedEntitlements.expiryMode === 'HIDDEN') {
+    notFound();
+  }
+
+  const isOwner = Boolean(currentUserId && currentUserId === listing.userId);
+  let initialFollowStatus: 'approved' | 'pending' | null = null;
+  if (currentUserId && currentUserId !== listing.userId) {
+    const f = await prisma.follow.findFirst({
+      where: { followerId: currentUserId, followingId: listing.userId },
+      select: { status: true },
+    }).catch(() => null);
+    if (f) initialFollowStatus = f.status === 'pending' ? 'pending' : 'approved';
   }
 
   // Increment views count asynchronously in background
@@ -63,5 +89,18 @@ export default async function ExpoBusinessMicrositePage({ params }: PageProps) {
     }).catch(() => {});
   }
 
-  return <ExpoMicrositeView listing={listing} />;
+  const qrStandeeCode =
+    searchParams?.qrId ||
+    (searchParams?.src === 'qr' ? listing.qrStandee?.standeeCode || null : null);
+
+  return (
+    <ExpoMicrositeView
+      listing={listing}
+      isOwner={isOwner}
+      isPackageExpired={Boolean(resolvedEntitlements.hasAssignment && resolvedEntitlements.isExpired)}
+      initialFollowStatus={initialFollowStatus}
+      qrStandeeCode={qrStandeeCode}
+      qrStandeeId={listing.qrStandee?.id || null}
+    />
+  );
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { authLimiter } from '@/lib/rate-limit';
+import { claimPendingExpoInvitesForUser } from '@/lib/expoAssignmentService';
 
 export const dynamic = 'force-dynamic';
 
@@ -64,6 +65,8 @@ export async function POST(req: Request) {
         lastActiveAt: new Date()
       }
     });
+
+    await claimPendingExpoInvitesForUser(user.id, cleanEmail).catch(() => {});
 
     return NextResponse.json({ success: true, message: 'Email verified successfully.' });
   } catch (err: any) {

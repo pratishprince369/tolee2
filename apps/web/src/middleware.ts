@@ -26,6 +26,8 @@ const authRoutes = [
   "/creator-dashboard",
   "/marketplace/create",
   "/marketplace/edit",
+  "/expo/dashboard",
+  "/expo/my-listings",
 ];
 
 // Routes that MUST NOT be indexed by search engines or AI bots

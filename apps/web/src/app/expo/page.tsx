@@ -48,10 +48,17 @@ export default async function ToleeExpoPage() {
 
           <div className="flex items-center gap-2.5">
             <Link
+              href="/expo/dashboard"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-all"
+            >
+              <LayoutDashboard className="w-3.5 h-3.5 text-amber-400" />
+              <span>Retailer Dashboard</span>
+            </Link>
+
+            <Link
               href="/expo/my-listings"
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-300 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 text-xs font-bold transition-all"
             >
-              <LayoutDashboard className="w-3.5 h-3.5 text-teal-600" />
               <span>My Expo Listings</span>
             </Link>
 

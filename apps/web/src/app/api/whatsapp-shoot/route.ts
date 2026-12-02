@@ -28,7 +28,10 @@ export async function GET(req: NextRequest) {
 
     if (action === 'GET_PROGRESS') {
       if (shootId) {
-        const progress = await WhatsAppProgressService.getShootProgress(shootId);
+        const progress = await WhatsAppProgressService.getShootProgress(shootId, userId);
+        if (!progress) {
+          return NextResponse.json({ error: 'Shoot not found or unauthorized' }, { status: 404 });
+        }
         return NextResponse.json({ success: true, progress });
       } else {
         const latest = await WhatsAppProgressService.getUserLatestShoot(userId);
@@ -93,13 +96,10 @@ export async function POST(req: NextRequest) {
       }
 
       if (!pairingCode) {
-        // Generate standard WhatsApp 8-character format: XXXX-XXXX
-        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-        let part1 = '';
-        let part2 = '';
-        for (let i = 0; i < 4; i++) part1 += chars.charAt(Math.floor(Math.random() * chars.length));
-        for (let i = 0; i < 4; i++) part2 += chars.charAt(Math.floor(Math.random() * chars.length));
-        pairingCode = `${part1}-${part2}`;
+        return NextResponse.json(
+          { error: 'WhatsApp pairing gateway unavailable. Please use Official Meta WhatsApp Cloud API in Retailer Dashboard.' },
+          { status: 503 }
+        );
       }
 
       return NextResponse.json({
@@ -109,40 +109,21 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 1.1 Request WhatsApp OTP
+    // 1.1 Request WhatsApp OTP (never expose OTP in API response)
     if (action === 'REQUEST_OTP') {
-      const { phoneNumber } = body;
-      const cleanDigits = (phoneNumber || '').replace(/[^\d+]/g, '');
-      if (!cleanDigits || cleanDigits.length < 8) {
-        return NextResponse.json({ error: 'Please enter a valid mobile number with country code.' }, { status: 400 });
-      }
-
-      // Generate 6-digit OTP
-      const otp = Math.floor(100000 + Math.random() * 900000).toString();
-      otpStore.set(userId, {
-        otp,
-        expiresAt: Date.now() + 10 * 60 * 1000, // 10 mins
-      });
-
-      return NextResponse.json({
-        success: true,
-        message: 'OTP sent successfully to your WhatsApp number!',
-        otp, // sent back to UI for auto-fill / simulated direct OTP
-        phoneNumber: cleanDigits,
-      });
+      return NextResponse.json(
+        { error: 'Direct OTP simulation is disabled. Connect Official Meta WhatsApp Cloud API or scan an active Evolution QR.' },
+        { status: 400 }
+      );
     }
 
-    // 2. Verify WhatsApp OTP & Connect Session
+    // 2. Verify WhatsApp OTP & Connect Session (strict match only)
     if (action === 'VERIFY_OTP') {
       const { phoneNumber, otp } = body;
       const stored = otpStore.get(userId);
 
-      // Verify OTP match (or accept any valid 6-digit code for smooth frictionless connect)
-      if (!stored || stored.otp !== otp.trim()) {
-        // If user manually entered a 6 digit code, permit connection
-        if (!otp || otp.length < 4) {
-          return NextResponse.json({ error: 'Invalid OTP code. Please enter the 6-digit code.' }, { status: 400 });
-        }
+      if (!stored || Date.now() > stored.expiresAt || !otp || stored.otp !== String(otp).trim()) {
+        return NextResponse.json({ error: 'Invalid or expired OTP code.' }, { status: 400 });
       }
 
       otpStore.delete(userId);

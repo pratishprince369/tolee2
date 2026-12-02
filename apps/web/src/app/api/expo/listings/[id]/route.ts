@@ -1,41 +1,15 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { cookies } from 'next/headers';
-import { verifySuperAdminToken, SUPER_ADMIN_COOKIE } from '@/lib/superAdminAuth';
+import { verifyExpoListingAccess } from '@/lib/expoListingAuth';
+import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 
 export const dynamic = 'force-dynamic';
-
-async function verifyAccess(listingId: string) {
-  // Check Super Admin token
-  const cookieStore = cookies();
-  const saToken = cookieStore.get(SUPER_ADMIN_COOKIE)?.value;
-  if (saToken) {
-    const verified = verifySuperAdminToken(saToken);
-    if (verified) return { isSuperAdmin: true, userId: null };
-  }
-
-  // Check User session
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as any)?.id;
-  if (!userId) return null;
-
-  const listing = await prisma.expoListing.findUnique({
-    where: { id: listingId },
-    select: { userId: true }
-  });
-
-  if (!listing || listing.userId !== userId) return null;
-
-  return { isSuperAdmin: false, userId };
-}
 
 // GET: Fetch listing details with microsite, products, gallery, enquiries
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    const access = await verifyAccess(params.id);
-    if (!access) {
+    const access = await verifyExpoListingAccess(params.id);
+    if (!access.allowed) {
       return NextResponse.json({ success: false, error: 'Unauthorized or listing not found' }, { status: 403 });
     }
 
@@ -68,9 +42,19 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 // PATCH: Update listing / microsite
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   try {
-    const access = await verifyAccess(params.id);
-    if (!access) {
+    const access = await verifyExpoListingAccess(params.id);
+    if (!access.allowed) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
+    }
+
+    if (!access.isSuperAdmin) {
+      const resolved = await resolveRetailerEntitlements({ listingId: params.id });
+      if (resolved.hasAssignment && !resolved.canEditMicrosite) {
+        return NextResponse.json(
+          { success: false, error: 'Your retailer package is expired or suspended. Micro-website is read-only until renewed.' },
+          { status: 403 }
+        );
+      }
     }
 
     const body = await req.json();
@@ -88,10 +72,12 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       address,
       city,
       state,
+      googleMapsUrl,
       logoUrl,
       coverUrl,
       bannerUrl,
       primaryColor,
+      secondaryColor,
       productName,
       offerLabel,
       offerDescription,
@@ -129,10 +115,12 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       ...(address !== undefined && { address }),
       ...(city && { city }),
       ...(state && { state }),
+      ...(googleMapsUrl !== undefined && { googleMapsUrl }),
       ...(logoUrl !== undefined && { logoUrl }),
       ...(coverUrl !== undefined && { coverUrl }),
       ...(bannerUrl !== undefined && { bannerUrl }),
       ...(primaryColor && { primaryColor }),
+      ...(secondaryColor && { secondaryColor }),
       ...(productName && { productName }),
       ...(offerLabel && { offerLabel }),
       ...(offerDescription && { offerDescription }),
@@ -201,8 +189,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 // DELETE: Remove listing
 export async function DELETE(req: Request, { params }: { params: { id: string } }) {
   try {
-    const access = await verifyAccess(params.id);
-    if (!access) {
+    const access = await verifyExpoListingAccess(params.id);
+    if (!access.allowed) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
     }
 

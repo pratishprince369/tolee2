@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { cookies } from 'next/headers';
 import { verifySuperAdminToken, SUPER_ADMIN_COOKIE } from '@/lib/superAdminAuth';
+import { ensureDefaultExpoPackages } from '@/lib/expoEntitlements';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,8 @@ export async function GET(req: Request) {
     if (!admin) {
       return NextResponse.json({ success: false, error: 'Super Admin unauthorized' }, { status: 401 });
     }
+
+    await ensureDefaultExpoPackages();
 
     const { searchParams } = new URL(req.url);
     const statusFilter = searchParams.get('status');

@@ -441,11 +441,11 @@ export async function incrementShootClick(shootId: string) {
 // 8. Super Admin: Fetch Shoots Moderation List
 export async function getAdminShootsList() {
   try {
-    const session = await getServerSession(authOptions);
-    // Add additional verification here if there is a role field, otherwise check against admin session
-    // For Tolee standard, we'll verify they have admin privileges or access the route safely
-    if (!session?.user) {
-      return { success: false, error: 'Unauthorized' };
+    const { cookies } = await import('next/headers');
+    const { verifySuperAdminToken, SUPER_ADMIN_COOKIE } = await import('@/lib/superAdminAuth');
+    const saToken = cookies().get(SUPER_ADMIN_COOKIE)?.value;
+    if (!saToken || !verifySuperAdminToken(saToken)) {
+      return { success: false, error: 'Super Admin authorization required.' };
     }
 
     const shoots = await prisma.toleeShoot.findMany({
@@ -472,9 +472,11 @@ export async function getAdminShootsList() {
 // 9. Super Admin: Toggle Promotional Restriction on Spammers
 export async function toggleUserPromotionalRestriction(userId: string, restricted: boolean) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user) {
-      return { success: false, error: 'Unauthorized' };
+    const { cookies } = await import('next/headers');
+    const { verifySuperAdminToken, SUPER_ADMIN_COOKIE } = await import('@/lib/superAdminAuth');
+    const saToken = cookies().get(SUPER_ADMIN_COOKIE)?.value;
+    if (!saToken || !verifySuperAdminToken(saToken)) {
+      return { success: false, error: 'Super Admin authorization required.' };
     }
 
     await prisma.user.update({

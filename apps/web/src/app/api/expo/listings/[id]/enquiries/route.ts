@@ -1,34 +1,14 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { cookies } from 'next/headers';
-import { verifySuperAdminToken, SUPER_ADMIN_COOKIE } from '@/lib/superAdminAuth';
+import { verifyExpoListingAccess } from '@/lib/expoListingAuth';
 
 export const dynamic = 'force-dynamic';
-
-async function verifyListingOwner(listingId: string) {
-  const cookieStore = cookies();
-  const saToken = cookieStore.get(SUPER_ADMIN_COOKIE)?.value;
-  if (saToken && verifySuperAdminToken(saToken)) return true;
-
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as any)?.id;
-  if (!userId) return false;
-
-  const listing = await prisma.expoListing.findUnique({
-    where: { id: listingId },
-    select: { userId: true }
-  });
-
-  return listing?.userId === userId;
-}
 
 // GET: Fetch leads for a specific listing
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    const isAllowed = await verifyListingOwner(params.id);
-    if (!isAllowed) {
+    const access = await verifyExpoListingAccess(params.id);
+    if (!access.allowed) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
     }
 
@@ -43,11 +23,11 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
   }
 }
 
-// PATCH: Update lead status & internal notes
+// PATCH: Update lead status & internal notes (scoped strictly to params.id listing)
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   try {
-    const isAllowed = await verifyListingOwner(params.id);
-    if (!isAllowed) {
+    const access = await verifyExpoListingAccess(params.id);
+    if (!access.allowed) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
     }
 
@@ -58,8 +38,16 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ success: false, error: 'Enquiry ID required' }, { status: 400 });
     }
 
+    const existing = await prisma.expoEnquiry.findFirst({
+      where: { id: enquiryId, listingId: params.id },
+      select: { id: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ success: false, error: 'Enquiry not found for this listing' }, { status: 404 });
+    }
+
     const updated = await prisma.expoEnquiry.update({
-      where: { id: enquiryId },
+      where: { id: existing.id },
       data: {
         ...(status && { status }),
         ...(internalNotes !== undefined && { internalNotes })

@@ -27,9 +27,12 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { ExpoPackageManagerPanel } from '@/components/super-admin/ExpoPackageManagerPanel';
+import { ExpoAssignmentsPanel } from '@/components/super-admin/ExpoAssignmentsPanel';
+import { ExpoFulfilmentPanel } from '@/components/super-admin/ExpoFulfilmentPanel';
 
 export default function SuperAdminExpoManagementPage() {
-  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'priority' | 'enquiries'>('pending');
+  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'priority' | 'packages' | 'assignments' | 'fulfilment'>('packages');
   const [listings, setListings] = useState<any[]>([]);
   const [packages, setPackages] = useState<any[]>([]);
   const [metrics, setMetrics] = useState<any>({
@@ -221,25 +224,26 @@ export default function SuperAdminExpoManagementPage() {
     }
   };
 
-  // Priority Reordering (Move up / down)
+  // Priority Reordering (Move up / down strictly within approved listings)
   const handleMovePriority = async (index: number, direction: 'up' | 'down') => {
-    const listCopy = [...listings];
+    const approvedList = listings.filter((l) => l.status === 'APPROVED');
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= listCopy.length) return;
+    if (targetIndex < 0 || targetIndex >= approvedList.length) return;
 
-    const temp = listCopy[index];
-    listCopy[index] = listCopy[targetIndex];
-    listCopy[targetIndex] = temp;
+    const reordered = [...approvedList];
+    const temp = reordered[index];
+    reordered[index] = reordered[targetIndex];
+    reordered[targetIndex] = temp;
 
-    // Recalculate displayOrders
-    const orders = listCopy.map((item, idx) => ({
+    const orders = reordered.map((item, idx) => ({
       id: item.id,
       displayOrder: idx + 1,
       isPinned: item.isPinned,
       isFeatured: item.isFeatured
     }));
 
-    setListings(listCopy);
+    const nonApproved = listings.filter((l) => l.status !== 'APPROVED');
+    setListings([...reordered, ...nonApproved]);
 
     try {
       await fetch('/api/super-admin/expo/priority', {
@@ -339,6 +343,9 @@ export default function SuperAdminExpoManagementPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-zinc-800 pb-3">
         <div className="flex items-center gap-1.5 overflow-x-auto text-xs font-bold">
           {[
+            { id: 'packages', label: `Packages &amp; Pricing (${packages.length})` },
+            { id: 'assignments', label: `Retailer Assignments &amp; Payments` },
+            { id: 'fulfilment', label: `External Services` },
             { id: 'pending', label: `Pending Approvals (${metrics.pendingCount})` },
             { id: 'approved', label: `Approved (${metrics.approvedCount})` },
             { id: 'all', label: `All Listings (${metrics.totalCount})` },
@@ -370,8 +377,14 @@ export default function SuperAdminExpoManagementPage() {
         </div>
       </div>
 
-      {/* PRIORITY & POSITION MANAGER (Module 5) */}
-      {activeTab === 'priority' ? (
+      {/* NEW RETAILER GROWTH PANELS */}
+      {activeTab === 'packages' ? (
+        <ExpoPackageManagerPanel onPackagesChanged={fetchData} />
+      ) : activeTab === 'assignments' ? (
+        <ExpoAssignmentsPanel packages={packages} />
+      ) : activeTab === 'fulfilment' ? (
+        <ExpoFulfilmentPanel />
+      ) : activeTab === 'priority' ? (
         <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-6 space-y-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>

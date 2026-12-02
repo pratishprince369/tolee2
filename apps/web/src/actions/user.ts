@@ -981,7 +981,10 @@ export async function updateNotificationSettings(data: {
     if (typeof data.chatNotifications === 'boolean') updatePayload.chatNotifications = data.chatNotifications;
     if (typeof data.groupNotifications === 'boolean') updatePayload.groupNotifications = data.groupNotifications;
     if (typeof data.marketplaceNotifications === 'boolean') updatePayload.marketplaceNotifications = data.marketplaceNotifications;
-    if (typeof data.shootNotifications === 'boolean') updatePayload.shootNotifications = data.shootNotifications;
+    if (typeof data.shootNotifications === 'boolean') {
+      updatePayload.shootNotifications = data.shootNotifications;
+      updatePayload.receivePromotions = data.shootNotifications;
+    }
     if (typeof data.emailNotifications === 'boolean') updatePayload.emailNotifications = data.emailNotifications;
     if (typeof data.radarNotifications === 'boolean') updatePayload.radarNotifications = data.radarNotifications;
     if (typeof data.radarAlerts === 'boolean') updatePayload.radarAlerts = data.radarAlerts;

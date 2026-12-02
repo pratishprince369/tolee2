@@ -9,7 +9,8 @@ build/
 *.log
 *.db
 apps/web/public/uploads/
-scratch/
+/scratch/
+/apps/web/scratch/
 # Test/debug scripts (may contain cloud URLs or test data)
 test-db.js
 apps/web/download_branding.js

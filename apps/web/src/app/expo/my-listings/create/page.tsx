@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { 
@@ -64,11 +64,47 @@ export default function CreateExpoListingWizard() {
     // Step 4: Micro Website Slug
     customSlug: '',
 
-    // Step 5: Package
+    // Step 5: Package (loaded dynamically from DB)
+    packageId: '',
     packageTier: 'GOLD',
-    packagePrice: 49999,
+    packagePrice: 0,
     paymentTxnId: ''
   });
+
+  const [packages, setPackages] = useState<Array<{
+    id: string;
+    tier: string;
+    name: string;
+    price: number;
+    durationDays: number;
+    features: string[];
+  }>>([]);
+
+  useEffect(() => {
+    fetch('/api/expo/packages')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success && Array.isArray(d.packages) && d.packages.length > 0) {
+          const list = d.packages.map((p: any) => ({
+            id: p.id,
+            tier: p.tier,
+            name: p.name,
+            price: Number(p.price) || 0,
+            durationDays: Number(p.durationDays) || 365,
+            features: Array.isArray(p.features) ? p.features : [],
+          }));
+          setPackages(list);
+          const defaultPkg = list.find((p: any) => p.tier === 'GOLD') || list[0];
+          setFormData((prev) => ({
+            ...prev,
+            packageId: defaultPkg.id,
+            packageTier: defaultPkg.tier,
+            packagePrice: defaultPkg.price,
+          }));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const categories = [
     { id: 'fashion', label: '👗 Fashion & Ethnic' },
@@ -77,36 +113,6 @@ export default function CreateExpoListingWizard() {
     { id: 'jewellery', label: '💍 Jewellery & Accessories' },
     { id: 'tech', label: '📱 Technology & Gadgets' },
     { id: 'general', label: '🏪 General Retail' },
-  ];
-
-  const packages = [
-    {
-      id: 'vip-front-row',
-      tier: 'VIP',
-      title: 'VIP Front-Row Stall',
-      price: 99999,
-      duration: '6 Months',
-      badge: 'TOP PRIORITY',
-      features: ['Top Grid Placement', 'Influencer Reel Shoot', 'National Digital PR', 'YouTube Video Ads', '6 Months Free Feed Ads']
-    },
-    {
-      id: 'gold-expo-stall',
-      tier: 'GOLD',
-      title: 'Gold Expo Stall',
-      price: 49999,
-      duration: '3 Months',
-      badge: 'POPULAR CHOICE',
-      features: ['Priority Grid Placement', 'Influencer Reel Shoot', 'YouTube Ad Boost', '3 Months Free Feed Ads']
-    },
-    {
-      id: 'silver-expo-stall',
-      tier: 'SILVER',
-      title: 'Silver Expo Stall',
-      price: 24999,
-      duration: '2 Months',
-      badge: 'STARTER STALL',
-      features: ['Standard Grid Placement', 'Verified Business Badge', '1 Month Free Feed Ads']
-    }
   ];
 
   const handleNext = () => {
@@ -601,13 +607,13 @@ export default function CreateExpoListingWizard() {
                 <p className="text-xs text-slate-500">Choose your promotion tier to get preferred ranking and influencer shoot perks.</p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {packages.map((pkg) => {
-                  const isSelected = formData.packageTier === pkg.tier;
+                  const isSelected = formData.packageId === pkg.id || formData.packageTier === pkg.tier;
                   return (
                     <div
                       key={pkg.id}
-                      onClick={() => setFormData({ ...formData, packageTier: pkg.tier, packagePrice: pkg.price })}
+                      onClick={() => setFormData({ ...formData, packageId: pkg.id, packageTier: pkg.tier, packagePrice: pkg.price })}
                       className={`cursor-pointer rounded-2xl p-5 border-2 transition-all flex flex-col justify-between ${
                         isSelected 
                           ? 'border-teal-500 bg-teal-50/40 dark:bg-teal-950/30 shadow-md' 
@@ -616,13 +622,13 @@ export default function CreateExpoListingWizard() {
                     >
                       <div className="space-y-2">
                         <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-400 text-slate-950">
-                          {pkg.badge}
+                          {pkg.tier}
                         </span>
-                        <h3 className="text-base font-black text-slate-900 dark:text-white">{pkg.title}</h3>
+                        <h3 className="text-base font-black text-slate-900 dark:text-white">{pkg.name}</h3>
                         <div className="text-2xl font-black text-teal-600 dark:text-teal-400">
                           ₹{pkg.price.toLocaleString('en-IN')}
                         </div>
-                        <span className="text-[11px] text-slate-500">Validity: {pkg.duration}</span>
+                        <span className="text-[11px] text-slate-500">Validity: {pkg.durationDays} Days</span>
 
                         <ul className="space-y-1 text-xs text-slate-600 dark:text-zinc-300 pt-2 border-t border-slate-100 dark:border-zinc-800">
                           {pkg.features.map((f, i) => (

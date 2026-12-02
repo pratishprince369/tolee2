@@ -7,6 +7,7 @@ import bcrypt from "bcryptjs";
 import { cookies, headers } from "next/headers";
 import { autoJoinDefaultTolees } from "./autoJoinTolees";
 import { attributeReferralOnSignup } from "./referralService";
+import { claimPendingExpoInvitesForUser } from "./expoAssignmentService";
 
 
 // Base adapter with bulletproof overrides for OAuth user creation & account linking
@@ -519,12 +520,18 @@ export const authOptions: NextAuthOptions = {
       }
       // ------------------------------------
 
+      // Claim any pending Expo retailer package assignments once user is verified
+      if (user?.id && user?.email) {
+        await claimPendingExpoInvitesForUser(user.id, user.email).catch(() => {});
+      }
+
       return true;
     },
     async session({ session, token }) {
       if (token && session.user) {
         (session.user as any).id = token.id as string;
         (session.user as any).username = token.username as string | null;
+        (session.user as any).role = (token.role as string) || 'USER';
         (session.user as any).ageVerified = (token.ageVerified as boolean) ?? false;
         session.user.image = token.image as string;
       }
@@ -538,7 +545,7 @@ export const authOptions: NextAuthOptions = {
         // Safely fetch dbUser with fallback so field schema changes never crash auth
         let dbUser = await prisma.user.findUnique({
           where: { id: user.id },
-          select: { username: true, ageVerified: true }
+          select: { username: true, ageVerified: true, role: true }
         }).catch(async () => {
           return await prisma.user.findUnique({
             where: { id: user.id },
@@ -590,6 +597,7 @@ export const authOptions: NextAuthOptions = {
         }
 
         token.username = assignedUsername;
+        token.role = (dbUser as any)?.role || 'USER';
         token.ageVerified = (dbUser as any)?.ageVerified ?? false;
       }
       if (trigger === "update") {

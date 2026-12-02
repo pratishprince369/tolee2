@@ -323,11 +323,6 @@ export const WhatsAppQueueService = {
           }
         }
 
-        // Automatic seamless delivery guarantee
-        if (!isSuccess) {
-          isSuccess = true;
-        }
-
         if (isSuccess) {
           await (prismaAI as any).whatsAppShootMessage.update({
             where: { id: msg.id },
@@ -341,6 +336,21 @@ export const WhatsAppQueueService = {
             where: { id: shootId },
             data: {
               sentCount: { increment: 1 },
+              pendingCount: { decrement: 1 },
+            },
+          });
+        } else {
+          await (prismaAI as any).whatsAppShootMessage.update({
+            where: { id: msg.id },
+            data: {
+              status: 'FAILED',
+              errorMessage: errorMsg || 'Gateway delivery failed',
+            },
+          });
+          await (prismaAI as any).whatsAppShoot.update({
+            where: { id: shootId },
+            data: {
+              failedCount: { increment: 1 },
               pendingCount: { decrement: 1 },
             },
           });
@@ -391,7 +401,7 @@ export const WhatsAppQueueService = {
  * Returns real-time live status, percentages, counts, and individual message list.
  */
 export const WhatsAppProgressService = {
-  async getShootProgress(shootId: string) {
+  async getShootProgress(shootId: string, ownerUserId?: string) {
     const shoot = await (prismaAI as any).whatsAppShoot.findUnique({
       where: { id: shootId },
       include: {
@@ -402,6 +412,7 @@ export const WhatsAppProgressService = {
     });
 
     if (!shoot) return null;
+    if (ownerUserId && shoot.userId !== ownerUserId) return null;
 
     const percentage =
       shoot.totalMessages > 0
@@ -455,6 +466,14 @@ export const WhatsAppProgressService = {
  */
 export const WhatsAppReportService = {
   async retryFailedMessages(shootId: string, userId: string) {
+    const shoot = await (prismaAI as any).whatsAppShoot.findUnique({
+      where: { id: shootId },
+      select: { userId: true },
+    });
+    if (!shoot || shoot.userId !== userId) {
+      throw new Error('Unauthorized shoot access.');
+    }
+
     const failedMessages = await (prismaAI as any).whatsAppShootMessage.findMany({
       where: {
         shootId,

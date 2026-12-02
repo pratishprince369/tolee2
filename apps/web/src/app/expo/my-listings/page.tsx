@@ -126,6 +126,12 @@ export default function MyExpoListingsPage() {
 
           <div className="flex items-center gap-2">
             <Link
+              href="/expo/dashboard"
+              className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs shadow-md transition-all"
+            >
+              <span>Retailer Dashboard</span>
+            </Link>
+            <Link
               href="/expo/my-listings/create"
               className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-black text-xs shadow-md transition-all"
             >

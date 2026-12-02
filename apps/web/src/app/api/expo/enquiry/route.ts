@@ -1,11 +1,17 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getClientIp } from '@/lib/rate-limit';
+import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
+import { cookies } from 'next/headers';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp();
+    if (apiRateLimiter.isRateLimited(`expo_enquiry_${ip}`)) {
+      return createRateLimitResponse(60);
+    }
+
     const body = await req.json();
     const {
       listingId,
@@ -14,7 +20,8 @@ export async function POST(req: Request) {
       emailAddress,
       productInterest,
       message,
-      preferredMethod
+      preferredMethod,
+      qrStandeeCode,
     } = body;
 
     if (!listingId || !customerName?.trim() || !mobileNumber?.trim()) {
@@ -52,13 +59,63 @@ export async function POST(req: Request) {
       }
     });
 
+    // Sync into Retailer Customer Management (CRM) isolated per listing
+    const cleanMobile = mobileNumber.trim();
+    const existingCust = await prisma.retailerCustomer.findFirst({
+      where: { listingId: listing.id, phone: cleanMobile },
+      select: { id: true },
+    });
+    if (existingCust) {
+      await prisma.retailerCustomer.update({
+        where: { id: existingCust.id },
+        data: {
+          name: customerName.trim(),
+          email: emailAddress?.trim() || undefined,
+          lastInteractionAt: new Date(),
+        },
+      }).catch(() => {});
+    } else {
+      await prisma.retailerCustomer.create({
+        data: {
+          listingId: listing.id,
+          ownerUserId: listing.userId,
+          name: customerName.trim(),
+          phone: cleanMobile,
+          email: emailAddress?.trim() || null,
+          source: qrStandeeCode ? 'QR_FOLLOW' : 'ENQUIRY',
+        },
+      }).catch(() => {});
+    }
+
+    // QR Standee attribution if arrived from QR scan
+    if (qrStandeeCode) {
+      await prisma.qRStandee.updateMany({
+        where: { standeeCode: String(qrStandeeCode), listingId: listing.id },
+        data: { attributedEnquiries: { increment: 1 } },
+      }).catch(() => {});
+    }
+
+    // Analytics Event if visitor session cookie exists
+    const sessionId = cookies().get('tolee_session_id')?.value;
+    if (sessionId) {
+      await prisma.analyticsEvent.create({
+        data: {
+          sessionId,
+          eventType: 'enquiry_submit',
+          path: `/expo/${listing.slug}`,
+          expoListingId: listing.id,
+          details: JSON.stringify({ enquiryId: enquiry.id, preferredMethod: preferredMethod || 'whatsapp' }),
+        },
+      }).catch(() => {});
+    }
+
     // Notify the listing owner in-app
     await prisma.notification.create({
       data: {
         userId: listing.userId,
         type: 'expo_enquiry',
         message: `New Expo Lead from ${customerName.trim()} for ${listing.brandName}: "${productInterest || 'General Offer'}". Mobile: ${mobileNumber.trim()}`,
-        link: `/expo/my-listings/${listing.id}/enquiries`
+        link: `/expo/dashboard?section=enquiries`
       }
     }).catch((e) => console.error('Failed to create enquiry notification:', e));
 

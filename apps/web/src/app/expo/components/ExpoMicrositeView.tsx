@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { 
   ArrowLeft, 
   CheckCircle2, 
@@ -19,16 +20,35 @@ import {
   ExternalLink,
   ChevronRight,
   ShieldCheck,
-  Award
+  Award,
+  UserPlus,
+  UserCheck,
+  AlertTriangle
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { toggleFollow } from '@/actions/user';
 
 interface ExpoMicrositeViewProps {
   listing: any;
+  isOwner?: boolean;
+  isPackageExpired?: boolean;
+  initialFollowStatus?: 'approved' | 'pending' | null;
+  qrStandeeCode?: string | null;
+  qrStandeeId?: string | null;
 }
 
-export function ExpoMicrositeView({ listing }: ExpoMicrositeViewProps) {
+export function ExpoMicrositeView({
+  listing,
+  isOwner = false,
+  isPackageExpired = false,
+  initialFollowStatus = null,
+  qrStandeeCode = null,
+  qrStandeeId = null,
+}: ExpoMicrositeViewProps) {
+  const router = useRouter();
+  const [followStatus, setFollowStatus] = useState<'approved' | 'pending' | null>(initialFollowStatus);
+  const [followBusy, setFollowBusy] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [enquiryForm, setEnquiryForm] = useState({
     customerName: '',
@@ -47,8 +67,58 @@ export function ExpoMicrositeView({ listing }: ExpoMicrositeViewProps) {
   const microsite = listing.microsite || {};
   const products = microsite.products || [];
   const gallery = microsite.gallery || [];
+  const sections = microsite.sections || [];
   const businessHours = microsite.businessHours || {};
   const socialLinks = microsite.socialLinks || {};
+  const accentColor = listing.primaryColor || '#0D9488';
+
+  const trackMicrositeEvent = (eventType: 'microsite_view' | 'product_view' | 'gallery_view' | 'whatsapp_click', details?: Record<string, any>) => {
+    fetch('/api/expo/analytics/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventType,
+        listingId: listing.id,
+        micrositeId: microsite?.id || null,
+        qrStandeeId: qrStandeeId || null,
+        utmSource: qrStandeeCode ? 'qr_standee' : undefined,
+        path: `/expo/${listing.slug}`,
+        details,
+      }),
+    }).catch(() => {});
+  };
+
+  useEffect(() => {
+    trackMicrositeEvent('microsite_view', { qrStandeeCode: qrStandeeCode || null });
+    if (qrStandeeCode) {
+      fetch(`/api/expo/qr/${encodeURIComponent(qrStandeeCode)}/track`, { method: 'POST' }).catch(() => {});
+    }
+  }, [listing.id, qrStandeeCode]);
+
+  const handleToggleFollow = async () => {
+    if (isOwner) return;
+    setFollowBusy(true);
+    try {
+      const res = await toggleFollow(listing.userId);
+      if (!res.success && res.error === 'Unauthorized') {
+        router.push(`/auth/signin?callbackUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        return;
+      }
+      if (res.success) {
+        const nextStatus = (res.status as 'approved' | 'pending' | null) ?? (res.isFollowing ? 'approved' : null);
+        setFollowStatus(nextStatus);
+        if (nextStatus) {
+          fetch('/api/expo/qr/follow', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ listingId: listing.id, standeeCode: qrStandeeCode || undefined }),
+          }).catch(() => {});
+        }
+      }
+    } finally {
+      setFollowBusy(false);
+    }
+  };
 
   const cleanPhone = listing.whatsappNumber?.replace(/[^0-9]/g, '') || '918976274649';
 
@@ -89,6 +159,7 @@ export function ExpoMicrositeView({ listing }: ExpoMicrositeViewProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           listingId: listing.id,
+          qrStandeeCode: qrStandeeCode || undefined,
           ...enquiryForm
         })
       });
@@ -193,10 +264,29 @@ export function ExpoMicrositeView({ listing }: ExpoMicrositeViewProps) {
 
             {/* ACTION BUTTONS (vCard Action Bar Paradigm) */}
             <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5">
+              {!isOwner && (
+                <button
+                  onClick={handleToggleFollow}
+                  disabled={followBusy}
+                  style={!followStatus ? { backgroundColor: accentColor } : undefined}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs shadow-md transition-all ${
+                    followStatus
+                      ? 'bg-slate-200 dark:bg-zinc-800 text-slate-900 dark:text-white'
+                      : 'text-white hover:opacity-95'
+                  }`}
+                >
+                  {followStatus ? <UserCheck className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
+                  <span>
+                    {followStatus === 'approved' ? 'Following' : followStatus === 'pending' ? 'Requested' : 'Follow on Tolee'}
+                  </span>
+                </button>
+              )}
+
               <a
                 href={`https://wa.me/${cleanPhone}?text=Hello%20${encodeURIComponent(listing.brandName)},%20I%20am%20visiting%20your%20Tolee%20Expo%20microsite%20and%20want%20to%20enquire.`}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => trackMicrositeEvent('whatsapp_click', { source: 'header' })}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition-all"
               >
                 <MessageSquare className="w-3.5 h-3.5 fill-white" />
@@ -235,6 +325,31 @@ export function ExpoMicrositeView({ listing }: ExpoMicrositeViewProps) {
                 </a>
               )}
             </div>
+            {isOwner && isPackageExpired && (
+              <div className="mt-4 p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs font-bold inline-flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>Your package has expired (Read-Only mode). <Link href="/expo/dashboard?section=package-expiry" className="underline">Renew in Dashboard</Link></span>
+              </div>
+            )}
+
+            {/* Social Media Links */}
+            {Object.entries(socialLinks).some(([, v]) => Boolean(v)) && (
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
+                {Object.entries(socialLinks)
+                  .filter(([, url]) => typeof url === 'string' && url.trim().length > 0)
+                  .map(([network, url]) => (
+                    <a
+                      key={network}
+                      href={String(url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 text-[11px] font-bold capitalize text-slate-700 dark:text-zinc-300"
+                    >
+                      {network}
+                    </a>
+                  ))}
+              </div>
+            )}
           </div>
 
           {/* SPECIAL EXPO OFFER BANNER */}
@@ -306,6 +421,7 @@ export function ExpoMicrositeView({ listing }: ExpoMicrositeViewProps) {
                 {products.map((prod: any) => (
                   <div 
                     key={prod.id}
+                    onClick={() => trackMicrositeEvent('product_view', { productId: prod.id, name: prod.name })}
                     className="border border-slate-200 dark:border-zinc-800 rounded-2xl p-3 flex flex-col justify-between hover:shadow-md transition-shadow bg-slate-50/50 dark:bg-zinc-800/30"
                   >
                     <div>
@@ -360,7 +476,10 @@ export function ExpoMicrositeView({ listing }: ExpoMicrositeViewProps) {
                 {gallery.map((img: any) => (
                   <div 
                     key={img.id}
-                    onClick={() => setActiveGalleryModal(img.mediaUrl)}
+                    onClick={() => {
+                      trackMicrositeEvent('gallery_view', { galleryId: img.id });
+                      setActiveGalleryModal(img.mediaUrl);
+                    }}
                     className="relative h-28 sm:h-36 rounded-xl overflow-hidden cursor-pointer group bg-slate-200 dark:bg-zinc-800"
                   >
                     <img src={img.mediaUrl} alt={img.title || 'Gallery'} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
@@ -370,6 +489,21 @@ export function ExpoMicrositeView({ listing }: ExpoMicrositeViewProps) {
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* CUSTOM / SERVICES / TESTIMONIAL SECTIONS */}
+          {sections && sections.length > 0 && (
+            <div className="p-6 border-b border-slate-100 dark:border-zinc-800 space-y-4">
+              {sections.map((sec: any) => (
+                <div key={sec.id} className="rounded-2xl bg-slate-50 dark:bg-zinc-800/40 p-4 border border-slate-100 dark:border-zinc-800 space-y-1.5">
+                  <span className="text-[10px] font-black uppercase text-teal-600">{sec.sectionType}</span>
+                  <h3 className="text-sm font-black text-slate-900 dark:text-white">{sec.title}</h3>
+                  {sec.content && (
+                    <p className="text-xs text-slate-600 dark:text-zinc-300 whitespace-pre-line leading-relaxed">{sec.content}</p>
+                  )}
+                </div>
+              ))}
             </div>
           )}
 

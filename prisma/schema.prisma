@@ -218,6 +218,16 @@ model User {
   dateOfBirth                   DateTime?
   ageVerified                   Boolean               @default(false)
   consentRecord                 UserConsent?
+
+  // Role & Retailer Growth System
+  role                          String                @default("USER") // "USER" | "RETAILER" | "ADMIN" | "SUPERADMIN"
+  expoPackageAssignments        ExpoPackageAssignment[]
+  retailerCustomersOwned        RetailerCustomer[]    @relation("RetailerOwnedCustomers")
+  linkedAsCustomer              RetailerCustomer[]    @relation("LinkedToleeCustomer")
+  scratchCardCampaigns          ScratchCardCampaign[]
+  scratchCardsOwned             ScratchCard[]         @relation("RetailerScratchCards")
+  scratchCardsReceived          ScratchCard[]         @relation("CustomerScratchCards")
+  qrStandees                    QRStandee[]
 }
 
 model UserConsent {
@@ -1442,22 +1452,35 @@ model VisitorSession {
   state        String           @default("Maharashtra")
   city         String           @default("Mumbai")
   referrer     String           // e.g. "Google Search", "Instagram", "Direct"
-  utmSource    String?
-  utmMedium    String?
-  utmCampaign  String?
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
-  events       AnalyticsEvent[]
+  utmSource       String?
+  utmMedium       String?
+  utmCampaign     String?
+  expoListingId   String?
+  expoMicrositeId String?
+  qrStandeeId     String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  events          AnalyticsEvent[]
+
+  @@index([expoListingId])
+  @@index([qrStandeeId])
 }
 
 model AnalyticsEvent {
-  id         String         @id @default(cuid())
-  sessionId  String
-  session    VisitorSession @relation(fields: [sessionId], references: [sessionId], onDelete: Cascade)
-  eventType  String         // "page_view" | "signup" | "login" | "engagement"
-  path       String         // e.g., "/feed", "/marketplace"
-  details    String         @db.Text // JSON metadata of the event
-  createdAt  DateTime       @default(now())
+  id              String         @id @default(cuid())
+  sessionId       String
+  session         VisitorSession @relation(fields: [sessionId], references: [sessionId], onDelete: Cascade)
+  eventType       String         // "page_view" | "signup" | "login" | "engagement" | "microsite_view" | "product_view" | "gallery_view" | "whatsapp_click" | "qr_scan" | "qr_follow" | "enquiry_submit"
+  path            String         // e.g., "/feed", "/marketplace"
+  details         String         @db.Text // JSON metadata of the event
+  expoListingId   String?
+  expoMicrositeId String?
+  qrStandeeId     String?
+  createdAt       DateTime       @default(now())
+
+  @@index([expoListingId])
+  @@index([qrStandeeId])
+  @@index([eventType, createdAt])
 }
 
 model CreatorApplication {
@@ -3284,6 +3307,8 @@ enum ExpoListingStatus {
 
 enum ExpoStallTier {
   VIP
+  PLATINUM
+  DIAMOND
   GOLD
   SILVER
   STANDARD
@@ -3298,20 +3323,72 @@ enum ExpoLeadStatus {
   CLOSED
 }
 
+enum ExpoAssignmentStatus {
+  PENDING_CLAIM
+  ACTIVE
+  SUSPENDED
+  EXPIRED
+  CANCELLED
+}
+
+enum ExpoPaymentMethod {
+  CASH
+  BANK_TRANSFER
+  UPI
+  OTHER
+}
+
+enum ExpoExternalServiceType {
+  PR_MARKETING
+  BIO_WIKIMEDIA
+  CHATGPT_LISTING
+  YOUTUBE_BOOST
+  META_BOOST
+}
+
+enum ExpoExternalServiceStatus {
+  PENDING
+  IN_PROGRESS
+  LIVE
+  COMPLETED
+}
+
+enum ScratchRewardType {
+  DISCOUNT_PCT
+  FIXED_DISCOUNT
+  GIFT
+  SPECIAL_OFFER
+}
+
+enum ScratchCardStatus {
+  ISSUED
+  SCRATCHED
+  REDEEMED
+  EXPIRED
+  VOID
+}
+
 model ExpoPackage {
-  id              String        @id @default(cuid())
-  name            String        // e.g. "VIP Front-Row Stall", "Gold Expo Stall", "Silver Expo Stall"
-  slug            String        @unique
-  tier            ExpoStallTier @default(STANDARD)
-  price           Float         // in INR
-  durationDays    Int           @default(90) // default 3 months
-  features        Json          // array of feature strings
-  defaultPriority Int           @default(100) // Lower = higher display priority
-  isActive        Boolean       @default(true)
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  id              String                  @id @default(cuid())
+  name            String                  // e.g. "Silver", "Gold", "Platinum", "Diamond"
+  slug            String                  @unique
+  tier            ExpoStallTier           @default(STANDARD)
+  description     String?
+  price           Float                   // Editable by Super Admin in INR
+  renewalPrice    Float?                  // Optional custom renewal price in INR
+  durationDays    Int                     @default(365) // Editable validity in days
+  features        Json                    // array of feature display strings
+  entitlements    Json                    @default("{}") // structured feature flags, durations & quotas
+  gracePeriodDays Int                     @default(7)
+  expiryMode      String                  @default("READ_ONLY") // "READ_ONLY" | "HIDDEN"
+  sortOrder       Int                     @default(0)
+  defaultPriority Int                     @default(100) // Lower = higher display priority
+  isActive        Boolean                 @default(true)
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
 
   listings        ExpoListing[]
+  assignments     ExpoPackageAssignment[]
 }
 
 model ExpoListing {
@@ -3381,11 +3458,18 @@ model ExpoListing {
   updatedAt         DateTime          @updatedAt
 
   // Relationships
-  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  package           ExpoPackage?      @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  user              User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  package           ExpoPackage?            @relation(fields: [packageId], references: [id], onDelete: SetNull)
   microsite         ExpoMicrosite?
   enquiries         ExpoEnquiry[]
   activityLogs      ExpoActivityLog[]
+  assignments       ExpoPackageAssignment[]
+  customers         RetailerCustomer[]
+  qrStandee         QRStandee?
+  scratchCampaigns  ScratchCardCampaign[]
+  scratchCards      ScratchCard[]
+  externalServices  ExternalServiceTask[]
+  whatsappConfig    RetailerWhatsappConfig?
 
   @@index([userId])
   @@index([status])
@@ -3500,4 +3584,270 @@ model ExpoActivityLog {
   listing     ExpoListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
 
   @@index([listingId])
+}
+
+// ==========================================
+// RETAILER GROWTH SYSTEM: ASSIGNMENTS, CRM, QR, SCRATCH & FULFILMENT
+// ==========================================
+
+model ExpoPackageAssignment {
+  id                  String                  @id @default(cuid())
+  userId              String?                 // Linked Tolee user once claimed/assigned
+  listingId           String?                 // Linked ExpoListing / Micro-website
+  packageId           String
+  status              ExpoAssignmentStatus    @default(ACTIVE)
+  retailerEmail       String
+  businessName        String
+  businessCategory    String                  @default("general")
+  packageNameSnapshot String
+  packageTierSnapshot ExpoStallTier
+  amountConfigured    Float                   @default(0)
+  entitlementsSnapshot Json                   @default("{}")
+  activationDate      DateTime?
+  expiryDate          DateTime?
+  graceUntil          DateTime?
+  suspendedAt         DateTime?
+  suspensionReason    String?
+  cancelledAt         DateTime?
+  notes               String?                 @db.Text
+  assignedByEmail     String
+  reminderSentDays    Int[]                   @default([])
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+
+  user                User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  listing             ExpoListing?            @relation(fields: [listingId], references: [id], onDelete: SetNull)
+  package             ExpoPackage             @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  payments            ExpoPaymentRecord[]
+  pendingInvite       ExpoPendingInvite?
+  auditLogs           ExpoAssignmentAuditLog[]
+  externalServices    ExternalServiceTask[]
+
+  @@index([userId])
+  @@index([listingId])
+  @@index([retailerEmail])
+  @@index([status])
+  @@index([expiryDate])
+}
+
+model ExpoPaymentRecord {
+  id              String                @id @default(cuid())
+  assignmentId    String
+  amount          Float
+  currency        String                @default("INR")
+  paymentMethod   ExpoPaymentMethod     @default(CASH)
+  referenceNumber String?
+  receiptNumber   String?
+  receivedDate    DateTime              @default(now())
+  recordedByEmail String
+  notes           String?               @db.Text
+  createdAt       DateTime              @default(now())
+
+  assignment      ExpoPackageAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+
+  @@index([assignmentId])
+  @@index([receivedDate])
+}
+
+model ExpoPendingInvite {
+  id              String                @id @default(cuid())
+  assignmentId    String                @unique
+  email           String
+  tokenHash       String                @unique
+  expiresAt       DateTime
+  claimedByUserId String?
+  claimedAt       DateTime?
+  sentCount       Int                   @default(1)
+  lastSentAt      DateTime              @default(now())
+  createdAt       DateTime              @default(now())
+
+  assignment      ExpoPackageAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@index([email])
+}
+
+model ExpoAssignmentAuditLog {
+  id              String                @id @default(cuid())
+  assignmentId    String
+  action          String                // "CREATED" | "INVITE_SENT" | "CLAIMED" | "UPDATED" | "PACKAGE_CHANGED" | "SUSPENDED" | "REACTIVATED" | "RENEWED" | "EXTENDED" | "CANCELLED" | "PAYMENT_ADDED"
+  actorEmailOrId  String
+  beforeState     Json?
+  afterState      Json?
+  note            String?
+  createdAt       DateTime              @default(now())
+
+  assignment      ExpoPackageAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@index([assignmentId])
+  @@index([createdAt])
+}
+
+model RetailerCustomer {
+  id               String      @id @default(cuid())
+  listingId        String
+  ownerUserId      String
+  linkedUserId     String?
+  name             String
+  phone            String?
+  email            String?
+  source           String      @default("MANUAL") // "ENQUIRY" | "QR_FOLLOW" | "SCRATCH_CARD" | "MANUAL" | "WHATSAPP_CAMPAIGN"
+  tags             String[]    @default([])
+  toleeShootOptIn  Boolean     @default(true)
+  whatsappOptIn    Boolean     @default(true)
+  optedOutAt       DateTime?
+  notes            String?     @db.Text
+  lastInteractionAt DateTime   @default(now())
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  listing          ExpoListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  owner            User        @relation("RetailerOwnedCustomers", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  linkedUser       User?       @relation("LinkedToleeCustomer", fields: [linkedUserId], references: [id], onDelete: SetNull)
+  scratchCards     ScratchCard[]
+
+  @@index([listingId])
+  @@index([ownerUserId])
+  @@index([phone])
+  @@index([linkedUserId])
+}
+
+model QRStandee {
+  id                  String        @id @default(cuid())
+  listingId           String        @unique
+  ownerUserId         String
+  standeeCode         String        @unique
+  targetUrl           String
+  totalScans          Int           @default(0)
+  uniqueScans         Int           @default(0)
+  attributedFollows   Int           @default(0)
+  attributedEnquiries Int           @default(0)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  listing             ExpoListing   @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  owner               User          @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  scanEvents          QRScanEvent[]
+
+  @@index([ownerUserId])
+}
+
+model QRScanEvent {
+  id               String    @id @default(cuid())
+  standeeId        String
+  listingId        String
+  visitorHash      String
+  visitorUserId    String?
+  isUniqueScan     Boolean   @default(false)
+  convertedFollow  Boolean   @default(false)
+  convertedEnquiry Boolean   @default(false)
+  userAgent        String?
+  createdAt        DateTime  @default(now())
+
+  standee          QRStandee @relation(fields: [standeeId], references: [id], onDelete: Cascade)
+
+  @@index([standeeId, createdAt])
+  @@index([standeeId, visitorHash])
+  @@index([listingId, createdAt])
+}
+
+model ScratchCardCampaign {
+  id               String            @id @default(cuid())
+  listingId        String
+  ownerUserId      String
+  name             String
+  rewardType       ScratchRewardType @default(DISCOUNT_PCT)
+  rewardValue      String            // e.g. "20", "500", "Free Coffee"
+  rewardTitle      String
+  rulesText        String?           @db.Text
+  validFrom        DateTime          @default(now())
+  validUntil       DateTime
+  totalAvailable   Int               @default(100)
+  issuedCount      Int               @default(0)
+  scratchedCount   Int               @default(0)
+  redeemedCount    Int               @default(0)
+  maxPerCustomer   Int               @default(1)
+  status           String            @default("ACTIVE") // "ACTIVE" | "PAUSED" | "EXPIRED"
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  listing          ExpoListing       @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  owner            User              @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  cards            ScratchCard[]
+
+  @@index([listingId])
+  @@index([ownerUserId])
+  @@index([status])
+}
+
+model ScratchCard {
+  id                   String              @id @default(cuid())
+  campaignId           String
+  listingId            String
+  ownerUserId          String
+  customerId           String?
+  customerPhone        String
+  customerName         String?
+  customerUserId       String?
+  cardToken            String              @unique
+  claimCode            String
+  rewardSnapshot       Json
+  status               ScratchCardStatus   @default(ISSUED)
+  issuedAt             DateTime            @default(now())
+  scratchedAt          DateTime?
+  redeemedAt           DateTime?
+  expiresAt            DateTime
+  redeemedByActor      String?
+  deliveryChannel      String?             @default("IN_APP_AND_LINK")
+
+  campaign             ScratchCardCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  listing              ExpoListing         @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  owner                User                @relation("RetailerScratchCards", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  customer             RetailerCustomer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customerUser         User?               @relation("CustomerScratchCards", fields: [customerUserId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId])
+  @@index([listingId])
+  @@index([ownerUserId])
+  @@index([customerPhone])
+  @@index([status])
+}
+
+model RetailerWhatsappConfig {
+  id                    String      @id @default(cuid())
+  listingId             String      @unique
+  ownerUserId           String
+  mode                  String      @default("CLOUD_API") // "CLOUD_API" | "EVOLUTION_QR"
+  phoneNumberId         String?
+  wabaId                String?
+  accessTokenEncrypted  String?     @db.Text
+  displayPhone          String?
+  connectionStatus      String      @default("DISCONNECTED") // "DISCONNECTED" | "CONNECTED" | "ERROR"
+  lastVerifiedAt        DateTime?
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  listing               ExpoListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId])
+}
+
+model ExternalServiceTask {
+  id            String                    @id @default(cuid())
+  assignmentId  String
+  listingId     String
+  serviceType   ExpoExternalServiceType
+  quotaTarget   Int                       @default(1)
+  completedCount Int                      @default(0)
+  status        ExpoExternalServiceStatus @default(PENDING)
+  proofUrls     Json                      @default("[]")
+  adminNotes    String?                   @db.Text
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+
+  assignment    ExpoPackageAssignment     @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  listing       ExpoListing               @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, serviceType])
+  @@index([listingId])
+  @@index([status])
 }

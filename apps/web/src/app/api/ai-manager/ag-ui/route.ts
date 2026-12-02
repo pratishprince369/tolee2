@@ -15,7 +15,10 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
-    const userId = session?.user ? (session.user as any).id : 'guest_user';
+    const userId = (session?.user as any)?.id;
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     const userName = session?.user?.name || 'User';
 
     const body = await req.json();

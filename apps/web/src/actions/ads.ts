@@ -462,9 +462,25 @@ export async function createQuickBoostAction(
       return { success: false, error: 'Invalid longitude coordinate' };
     }
 
-    // Check paid Boost Membership eligibility (Unlimited Boost Membership)
+    // Check paid Boost Membership OR active Tolee Expo Retailer Package Sponsored Ads window
     const boostMembership = await getActiveBoostMembership(userId);
-    const isFreeBoostEligible = !!boostMembership;
+    let isExpoAdsEligible = false;
+    if (!boostMembership) {
+      try {
+        const { resolveRetailerEntitlements } = await import('@/lib/expoEntitlements');
+        const resolved = await resolveRetailerEntitlements({ userId });
+        const adsMonths = resolved.entitlements.sponsoredAdsMonths || 0;
+        if (resolved.isActive && adsMonths > 0 && resolved.assignment?.activationDate) {
+          const adsEnd = new Date(
+            new Date(resolved.assignment.activationDate).getTime() + adsMonths * 30 * 24 * 60 * 60 * 1000
+          );
+          if (new Date() <= adsEnd) {
+            isExpoAdsEligible = true;
+          }
+        }
+      } catch {}
+    }
+    const isFreeBoostEligible = !!boostMembership || isExpoAdsEligible;
 
     let mediaUrls: string[] = [];
     let primaryText = '';
@@ -1430,13 +1446,25 @@ export async function fetchEligibleAds(params: {
   limit?: number;
 }) {
   try {
+    const now = new Date();
     const activeAds = await prisma.ad.findMany({
       where: {
         adSet: {
           campaign: {
             status: { in: ['running', 'approved'] },
             OR: [
-              { type: 'boost' },
+              {
+                AND: [
+                  { type: 'boost' },
+                  {
+                    OR: [
+                      { user: { boostMembership: { status: 'ACTIVE', expiresAt: { gt: now } } } },
+                      { user: { expoPackageAssignments: { some: { status: 'ACTIVE', expiryDate: { gt: now } } } } },
+                      { budgetAmount: { gt: 0 } },
+                    ],
+                  },
+                ],
+              },
               { user: { wallet: { balance: { gt: 0 } } } }
             ]
           }
