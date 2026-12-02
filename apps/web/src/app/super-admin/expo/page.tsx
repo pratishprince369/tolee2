@@ -74,6 +74,92 @@ export default function SuperAdminExpoManagementPage() {
   const [rejectingListingId, setRejectingListingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
 
+  // Edit Business & Change Plan Modal State
+  const [editingListing, setEditingListing] = useState<any | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [editForm, setEditForm] = useState({
+    brandName: '',
+    category: 'general',
+    ownerName: '',
+    contactNumber: '',
+    whatsappNumber: '',
+    email: '',
+    city: '',
+    state: '',
+    address: '',
+    shortDescription: '',
+    fullDescription: '',
+    productName: '',
+    offerLabel: '',
+    offerDescription: '',
+    expoPrice: 0,
+    originalPrice: 0,
+    couponCode: '',
+    logoUrl: '',
+    coverUrl: '',
+    status: 'APPROVED',
+    packageId: '',
+    amountPaid: 0,
+    paymentStatus: 'PENDING',
+    paymentTxnId: '',
+    syncAssignment: true,
+  });
+
+  const openEditModal = (item: any) => {
+    setEditingListing(item);
+    setEditForm({
+      brandName: item.brandName || '',
+      category: item.category || 'general',
+      ownerName: item.ownerName || item.user?.name || '',
+      contactNumber: item.contactNumber || '',
+      whatsappNumber: item.whatsappNumber || '',
+      email: item.email || item.user?.email || '',
+      city: item.city || '',
+      state: item.state || '',
+      address: item.address || '',
+      shortDescription: item.shortDescription || '',
+      fullDescription: item.fullDescription || '',
+      productName: item.productName || '',
+      offerLabel: item.offerLabel || '',
+      offerDescription: item.offerDescription || '',
+      expoPrice: Number(item.expoPrice) || 0,
+      originalPrice: Number(item.originalPrice) || 0,
+      couponCode: item.couponCode || '',
+      logoUrl: item.logoUrl || '',
+      coverUrl: item.coverUrl || '',
+      status: item.status || 'APPROVED',
+      packageId: item.packageId || item.package?.id || '',
+      amountPaid: Number(item.amountPaid) || 0,
+      paymentStatus: item.paymentStatus || 'PENDING',
+      paymentTxnId: item.paymentTxnId || '',
+      syncAssignment: true,
+    });
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingListing) return;
+    setIsSavingEdit(true);
+    try {
+      const res = await fetch(`/api/expo/listings/${editingListing.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editForm),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        alert(data.error || 'Failed to update business or package plan');
+      } else {
+        setEditingListing(null);
+        await fetchData();
+      }
+    } catch (err: any) {
+      alert(err?.message || 'Error updating listing');
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
   useEffect(() => {
     fetchData();
   }, []);
@@ -508,7 +594,17 @@ export default function SuperAdminExpoManagementPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => openEditModal(item)}
+                      className="px-3 py-1.5 rounded-xl border-teal-300 dark:border-teal-700 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit / Change Plan</span>
+                    </Button>
+
                     <Link
                       href={`/expo/${item.slug}`}
                       target="_blank"
@@ -837,6 +933,306 @@ export default function SuperAdminExpoManagementPage() {
                 Confirm Rejection
               </Button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT BUSINESS & CHANGE PACKAGE PLAN MODAL */}
+      {editingListing && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl max-w-2xl w-full p-6 sm:p-8 space-y-5 shadow-2xl border border-slate-200 dark:border-zinc-800 my-8 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800 pb-3">
+              <div>
+                <h2 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <Edit3 className="w-4 h-4 text-teal-600" />
+                  <span>Edit Business &amp; Change Package Plan</span>
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  {editingListing.brandName} (/expo/{editingListing.slug}) • Current Plan: <strong>{editingListing.package?.name || 'None'}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingListing(null)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEdit} className="space-y-4 text-xs">
+              {/* Package Plan & Billing Control */}
+              <div className="p-4 rounded-2xl bg-teal-50/60 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 space-y-3">
+                <div className="font-black text-teal-800 dark:text-teal-300 uppercase text-[11px]">
+                  Package Plan Upgrade / Downgrade &amp; Payment
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold mb-1">Expo Package Plan *</label>
+                    <select
+                      value={editForm.packageId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        const matched = packages.find((p) => p.id === nextId);
+                        setEditForm((prev) => ({
+                          ...prev,
+                          packageId: nextId,
+                          ...(matched ? { amountPaid: Number(matched.price) || prev.amountPaid } : {}),
+                        }));
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 font-bold"
+                    >
+                      <option value="">-- Select Package --</option>
+                      {packages
+                        .filter((p) => p.isActive || p.id === editForm.packageId)
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — ₹{Number(p.price).toLocaleString('en-IN')}{!p.isActive ? ' (Legacy)' : ''}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold mb-1">Listing Status</label>
+                    <select
+                      value={editForm.status}
+                      onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 font-bold"
+                    >
+                      <option value="APPROVED">APPROVED (Live)</option>
+                      <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
+                      <option value="REJECTED">REJECTED</option>
+                      <option value="BLOCKED">BLOCKED</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold mb-1">Amount Paid / Package Price (₹)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editForm.amountPaid}
+                      onChange={(e) => setEditForm({ ...editForm, amountPaid: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold mb-1">Payment Status</label>
+                    <select
+                      value={editForm.paymentStatus}
+                      onChange={(e) => setEditForm({ ...editForm, paymentStatus: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 font-bold"
+                    >
+                      <option value="PENDING">PENDING</option>
+                      <option value="MANUAL_VERIFIED">MANUAL_VERIFIED (Offline/UPI/Cash)</option>
+                      <option value="COMPLETED">COMPLETED</option>
+                      <option value="FAILED">FAILED</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                  <input
+                    type="text"
+                    placeholder="Payment Transaction / Reference ID"
+                    value={editForm.paymentTxnId}
+                    onChange={(e) => setEditForm({ ...editForm, paymentTxnId: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                  <label className="flex items-center gap-2 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editForm.syncAssignment}
+                      onChange={(e) => setEditForm({ ...editForm, syncAssignment: e.target.checked })}
+                    />
+                    <span>Sync Retailer Dashboard Plan Entitlements</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Business Information */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold mb-1">Business / Brand Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.brandName}
+                    onChange={(e) => setEditForm({ ...editForm, brandName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Category</label>
+                  <select
+                    value={editForm.category}
+                    onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  >
+                    <option value="fashion">Fashion &amp; Ethnic</option>
+                    <option value="wellness">Health &amp; Wellness</option>
+                    <option value="food">Food &amp; Gourmet</option>
+                    <option value="jewellery">Jewellery</option>
+                    <option value="tech">Tech &amp; Gadgets</option>
+                    <option value="general">General Retail</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Owner Name</label>
+                  <input
+                    type="text"
+                    value={editForm.ownerName}
+                    onChange={(e) => setEditForm({ ...editForm, ownerName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Business Email</label>
+                  <input
+                    type="email"
+                    value={editForm.email}
+                    onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Contact Number</label>
+                  <input
+                    type="text"
+                    value={editForm.contactNumber}
+                    onChange={(e) => setEditForm({ ...editForm, contactNumber: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">WhatsApp Number</label>
+                  <input
+                    type="text"
+                    value={editForm.whatsappNumber}
+                    onChange={(e) => setEditForm({ ...editForm, whatsappNumber: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">City</label>
+                  <input
+                    type="text"
+                    value={editForm.city}
+                    onChange={(e) => setEditForm({ ...editForm, city: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">State</label>
+                  <input
+                    type="text"
+                    value={editForm.state}
+                    onChange={(e) => setEditForm({ ...editForm, state: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">Address</label>
+                <input
+                  type="text"
+                  value={editForm.address}
+                  onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">Short Description</label>
+                <textarea
+                  rows={2}
+                  value={editForm.shortDescription}
+                  onChange={(e) => setEditForm({ ...editForm, shortDescription: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                />
+              </div>
+
+              {/* Primary Offer */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold mb-1">Primary Product / Offer Title</label>
+                  <input
+                    type="text"
+                    value={editForm.productName}
+                    onChange={(e) => setEditForm({ ...editForm, productName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Offer Badge</label>
+                  <input
+                    type="text"
+                    value={editForm.offerLabel}
+                    onChange={(e) => setEditForm({ ...editForm, offerLabel: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Coupon Code</label>
+                  <input
+                    type="text"
+                    value={editForm.couponCode}
+                    onChange={(e) => setEditForm({ ...editForm, couponCode: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Offer Price (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editForm.expoPrice}
+                    onChange={(e) => setEditForm({ ...editForm, expoPrice: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Original Price (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editForm.originalPrice}
+                    onChange={(e) => setEditForm({ ...editForm, originalPrice: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Logo URL</label>
+                  <input
+                    type="url"
+                    value={editForm.logoUrl}
+                    onChange={(e) => setEditForm({ ...editForm, logoUrl: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-zinc-800">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEditingListing(null)}
+                  className="rounded-xl px-4 py-2 text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isSavingEdit}
+                  className="rounded-xl px-6 py-2 bg-teal-600 hover:bg-teal-700 text-white font-black text-xs"
+                >
+                  {isSavingEdit ? 'Saving Changes...' : 'Save Business & Package Changes'}
+                </Button>
+              </div>
+            </form>
           </div>
         </div>
       )}

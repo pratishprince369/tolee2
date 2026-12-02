@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyExpoListingAccess } from '@/lib/expoListingAuth';
-import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
+import { normalizeEntitlements, resolveRetailerEntitlements } from '@/lib/expoEntitlements';
+import { syncExternalServiceTasks } from '@/lib/expoAssignmentService';
 
 export const dynamic = 'force-dynamic';
 
@@ -91,13 +92,19 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       businessHours,
       socialLinks,
       customCss,
-      // Super admin approval / priority fields
+      // Super admin approval / priority / package / billing fields
       status,
       rejectionReason,
       displayOrder,
       isFeatured,
       isPinned,
-      isVerified
+      isVerified,
+      packageId,
+      amountPaid,
+      paymentStatus,
+      paymentTxnId,
+      packageExpiryDate,
+      syncAssignment,
     } = body;
 
     // Normal users cannot directly approve or change display priority
@@ -132,7 +139,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       ...(tags && { tags }),
     };
 
-    // If Super Admin, allow status change, displayOrder, isFeatured, isPinned
+    // If Super Admin, allow status change, displayOrder, isFeatured, isPinned, and package/payment changes
+    let targetPackage: any = null;
     if (access.isSuperAdmin) {
       if (status) updateData.status = status;
       if (rejectionReason !== undefined) updateData.rejectionReason = rejectionReason;
@@ -140,6 +148,23 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       if (isFeatured !== undefined) updateData.isFeatured = Boolean(isFeatured);
       if (isPinned !== undefined) updateData.isPinned = Boolean(isPinned);
       if (isVerified !== undefined) updateData.isVerified = Boolean(isVerified);
+      if (amountPaid !== undefined && Number.isFinite(Number(amountPaid))) {
+        updateData.amountPaid = Math.max(0, Number(amountPaid));
+      }
+      if (paymentStatus) updateData.paymentStatus = String(paymentStatus);
+      if (paymentTxnId !== undefined) updateData.paymentTxnId = paymentTxnId ? String(paymentTxnId) : null;
+      if (packageId) {
+        targetPackage = await prisma.expoPackage.findUnique({ where: { id: String(packageId) } });
+        if (!targetPackage) {
+          return NextResponse.json({ success: false, error: 'Selected package not found.' }, { status: 404 });
+        }
+        updateData.packageId = targetPackage.id;
+        updateData.packageExpiryDate = packageExpiryDate
+          ? new Date(packageExpiryDate)
+          : new Date(Date.now() + (targetPackage.durationDays || 365) * 24 * 60 * 60 * 1000);
+      } else if (packageExpiryDate) {
+        updateData.packageExpiryDate = new Date(packageExpiryDate);
+      }
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -166,19 +191,103 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         });
       }
 
+      // Sync or create ExpoPackageAssignment so Retailer Dashboard entitlements reflect Super Admin plan change immediately
+      if (access.isSuperAdmin && targetPackage && syncAssignment !== false) {
+        const nextEnt = normalizeEntitlements(targetPackage.entitlements);
+        const now = new Date();
+        const expiryDate = listing.packageExpiryDate || new Date(now.getTime() + (targetPackage.durationDays || 365) * 24 * 60 * 60 * 1000);
+        const graceUntil = new Date(expiryDate.getTime() + (targetPackage.gracePeriodDays ?? 7) * 24 * 60 * 60 * 1000);
+
+        const existingAssignment = await tx.expoPackageAssignment.findFirst({
+          where: { listingId: params.id, status: { not: 'CANCELLED' } },
+          orderBy: { createdAt: 'desc' },
+        });
+
+        let syncedAssignmentId: string;
+        if (existingAssignment) {
+          const updatedAssign = await tx.expoPackageAssignment.update({
+            where: { id: existingAssignment.id },
+            data: {
+              packageId: targetPackage.id,
+              packageNameSnapshot: targetPackage.name,
+              packageTierSnapshot: targetPackage.tier,
+              entitlementsSnapshot: nextEnt as any,
+              amountConfigured: updateData.amountPaid ?? targetPackage.price,
+              businessName: listing.brandName,
+              businessCategory: listing.category,
+              expiryDate,
+              graceUntil,
+            },
+          });
+          syncedAssignmentId = updatedAssign.id;
+          await tx.expoAssignmentAuditLog.create({
+            data: {
+              assignmentId: existingAssignment.id,
+              action: existingAssignment.packageId !== targetPackage.id ? 'PACKAGE_CHANGED' : 'UPDATED',
+              actorEmailOrId: 'SUPER_ADMIN',
+              beforeState: { packageId: existingAssignment.packageId, packageName: existingAssignment.packageNameSnapshot },
+              afterState: { packageId: targetPackage.id, packageName: targetPackage.name },
+              note: 'Updated via Super Admin Expo listing editor',
+            },
+          });
+        } else {
+          const createdAssign = await tx.expoPackageAssignment.create({
+            data: {
+              userId: listing.userId,
+              listingId: listing.id,
+              packageId: targetPackage.id,
+              status: 'ACTIVE',
+              retailerEmail: listing.email,
+              businessName: listing.brandName,
+              businessCategory: listing.category,
+              packageNameSnapshot: targetPackage.name,
+              packageTierSnapshot: targetPackage.tier,
+              amountConfigured: updateData.amountPaid ?? targetPackage.price,
+              entitlementsSnapshot: nextEnt as any,
+              activationDate: now,
+              expiryDate,
+              graceUntil,
+              assignedByEmail: 'SUPER_ADMIN',
+              notes: 'Provisioned/upgraded via Super Admin Expo listing editor',
+            },
+          });
+          syncedAssignmentId = createdAssign.id;
+          await tx.expoAssignmentAuditLog.create({
+            data: {
+              assignmentId: createdAssign.id,
+              action: 'CREATED',
+              actorEmailOrId: 'SUPER_ADMIN',
+              afterState: { packageId: targetPackage.id, packageName: targetPackage.name },
+              note: 'Created via Super Admin Expo listing editor',
+            },
+          });
+        }
+
+        // Attach syncedAssignmentId onto returned object outside tx for external task sync
+        (listing as any)._syncedAssignmentId = syncedAssignmentId;
+      }
+
       // Log activity
       await tx.expoActivityLog.create({
         data: {
           listingId: params.id,
-          action: access.isSuperAdmin && status ? `STATUS_${status}` : 'EDITED',
+          action: access.isSuperAdmin && status ? `STATUS_${status}` : targetPackage ? 'PACKAGE_AND_BUSINESS_EDITED' : 'EDITED',
           performedBy: access.isSuperAdmin ? 'SUPER_ADMIN' : access.userId!,
           role: access.isSuperAdmin ? 'SUPER_ADMIN' : 'OWNER',
-          details: { updatedFields: Object.keys(body) }
+          details: { updatedFields: Object.keys(body), ...(targetPackage ? { packageName: targetPackage.name } : {}) }
         }
       });
 
       return listing;
     });
+
+    if (access.isSuperAdmin && targetPackage && (updated as any)._syncedAssignmentId) {
+      await syncExternalServiceTasks({
+        assignmentId: (updated as any)._syncedAssignmentId,
+        listingId: updated.id,
+        entitlements: normalizeEntitlements(targetPackage.entitlements),
+      }).catch(() => {});
+    }
 
     return NextResponse.json({ success: true, listing: updated });
   } catch (err: any) {
