@@ -30,8 +30,23 @@ export function RetailerCustomersAndShootsTab({
   const [waShoots, setWaShoots] = useState<any[]>([]);
   const [waCustomers, setWaCustomers] = useState<any[]>([]);
   const [waUsage, setWaUsage] = useState({ used: 0, limit: 0 });
-  const [waCloudForm, setWaCloudForm] = useState({ phoneNumberId: '', wabaId: '', accessToken: '' });
-  const [waCampaignForm, setWaCampaignForm] = useState({ title: '', message: '', templateName: '', selectedIds: [] as string[] });
+  const [waCloudForm, setWaCloudForm] = useState({
+    phoneNumberId: '',
+    wabaId: '',
+    accessToken: '',
+    apiUrl: 'https://graph.facebook.com',
+    apiVersion: 'v20.0',
+  });
+  const [openwaForm, setOpenwaForm] = useState({ openwaUrl: '', openwaApiKey: '' });
+  const [metaTemplates, setMetaTemplates] = useState<Array<{ name: string; status: string; language: string }>>([]);
+  const [directQueue, setDirectQueue] = useState<Array<{ id: string; shootId: string; name: string; phone: string; message: string; waMeUrl: string; sent?: boolean }>>([]);
+  const [waCampaignForm, setWaCampaignForm] = useState({
+    title: '',
+    message: '',
+    templateName: '',
+    languageCode: 'en',
+    selectedIds: [] as string[],
+  });
   const [evoQr, setEvoQr] = useState<string | null>(null);
   const [waBusy, setWaBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -344,7 +359,7 @@ export function RetailerCustomersAndShootsTab({
     }
   };
 
-  const sendWhatsappCampaign = async (e: React.FormEvent) => {
+  const connectOpenWaGateway = async (e: React.FormEvent) => {
     e.preventDefault();
     setWaBusy(true);
     setStatusMsg(null);
@@ -352,27 +367,89 @@ export function RetailerCustomersAndShootsTab({
       const res = await fetch('/api/expo/retailer/whatsapp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'CONNECT_OPENWA_GATEWAY', listingId: listing.id, ...openwaForm }),
+      });
+      const data = await res.json();
+      if (!data.success) alert(data.error || 'OpenWA connection failed');
+      else {
+        setStatusMsg('Self-hosted OpenWA Gateway connected.');
+        loadWhatsapp();
+      }
+    } finally {
+      setWaBusy(false);
+    }
+  };
+
+  const fetchApprovedTemplates = async () => {
+    setWaBusy(true);
+    try {
+      const res = await fetch('/api/expo/retailer/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'FETCH_META_TEMPLATES', listingId: listing.id }),
+      });
+      const data = await res.json();
+      if (!data.success) alert(data.error || 'Could not fetch templates');
+      else setMetaTemplates(data.templates || []);
+    } finally {
+      setWaBusy(false);
+    }
+  };
+
+  const sendWhatsappCampaign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWaBusy(true);
+    setStatusMsg(null);
+    try {
+      const isConnected = waConfig?.connectionStatus === 'CONNECTED';
+      const action = isDemo
+        ? 'SIMULATE_DEMO_CAMPAIGN'
+        : isConnected
+          ? 'SEND_TEMPLATE_CAMPAIGN'
+          : 'SEND_DIRECT_CAMPAIGN';
+      const res = await fetch('/api/expo/retailer/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'SEND_TEMPLATE_CAMPAIGN',
+          action,
           listingId: listing.id,
           title: waCampaignForm.title,
           message: waCampaignForm.message,
           templateName: waCampaignForm.templateName,
+          languageCode: waCampaignForm.languageCode,
           customerIds: waCampaignForm.selectedIds,
         }),
       });
       const data = await res.json();
       if (!data.success) alert(data.error || 'Campaign failed');
       else {
+        if (Array.isArray(data.directQueue)) {
+          setDirectQueue(data.directQueue);
+        }
         setStatusMsg(
           data.message || `Campaign finished: ${data.sentCount} Sent, ${data.failedCount} Failed.`
         );
-        setWaCampaignForm({ title: '', message: '', templateName: '', selectedIds: [] });
+        setWaCampaignForm({ title: '', message: '', templateName: '', languageCode: 'en', selectedIds: [] });
         loadWhatsapp();
       }
     } finally {
       setWaBusy(false);
     }
+  };
+
+  const markDirectSent = async (item: { id: string; shootId: string }) => {
+    setDirectQueue((prev) => prev.map((q) => (q.id === item.id ? { ...q, sent: true } : q)));
+    await fetch('/api/expo/retailer/whatsapp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'MARK_DIRECT_SENT',
+        listingId: listing.id,
+        shootId: item.shootId,
+        messageId: item.id,
+      }),
+    }).catch(() => {});
+    loadWhatsapp();
   };
 
   return (
@@ -412,37 +489,118 @@ export function RetailerCustomersAndShootsTab({
       ) : (
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-            <form onSubmit={saveCloudGateway} className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-2.5">
+            <form onSubmit={saveCloudGateway} autoComplete="off" className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-2.5">
               <div className="font-black text-emerald-700 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4" /> Official Meta WhatsApp Cloud API (Recommended)
+                <ShieldCheck className="w-4 h-4" /> Official Meta Cloud API / Botmitra BSP
               </div>
-              <input type="text" required placeholder="Phone Number ID" value={waCloudForm.phoneNumberId} onChange={(e) => setWaCloudForm({ ...waCloudForm, phoneNumberId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
-              <input type="text" required placeholder="WhatsApp Business Account (WABA) ID" value={waCloudForm.wabaId} onChange={(e) => setWaCloudForm({ ...waCloudForm, wabaId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
-              <input type="password" required placeholder="Permanent Meta System User Access Token" value={waCloudForm.accessToken} onChange={(e) => setWaCloudForm({ ...waCloudForm, accessToken: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
-              <Button type="submit" disabled={waBusy} className="bg-emerald-600 text-white font-bold rounded-xl text-xs">
-                <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Verify &amp; Connect Cloud API
-              </Button>
+              <select
+                value={waCloudForm.apiUrl}
+                onChange={(e) =>
+                  setWaCloudForm({
+                    ...waCloudForm,
+                    apiUrl: e.target.value,
+                    apiVersion: e.target.value.includes('botmitra') ? 'v19.0' : 'v20.0',
+                  })
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+              >
+                <option value="https://graph.facebook.com">Meta Graph API (graph.facebook.com)</option>
+                <option value="https://crm.botmitra.com/api/meta">Botmitra BSP (crm.botmitra.com/api/meta)</option>
+              </select>
+              <input type="text" name="wa_phone_number_id" autoComplete="off" required placeholder="Phone Number ID (numeric)" value={waCloudForm.phoneNumberId} onChange={(e) => setWaCloudForm({ ...waCloudForm, phoneNumberId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+              <input type="text" name="wa_waba_id" autoComplete="off" required placeholder="WhatsApp Business Account (WABA) ID" value={waCloudForm.wabaId} onChange={(e) => setWaCloudForm({ ...waCloudForm, wabaId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+              <input type="password" name="wa_access_token" autoComplete="new-password" required placeholder="Permanent System User Access Token" value={waCloudForm.accessToken} onChange={(e) => setWaCloudForm({ ...waCloudForm, accessToken: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={waBusy} className="bg-emerald-600 text-white font-bold rounded-xl text-xs">
+                  <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Verify &amp; Connect Cloud API
+                </Button>
+                {waConfig?.connectionStatus === 'CONNECTED' && waConfig?.mode === 'CLOUD_API' && (
+                  <Button type="button" variant="outline" onClick={fetchApprovedTemplates} disabled={waBusy} className="rounded-xl text-xs font-bold">
+                    Load Approved Templates
+                  </Button>
+                )}
+              </div>
             </form>
 
             <div className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-2.5">
               <div className="font-black text-amber-700 flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4" /> QR Pairing Gateway (Evolution API)
+                <AlertTriangle className="w-4 h-4" /> Self-Hosted OpenWA / Evolution QR Gateway
               </div>
               <p className="text-[11px] text-slate-500">
-                Requires an active external Evolution API server. Unofficial Web QR sessions have WhatsApp rate limits and ban risk if used for unsolicited bulk messages.
+                Connect your OpenWA Gateway (from whats-app-shoot Docker) or Evolution API QR server. If neither is configured, you can still use <strong>Direct WhatsApp Shoot</strong> below!
               </p>
-              <Button type="button" variant="outline" onClick={checkEvolutionQr} disabled={waBusy} className="rounded-xl text-xs font-bold">
-                Connect via QR Scan
-              </Button>
+              <form onSubmit={connectOpenWaGateway} className="space-y-2">
+                <input
+                  type="url"
+                  placeholder="OpenWA Gateway URL (e.g. https://wa.yourdomain.com)"
+                  value={openwaForm.openwaUrl}
+                  onChange={(e) => setOpenwaForm({ ...openwaForm, openwaUrl: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+                />
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="OpenWA API Key (optional)"
+                  value={openwaForm.openwaApiKey}
+                  onChange={(e) => setOpenwaForm({ ...openwaForm, openwaApiKey: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" variant="outline" disabled={waBusy} className="rounded-xl text-xs font-bold">
+                    Connect OpenWA Gateway
+                  </Button>
+                  <Button type="button" variant="outline" onClick={checkEvolutionQr} disabled={waBusy} className="rounded-xl text-xs font-bold">
+                    Connect via QR Scan
+                  </Button>
+                </div>
+              </form>
               {evoQr && <img src={evoQr} alt="WhatsApp QR" className="w-36 h-36 rounded-xl border p-1 bg-white" />}
             </div>
           </div>
 
           <form onSubmit={sendWhatsappCampaign} className="space-y-3 p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-200 dark:border-zinc-800 text-xs">
-            <div className="font-black">Send Campaign to Opted-In Customers ({waCustomers.length} eligible)</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-black">Send Campaign to Opted-In Customers ({waCustomers.length} eligible)</div>
+              {!isDemo && waConfig?.connectionStatus !== 'CONNECTED' && (
+                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                  Direct WhatsApp Shoot Ready (No API Needed)
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <input type="text" placeholder="Campaign Name" value={waCampaignForm.title} onChange={(e) => setWaCampaignForm({ ...waCampaignForm, title: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
-              <input type="text" placeholder="Approved Template Name (optional for Cloud API)" value={waCampaignForm.templateName} onChange={(e) => setWaCampaignForm({ ...waCampaignForm, templateName: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
+              {metaTemplates.length > 0 ? (
+                <select
+                  value={waCampaignForm.templateName}
+                  onChange={(e) => {
+                    const tpl = metaTemplates.find((t) => t.name === e.target.value);
+                    setWaCampaignForm({
+                      ...waCampaignForm,
+                      templateName: e.target.value,
+                      languageCode: tpl?.language || waCampaignForm.languageCode,
+                    });
+                  }}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                >
+                  <option value="">-- Select Approved Template --</option>
+                  {metaTemplates.map((t) => (
+                    <option key={`${t.name}-${t.language}`} value={t.name}>
+                      {t.name} ({t.language} • {t.status})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input type="text" placeholder="Approved Template Name (optional for Cloud API)" value={waCampaignForm.templateName} onChange={(e) => setWaCampaignForm({ ...waCampaignForm, templateName: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
+              )}
+              <select
+                value={waCampaignForm.languageCode}
+                onChange={(e) => setWaCampaignForm({ ...waCampaignForm, languageCode: e.target.value })}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+              >
+                <option value="en">Language: English (en)</option>
+                <option value="hi">Language: Hindi (hi)</option>
+                <option value="mr">Language: Marathi (mr)</option>
+              </select>
             </div>
             <textarea rows={3} placeholder="Message text (use {{name}} for customer name)..." value={waCampaignForm.message} onChange={(e) => setWaCampaignForm({ ...waCampaignForm, message: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
             {waCampaignForm.message.trim() && (
@@ -455,12 +613,47 @@ export function RetailerCustomersAndShootsTab({
             )}
             <Button
               type="submit"
-              disabled={waBusy || (!isDemo && waConfig?.connectionStatus !== 'CONNECTED')}
+              disabled={waBusy || waCustomers.length === 0}
               className="bg-emerald-600 text-white font-black rounded-xl text-xs px-5"
             >
-              {waBusy ? 'Sending...' : isDemo ? 'Simulate Demo WhatsApp Preview' : 'Launch WhatsApp Campaign'}
+              {waBusy
+                ? 'Sending...'
+                : isDemo
+                  ? 'Simulate Demo WhatsApp Preview'
+                  : waConfig?.connectionStatus === 'CONNECTED'
+                    ? 'Launch WhatsApp Campaign'
+                    : `Create Direct WhatsApp Shoot (${waCustomers.length} Customers)`}
             </Button>
           </form>
+
+          {directQueue.length > 0 && (
+            <div className="p-4 rounded-2xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-2 text-xs">
+              <div className="font-black text-emerald-800 dark:text-emerald-300">
+                Direct WhatsApp Shoot Queue — Click Send for each customer
+              </div>
+              <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                {directQueue.map((item) => (
+                  <div key={item.id} className="p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold truncate">{item.name} (+{item.phone})</div>
+                      <div className="text-[11px] text-slate-500 truncate">{item.message}</div>
+                    </div>
+                    <a
+                      href={item.waMeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => markDirectSent(item)}
+                      className={`px-3 py-1.5 rounded-lg font-bold text-[11px] shrink-0 ${
+                        item.sent ? 'bg-slate-200 text-slate-700' : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                      }`}
+                    >
+                      {item.sent ? 'Sent ✓' : 'Send on WhatsApp'}
+                    </a>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </>
       )}
 

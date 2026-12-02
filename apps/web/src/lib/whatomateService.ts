@@ -18,6 +18,8 @@ export interface WhatomateCloudConfig {
   phoneNumberId: string;
   accessToken: string;
   wabaId?: string;
+  apiUrl?: string;
+  apiVersion?: string;
 }
 
 export interface WhatomateButton {
@@ -30,21 +32,32 @@ export interface WhatomateMessagePayload {
   recipient: string;
   recipientName?: string;
   message: string;
+  type?: 'text' | 'template';
+  templateName?: string;
+  languageCode?: string;
+  templateComponents?: any[];
   mediaUrl?: string | null;
   mediaType?: 'image' | 'video' | 'document' | null;
   buttons?: WhatomateButton[];
 }
 
 /**
- * 1. WHATOMATE CLOUD API DISPATCHER (Meta WhatsApp Business API)
+ * 1. WHATOMATE CLOUD API DISPATCHER (Meta WhatsApp Business API & Botmitra BSP)
  */
 export async function sendWhatomateCloudMessage(
   config: WhatomateCloudConfig,
   payload: WhatomateMessagePayload
 ): Promise<{ success: boolean; messageId?: string; error?: string }> {
   try {
-    const cleanPhone = payload.recipient.replace(/[^\d]/g, '');
-    const url = `https://graph.facebook.com/v20.0/${config.phoneNumberId}/messages`;
+    const rawDigits = String(payload.recipient || '').replace(/[^\d]/g, '');
+    const cleanPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
+    if (!cleanPhone || cleanPhone.length < 10) {
+      return { success: false, error: 'Invalid recipient phone number' };
+    }
+
+    const baseUrl = (config.apiUrl || process.env.META_API_URL || 'https://graph.facebook.com').replace(/\/+$/, '');
+    const version = (config.apiVersion || process.env.META_API_VERSION || 'v20.0').replace(/^\/+|\/+$/g, '');
+    const url = `${baseUrl}/${version}/${encodeURIComponent(config.phoneNumberId)}/messages`;
 
     let body: any = {
       messaging_product: 'whatsapp',
@@ -52,7 +65,17 @@ export async function sendWhatomateCloudMessage(
       to: cleanPhone,
     };
 
-    if (payload.mediaUrl) {
+    if (payload.type === 'template' || payload.templateName) {
+      const templateObj: any = {
+        name: payload.templateName,
+        language: { code: payload.languageCode || 'en' },
+      };
+      if (payload.templateComponents && payload.templateComponents.length > 0) {
+        templateObj.components = payload.templateComponents;
+      }
+      body.type = 'template';
+      body.template = templateObj;
+    } else if (payload.mediaUrl) {
       const type = payload.mediaType === 'video' ? 'video' : payload.mediaType === 'document' ? 'document' : 'image';
       body.type = type;
       body[type] = {
@@ -74,6 +97,7 @@ export async function sendWhatomateCloudMessage(
         Authorization: `Bearer ${config.accessToken}`,
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
     });
 
     const data = await res.json();
@@ -81,10 +105,45 @@ export async function sendWhatomateCloudMessage(
       return { success: true, messageId: data.messages[0].id };
     }
 
-    const err = data.error?.message || 'Meta Cloud API dispatch failed';
+    const err = data.error?.message || data.detail || 'Meta Cloud API dispatch failed';
     return { success: false, error: err };
   } catch (err: any) {
     return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Fetch approved message templates from Meta Cloud API or Botmitra BSP
+ */
+export async function fetchMetaMessageTemplates(
+  wabaId: string,
+  accessToken: string,
+  apiUrl?: string,
+  apiVersion?: string
+): Promise<{ success: boolean; templates: Array<{ name: string; status: string; language: string; category?: string }>; error?: string }> {
+  try {
+    const baseUrl = (apiUrl || process.env.META_API_URL || 'https://graph.facebook.com').replace(/\/+$/, '');
+    const version = (apiVersion || process.env.META_API_VERSION || 'v20.0').replace(/^\/+|\/+$/g, '');
+    const res = await fetch(`${baseUrl}/${version}/${encodeURIComponent(wabaId)}/message_templates?limit=50`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { success: false, templates: [], error: data?.error?.message || 'Failed to load templates' };
+    }
+    const list = Array.isArray(data?.data) ? data.data : [];
+    return {
+      success: true,
+      templates: list.map((t: any) => ({
+        name: String(t.name || ''),
+        status: String(t.status || 'UNKNOWN'),
+        language: String(t.language || 'en'),
+        category: t.category ? String(t.category) : undefined,
+      })),
+    };
+  } catch (err: any) {
+    return { success: false, templates: [], error: err.message };
   }
 }
 

@@ -2,11 +2,37 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { decryptSecret, encryptSecret, resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 import { EvolutionEngine } from '@/lib/evolutionApiService';
-import { sendWhatomateCloudMessage } from '@/lib/whatomateService';
+import { fetchMetaMessageTemplates, sendWhatomateCloudMessage } from '@/lib/whatomateService';
 import { getExpoRetailerActor } from '@/lib/expoListingAuth';
 import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
+
+function parseStoredGatewaySecret(encrypted: string | null | undefined): {
+  token: string;
+  apiUrl?: string;
+  apiVersion?: string;
+  openwaUrl?: string;
+  openwaApiKey?: string;
+} {
+  const raw = decryptSecret(encrypted);
+  if (!raw) return { token: '' };
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw);
+      return {
+        token: String(parsed.token || ''),
+        apiUrl: parsed.apiUrl ? String(parsed.apiUrl) : undefined,
+        apiVersion: parsed.apiVersion ? String(parsed.apiVersion) : undefined,
+        openwaUrl: parsed.openwaUrl ? String(parsed.openwaUrl) : undefined,
+        openwaApiKey: parsed.openwaApiKey ? String(parsed.openwaApiKey) : undefined,
+      };
+    } catch {
+      return { token: raw };
+    }
+  }
+  return { token: raw };
+}
 
 // GET /api/expo/retailer/whatsapp?listingId=...
 export async function GET(req: Request) {
@@ -105,7 +131,7 @@ export async function POST(req: Request) {
 
     const isDemo = Boolean(resolved.listing.isDemo || actor.isDemoActor);
 
-    if (isDemo && (action === 'SAVE_CLOUD_CONFIG' || action === 'CHECK_EVOLUTION_QR')) {
+    if (isDemo && (action === 'SAVE_CLOUD_CONFIG' || action === 'CHECK_EVOLUTION_QR' || action === 'CONNECT_OPENWA_GATEWAY')) {
       return NextResponse.json(
         {
           success: false,
@@ -121,15 +147,17 @@ export async function POST(req: Request) {
       const phoneNumberId = String(body.phoneNumberId || '').trim();
       const wabaId = String(body.wabaId || '').trim();
       const accessToken = String(body.accessToken || '').trim();
+      const apiUrl = String(body.apiUrl || process.env.META_API_URL || 'https://graph.facebook.com').trim().replace(/\/+$/, '');
+      const apiVersion = String(body.apiVersion || process.env.META_API_VERSION || 'v20.0').trim().replace(/^\/+|\/+$/g, '');
       if (!phoneNumberId || !wabaId || !accessToken) {
         return NextResponse.json({ success: false, error: 'Phone Number ID, WABA ID, and Access Token are required.' }, { status: 400 });
       }
 
-      // Live verification against Meta Graph API v20.0 (never fake verification)
+      // Live verification against Meta Graph API or Botmitra BSP (never fake verification)
       let displayPhone: string | null = null;
       try {
         const verifyRes = await fetch(
-          `https://graph.facebook.com/v20.0/${encodeURIComponent(phoneNumberId)}?fields=display_phone_number,verified_name`,
+          `${apiUrl}/${apiVersion}/${encodeURIComponent(phoneNumberId)}?fields=display_phone_number,verified_name`,
           {
             headers: { Authorization: `Bearer ${accessToken}` },
             signal: AbortSignal.timeout(8000),
@@ -140,16 +168,17 @@ export async function POST(req: Request) {
           return NextResponse.json(
             {
               success: false,
-              error: verifyData?.error?.message || 'Meta Cloud API rejected these credentials. Please check Token and Phone Number ID.',
+              error: verifyData?.error?.message || 'Cloud API rejected these credentials. Please check Token, Base URL, and Phone Number ID.',
             },
             { status: 400 }
           );
         }
         displayPhone = verifyData.display_phone_number || verifyData.verified_name || null;
       } catch (err: any) {
-        return NextResponse.json({ success: false, error: err?.message || 'Unable to reach Meta Graph API.' }, { status: 502 });
+        return NextResponse.json({ success: false, error: err?.message || 'Unable to reach Meta / BSP Cloud API.' }, { status: 502 });
       }
 
+      const secretPayload = JSON.stringify({ token: accessToken, apiUrl, apiVersion });
       const saved = await prisma.retailerWhatsappConfig.upsert({
         where: { listingId: resolved.listing.id },
         create: {
@@ -158,7 +187,7 @@ export async function POST(req: Request) {
           mode: 'CLOUD_API',
           phoneNumberId,
           wabaId,
-          accessTokenEncrypted: encryptSecret(accessToken),
+          accessTokenEncrypted: encryptSecret(secretPayload),
           displayPhone,
           connectionStatus: 'CONNECTED',
           lastVerifiedAt: new Date(),
@@ -167,7 +196,7 @@ export async function POST(req: Request) {
           mode: 'CLOUD_API',
           phoneNumberId,
           wabaId,
-          accessTokenEncrypted: encryptSecret(accessToken),
+          accessTokenEncrypted: encryptSecret(secretPayload),
           displayPhone,
           connectionStatus: 'CONNECTED',
           lastVerifiedAt: new Date(),
@@ -226,10 +255,92 @@ export async function POST(req: Request) {
       });
     }
 
-    if (action === 'SEND_CAMPAIGN' || action === 'SEND_TEMPLATE_CAMPAIGN' || action === 'SIMULATE_DEMO_CAMPAIGN') {
+    if (action === 'CONNECT_OPENWA_GATEWAY') {
+      const openwaUrl = String(body.openwaUrl || process.env.OPENWA_URL || '').trim().replace(/\/+$/, '');
+      const openwaApiKey = String(body.openwaApiKey || process.env.OPENWA_API_KEY || '').trim();
+      if (!openwaUrl) {
+        return NextResponse.json({ success: false, error: 'OpenWA Gateway URL is required (e.g. https://your-openwa-server.com).' }, { status: 400 });
+      }
+
+      try {
+        const healthRes = await fetch(`${openwaUrl}/api/v1/sessions`, {
+          headers: openwaApiKey ? { 'x-api-key': openwaApiKey, Authorization: `Bearer ${openwaApiKey}` } : {},
+          signal: AbortSignal.timeout(6000),
+        }).catch(() => fetch(`${openwaUrl}/health`, { signal: AbortSignal.timeout(6000) }));
+
+        if (!healthRes.ok && healthRes.status !== 401) {
+          return NextResponse.json({ success: false, error: `OpenWA gateway returned HTTP ${healthRes.status}.` }, { status: 502 });
+        }
+      } catch (err: any) {
+        return NextResponse.json({ success: false, error: err?.message || 'Unable to reach OpenWA Gateway server.' }, { status: 502 });
+      }
+
+      const secretPayload = JSON.stringify({ openwaUrl, openwaApiKey });
+      await prisma.retailerWhatsappConfig.upsert({
+        where: { listingId: resolved.listing.id },
+        create: {
+          listingId: resolved.listing.id,
+          ownerUserId: userId,
+          mode: 'OPENWA_GATEWAY',
+          displayPhone: openwaUrl,
+          accessTokenEncrypted: encryptSecret(secretPayload),
+          connectionStatus: 'CONNECTED',
+          lastVerifiedAt: new Date(),
+        },
+        update: {
+          mode: 'OPENWA_GATEWAY',
+          displayPhone: openwaUrl,
+          accessTokenEncrypted: encryptSecret(secretPayload),
+          connectionStatus: 'CONNECTED',
+          lastVerifiedAt: new Date(),
+        },
+      });
+
+      return NextResponse.json({ success: true, status: 'CONNECTED', mode: 'OPENWA_GATEWAY' });
+    }
+
+    if (action === 'FETCH_META_TEMPLATES') {
+      const config = await prisma.retailerWhatsappConfig.findUnique({ where: { listingId: resolved.listing.id } });
+      const parsed = parseStoredGatewaySecret(config?.accessTokenEncrypted);
+      const wabaId = String(body.wabaId || config?.wabaId || process.env.META_WABA_ID || '').trim();
+      const token = String(body.accessToken || parsed.token || process.env.META_ACCESS_TOKEN || '').trim();
+      if (!wabaId || !token) {
+        return NextResponse.json({ success: false, error: 'Connect Meta Cloud API (WABA ID + Token) first to load approved templates.' }, { status: 400 });
+      }
+      const tplRes = await fetchMetaMessageTemplates(wabaId, token, parsed.apiUrl, parsed.apiVersion);
+      return NextResponse.json(tplRes, { status: tplRes.success ? 200 : 400 });
+    }
+
+    if (action === 'MARK_DIRECT_SENT') {
+      const msgId = String(body.messageId || '');
+      const shootId = String(body.shootId || '');
+      if (!msgId || !shootId) {
+        return NextResponse.json({ success: false, error: 'messageId and shootId are required' }, { status: 400 });
+      }
+      const msg = await prisma.whatsAppShootMessage.findUnique({ where: { id: msgId }, select: { id: true, status: true, shootId: true } });
+      if (!msg || msg.shootId !== shootId) {
+        return NextResponse.json({ success: false, error: 'Message not found' }, { status: 404 });
+      }
+      if (msg.status !== 'SENT') {
+        await prisma.$transaction([
+          prisma.whatsAppShootMessage.update({
+            where: { id: msgId },
+            data: { status: 'SENT', sentAt: new Date() },
+          }),
+          prisma.whatsAppShoot.update({
+            where: { id: shootId },
+            data: { sentCount: { increment: 1 }, pendingCount: { decrement: 1 }, status: 'COMPLETED' },
+          }),
+        ]);
+      }
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === 'SEND_CAMPAIGN' || action === 'SEND_TEMPLATE_CAMPAIGN' || action === 'SIMULATE_DEMO_CAMPAIGN' || action === 'SEND_DIRECT_CAMPAIGN') {
       const title = String(body.title || 'WhatsApp Offer').trim();
       const messageText = String(body.message || '').trim();
       const templateName = body.templateName ? String(body.templateName).trim() : '';
+      const languageCode = body.languageCode ? String(body.languageCode).trim() : 'en';
       const customerIds = Array.isArray(body.customerIds) ? body.customerIds.map(String) : [];
 
       if (!messageText && !templateName) {
@@ -282,18 +393,66 @@ export async function POST(req: Request) {
       const config = await prisma.retailerWhatsappConfig.findUnique({
         where: { listingId: resolved.listing.id },
       });
-      if (!config || config.connectionStatus !== 'CONNECTED') {
-        return NextResponse.json(
-          { success: false, error: 'Connect and verify your WhatsApp gateway first before sending campaigns.' },
-          { status: 400 }
-        );
-      }
 
       if (resolved.usage.whatsappMessagesThisMonth + customers.length > resolved.entitlements.monthlyWhatsappLimit) {
         return NextResponse.json(
           { success: false, error: `Monthly WhatsApp quota (${resolved.entitlements.monthlyWhatsappLimit}) exceeded.` },
           { status: 429 }
         );
+      }
+
+      // Direct WhatsApp Shoot Queue (No Cloud API / OpenWA server required — generates wa.me links per customer)
+      if (action === 'SEND_DIRECT_CAMPAIGN' || !config || config.connectionStatus !== 'CONNECTED') {
+        const directShoot = await prisma.whatsAppShoot.create({
+          data: {
+            userId,
+            title: `[Direct Shoot] ${title}`,
+            templateMessage: messageText || `[Template: ${templateName}]`,
+            totalMessages: customers.length,
+            sentCount: 0,
+            failedCount: 0,
+            pendingCount: customers.length,
+            status: 'DIRECT_QUEUE',
+            startedAt: new Date(),
+          },
+        });
+
+        const directQueue = [];
+        for (let idx = 0; idx < customers.length; idx++) {
+          const cust = customers[idx];
+          const rawPhone = String(cust.phone || '').replace(/[^0-9]/g, '');
+          const cleanPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+          const personalized = (messageText || `Hello {{name}}, check out ${resolved.listing.brandName}!`).replace(
+            /\{\{name\}\}/gi,
+            cust.name || 'Customer'
+          );
+          const createdMsg = await prisma.whatsAppShootMessage.create({
+            data: {
+              shootId: directShoot.id,
+              messageNumber: idx + 1,
+              recipient: cleanPhone || cust.phone || '',
+              recipientName: cust.name,
+              message: personalized,
+              status: 'PENDING',
+            },
+          });
+          directQueue.push({
+            id: createdMsg.id,
+            shootId: directShoot.id,
+            name: cust.name || 'Customer',
+            phone: cleanPhone,
+            message: personalized,
+            waMeUrl: `https://wa.me/${cleanPhone}?text=${encodeURIComponent(personalized)}`,
+          });
+        }
+
+        return NextResponse.json({
+          success: true,
+          directMode: true,
+          shoot: directShoot,
+          directQueue,
+          message: `Direct WhatsApp Shoot queue ready for ${directQueue.length} customer(s). Click Send to open WhatsApp with pre-filled message.`,
+        });
       }
 
       const shoot = await prisma.whatsAppShoot.create({
@@ -310,7 +469,7 @@ export async function POST(req: Request) {
 
       let sentCount = 0;
       let failedCount = 0;
-      const accessToken = config.mode === 'CLOUD_API' ? decryptSecret(config.accessTokenEncrypted) : '';
+      const gatewaySecret = parseStoredGatewaySecret(config.accessTokenEncrypted);
       const instanceName = `tolee_retailer_${resolved.listing.id.slice(-8)}`;
 
       for (let idx = 0; idx < customers.length; idx++) {
@@ -329,21 +488,53 @@ export async function POST(req: Request) {
         if (!cleanPhone || cleanPhone.length < 10) {
           errText = 'Invalid phone number';
         } else if (config.mode === 'CLOUD_API') {
-          if (!config.phoneNumberId || !accessToken) {
+          if (!config.phoneNumberId || !gatewaySecret.token) {
             errText = 'Missing Cloud API credentials';
           } else {
             const res = await sendWhatomateCloudMessage(
-              { phoneNumberId: config.phoneNumberId, accessToken },
               {
-                to: cleanPhone,
+                phoneNumberId: config.phoneNumberId,
+                accessToken: gatewaySecret.token,
+                apiUrl: gatewaySecret.apiUrl,
+                apiVersion: gatewaySecret.apiVersion,
+              },
+              {
+                recipient: cleanPhone,
+                recipientName: cust.name || undefined,
+                message: personalized,
                 type: templateName ? 'template' : 'text',
                 templateName: templateName || undefined,
-                text: personalized,
+                languageCode,
               }
             );
             delivered = res.success;
             msgId = res.messageId || null;
             errText = res.error || null;
+          }
+        } else if (config.mode === 'OPENWA_GATEWAY') {
+          const gwUrl = (gatewaySecret.openwaUrl || process.env.OPENWA_URL || '').replace(/\/+$/, '');
+          if (!gwUrl) {
+            errText = 'OpenWA Gateway URL not configured';
+          } else {
+            try {
+              const owRes = await fetch(`${gwUrl}/api/v1/messages/send`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(gatewaySecret.openwaApiKey
+                    ? { 'x-api-key': gatewaySecret.openwaApiKey, Authorization: `Bearer ${gatewaySecret.openwaApiKey}` }
+                    : {}),
+                },
+                body: JSON.stringify({ to: cleanPhone, body: personalized }),
+                signal: AbortSignal.timeout(12000),
+              });
+              const owData = await owRes.json().catch(() => ({}));
+              delivered = owRes.ok;
+              msgId = owData?.id || owData?.messageId || null;
+              if (!delivered) errText = owData?.error || `OpenWA HTTP ${owRes.status}`;
+            } catch (e: any) {
+              errText = e?.message || 'OpenWA request failed';
+            }
           }
         } else {
           const evoRes = await EvolutionEngine.sendMessage(instanceName, cleanPhone, personalized);
