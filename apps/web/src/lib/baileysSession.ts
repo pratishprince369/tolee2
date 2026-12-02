@@ -8,6 +8,7 @@ import makeWASocket, {
 import QRCode from 'qrcode';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 
 interface UserSessionState {
   socket: WASocket | null;
@@ -20,7 +21,7 @@ interface UserSessionState {
 // In-Memory Global Session Registry
 const sessions: Map<string, UserSessionState> = new Map();
 
-const SESSIONS_DIR = path.join(process.cwd(), '.whatsapp_sessions');
+const SESSIONS_DIR = path.join(os.tmpdir(), '.whatsapp_sessions');
 
 if (!fs.existsSync(SESSIONS_DIR)) {
   try {

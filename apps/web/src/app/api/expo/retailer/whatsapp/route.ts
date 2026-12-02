@@ -80,12 +80,13 @@ export async function GET(req: Request) {
         orderBy: { createdAt: 'desc' },
         take: 500,
       }),
-      prisma.expoLead.findMany({
+      prisma.expoEnquiry.findMany({
         where: {
           listingId: resolved.listing.id,
-          phone: { not: '' },
+          ownerUserId: userId,
+          mobileNumber: { not: '' },
         },
-        select: { id: true, name: true, phone: true },
+        select: { id: true, customerName: true, mobileNumber: true },
         orderBy: { createdAt: 'desc' },
         take: 250,
       }),
@@ -106,13 +107,13 @@ export async function GET(req: Request) {
       });
     }
     for (const l of rawLeads) {
-      const digits = String(l.phone || '').replace(/\D/g, '').slice(-10);
+      const digits = String(l.mobileNumber || '').replace(/\D/g, '').slice(-10);
       if (digits.length < 10 || seenPhones.has(digits)) continue;
       seenPhones.add(digits);
       optedInCustomers.push({
         id: `lead:${l.id}`,
-        name: l.name || 'Enquiry Lead',
-        phone: l.phone || '',
+        name: l.customerName || 'Enquiry Lead',
+        phone: l.mobileNumber || '',
         source: 'ENQUIRY_LEAD',
         whatsappOptIn: true,
       });
@@ -275,8 +276,8 @@ export async function POST(req: Request) {
           // Fallback to in-process Baileys QR session when Evolution Go external server is not configured
           gateway = 'baileys-direct';
           let sessionState = await getOrCreateWhatsAppSession(instanceName);
-          if (!sessionState.qrCodeDataUrl && sessionState.status !== 'CONNECTED') {
-            await new Promise((r) => setTimeout(r, 1500));
+          for (let attempt = 0; attempt < 8 && !sessionState.qrCodeDataUrl && sessionState.status !== 'CONNECTED'; attempt++) {
+            await new Promise((r) => setTimeout(r, 500));
             sessionState = await getOrCreateWhatsAppSession(instanceName);
           }
           if (sessionState.status === 'CONNECTED') {
@@ -433,22 +434,29 @@ export async function POST(req: Request) {
           select: { id: true, name: true, phone: true },
           take: 200,
         }),
-        prisma.expoLead.findMany({
+        prisma.expoEnquiry.findMany({
           where: {
             listingId: resolved.listing.id,
-            phone: { not: '' },
+            ownerUserId: userId,
+            mobileNumber: { not: '' },
             ...(customerIds.length > 0 ? { id: { in: leadIds.length > 0 ? leadIds : ['__none__'] } } : {}),
           },
-          select: { id: true, name: true, phone: true },
+          select: { id: true, customerName: true, mobileNumber: true },
           take: 150,
         }),
       ]);
 
       const recipientMap = new Map<string, { id: string; name: string; phone: string }>();
-      for (const c of [...dbCustomers, ...dbLeads]) {
+      for (const c of dbCustomers) {
         const digits = String(c.phone || '').replace(/\D/g, '').slice(-10);
         if (digits.length >= 10 && !recipientMap.has(digits)) {
           recipientMap.set(digits, { id: c.id, name: c.name || 'Customer', phone: c.phone || '' });
+        }
+      }
+      for (const l of dbLeads) {
+        const digits = String(l.mobileNumber || '').replace(/\D/g, '').slice(-10);
+        if (digits.length >= 10 && !recipientMap.has(digits)) {
+          recipientMap.set(digits, { id: l.id, name: l.customerName || 'Enquiry Lead', phone: l.mobileNumber || '' });
         }
       }
       if (rawExtra) {
