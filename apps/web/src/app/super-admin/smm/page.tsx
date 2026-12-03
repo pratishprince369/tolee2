@@ -284,12 +284,32 @@ export default function SuperAdminSmmPage() {
         )}
       </div>
 
-      {/* CSV Fallback Import */}
+      {/* CSV File Upload + Paste Fallback */}
       <div style={{ padding: 18, borderRadius: 14, background: '#18181b', border: '1px solid #27272a' }}>
-        <h2 style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>CSV Price List Import (Fallback)</h2>
+        <h2 style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>CSV Price List Import (File Upload or Paste)</h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              const text = await file.text();
+              setCsvText(text);
+            }}
+            style={{ fontSize: 12, color: '#e4e4e7' }}
+          />
+          <button
+            onClick={importCsv}
+            disabled={busy || !csvText.trim()}
+            style={{ padding: '8px 14px', borderRadius: 8, background: '#16a34a', color: '#fff', fontWeight: 700, border: 'none', cursor: 'pointer', fontSize: 12 }}
+          >
+            {busy ? 'Importing...' : 'Upload CSV file'}
+          </button>
+        </div>
         <textarea
           rows={3}
-          placeholder="Paste MSP Reseller Kit CSV rows here..."
+          placeholder="Or paste MSP Reseller Kit CSV rows here..."
           value={csvText}
           onChange={(e) => setCsvText(e.target.value)}
           style={{ width: '100%', padding: 10, borderRadius: 8, background: '#09090b', border: '1px solid #3f3f46', color: '#fff', fontSize: 12, marginBottom: 8 }}

@@ -208,23 +208,26 @@ export function parseMspCsvServices(csvText: string): MspServiceRaw[] {
   };
 
   const headers = splitRow(lines[0]).map((h) => h.toLowerCase());
-  const idxOf = (...names: string[]) => headers.findIndex((h) => names.some((n) => h.includes(n)));
-  const idIdx = idxOf('id', 'service');
-  const nameIdx = idxOf('name');
+  const idxOf = (...names: string[]) => headers.findIndex((h) => names.some((n) => h === n || h.includes(n)));
+  const idIdx = headers.findIndex((h) => h === 'id' || h === 'service_id' || h === 'service id');
+  const resolvedIdIdx = idIdx >= 0 ? idIdx : idxOf('id', 'service');
+  const nameIdx = headers.findIndex(
+    (h, idx) => idx !== resolvedIdIdx && (h === 'service' || h === 'name' || h.includes('service name'))
+  );
   const catIdx = idxOf('category');
   const rateIdx = idxOf('rate', 'price');
   const minIdx = idxOf('min');
   const maxIdx = idxOf('max');
 
-  if (idIdx < 0 || nameIdx < 0 || rateIdx < 0) return [];
+  if (resolvedIdIdx < 0 || nameIdx < 0 || rateIdx < 0) return [];
 
-  const out: MspServiceRaw[] = [];
+  const deduped = new Map<number, MspServiceRaw>();
   for (let i = 1; i < lines.length; i++) {
     const cols = splitRow(lines[i]);
-    const service = Number(cols[idIdx]);
+    const service = Number(cols[resolvedIdIdx]);
     const rate = Number(String(cols[rateIdx] || '0').replace(/[^\d.]/g, ''));
     if (!Number.isFinite(service) || service <= 0 || !cols[nameIdx]) continue;
-    out.push({
+    deduped.set(service, {
       service,
       name: cols[nameIdx],
       category: cols[catIdx] || 'General',
@@ -235,5 +238,5 @@ export function parseMspCsvServices(csvText: string): MspServiceRaw[] {
       cancel: false,
     });
   }
-  return out;
+  return Array.from(deduped.values());
 }
