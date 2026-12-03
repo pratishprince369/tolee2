@@ -312,10 +312,19 @@ export default function SmmPanelClient() {
           )}
         </div>
 
-        {syncWarning && (
+        {syncWarning && services.length > 0 && (
           <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-700/50 text-amber-200 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>Showing last synced services ({syncWarning}).</span>
+          </div>
+        )}
+        {services.length === 0 && !loading && (
+          <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-700/50 text-amber-200 text-xs flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>
+              No services synced yet — click <strong>Refresh Prices</strong>.
+              {syncWarning ? ` (${syncWarning})` : ''}
+            </span>
           </div>
         )}
 

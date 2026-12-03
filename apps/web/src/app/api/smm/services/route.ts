@@ -70,6 +70,9 @@ export async function GET(req: Request) {
     });
   } catch (err: any) {
     console.error('[GET /api/smm/services]:', err);
-    return NextResponse.json({ success: false, error: err?.message || 'Failed to load services' }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: 'Unable to load SMM services right now. Please try again.' },
+      { status: 500 }
+    );
   }
 }
