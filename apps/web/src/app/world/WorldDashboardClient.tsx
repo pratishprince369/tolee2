@@ -146,6 +146,8 @@ export default function WorldDashboardClient() {
                       <div className="w-12 h-12 rounded-xl bg-[#0e1b30] border border-cyan-800/40 flex items-center justify-center text-cyan-400 group-hover:scale-105 transition-transform shadow-inner">
                         {tool.icon === 'BookOpen' || tool.slug === 'book' ? (
                           <BookOpen className="w-6 h-6 text-amber-400" />
+                        ) : tool.icon === 'Zap' || tool.slug === 'smm-panel' ? (
+                          <Zap className="w-6 h-6 text-emerald-400" />
                         ) : tool.icon === 'FileText' ? (
                           <FileText className="w-6 h-6 text-cyan-400" />
                         ) : (

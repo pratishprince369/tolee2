@@ -16,6 +16,7 @@ const navItems = [
   { href: '/super-admin/shoots', label: 'Tolee Shoots', icon: '🚀' },
   { href: '/super-admin/ads', label: 'Ads & Campaigns', icon: '📣' },
   { href: '/super-admin/credit', label: 'Tolee Credit & Revenue', icon: '💰' },
+  { href: '/super-admin/smm', label: 'SMM Panel & Margins', icon: '📈' },
   { href: '/super-admin/security', label: 'Security & Logs', icon: '🛡️' },
   { href: '/super-admin/search', label: 'Search Analytics', icon: '🔍' },
   { href: '/super-admin/seo-health', label: 'SEO & Sitemap.xml', icon: '🌐' },

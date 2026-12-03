@@ -4043,3 +4043,58 @@ model CreatorPublishJob {
   @@index([status, scheduledFor])
   @@index([contentHash])
 }
+
+model SmmService {
+  id             String   @id @default(cuid())
+  mspServiceId   Int      @unique
+  name           String
+  category       String
+  type           String   @default("Default")
+  mspRatePer1000 Float
+  min            Int
+  max            Int
+  refill         Boolean  @default(false)
+  cancel         Boolean  @default(false)
+  description    String?
+  speed          String?
+  isActive       Boolean  @default(true)
+  lastSyncedAt   DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([category, isActive])
+}
+
+model SmmMarginConfig {
+  id              String   @id @default(cuid())
+  defaultPercent  Float    @default(30.0)
+  categoryMargins Json?
+  serviceMargins  Json?
+  updatedAt       DateTime @updatedAt
+}
+
+model SmmOrder {
+  id               String   @id @default(cuid())
+  userId           String
+  mspOrderId       Int?
+  mspServiceId     Int
+  serviceName      String
+  category         String
+  link             String
+  quantity         Int
+  mspCost          Float
+  toleePrice       Float
+  marginAmount     Float
+  marginPercent    Float
+  status           String   @default("Pending")
+  startCount       Int?
+  remains          Int?
+  refillAllowed    Boolean  @default(false)
+  lastRefillId     String?
+  lastRefillStatus String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([status])
+}

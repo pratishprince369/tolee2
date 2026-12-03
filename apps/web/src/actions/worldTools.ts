@@ -54,6 +54,20 @@ const DEFAULT_TOOLS: Omit<WorldToolItem, 'id'>[] = [
     freeTrialDays: null,
     order: 1,
   },
+  {
+    name: 'Tolee SMM Panel',
+    slug: 'smm-panel',
+    description: 'Grow Instagram, YouTube, Facebook & TikTok — followers, likes, views and more, at the best price.',
+    routeUrl: '/world/smm-panel',
+    icon: 'Zap',
+    category: 'Social Media / Creator Tools',
+    badge: 'NEW',
+    isVisible: true,
+    accessType: 'FREE',
+    priceMonthly: 0,
+    freeTrialDays: null,
+    order: 2,
+  },
 ];
 
 /**
