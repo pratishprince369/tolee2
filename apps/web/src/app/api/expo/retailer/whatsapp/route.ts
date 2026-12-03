@@ -649,6 +649,12 @@ export async function POST(req: Request) {
         sampleName,
         count: 3,
       });
+      if (!preview.aiAvailable || preview.samples.length === 0) {
+        return NextResponse.json(
+          { success: false, error: preview.error || 'AI preview failed: no variations returned.' },
+          { status: 502 }
+        );
+      }
       return NextResponse.json({ success: true, ...preview });
     }
 

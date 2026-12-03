@@ -44,6 +44,7 @@ export function RetailerCustomersAndShootsTab({
   const [aiRewriteEnabled, setAiRewriteEnabled] = useState(true);
   const [aiSamples, setAiSamples] = useState<string[]>([]);
   const [aiSamplesBusy, setAiSamplesBusy] = useState(false);
+  const [aiSamplesError, setAiSamplesError] = useState<string | null>(null);
   const [shootProgress, setShootProgress] = useState<{
     current: number;
     total: number;
@@ -421,6 +422,7 @@ export function RetailerCustomersAndShootsTab({
   const fetchAiSamples = async () => {
     if (!waCampaignForm.message.trim()) return;
     setAiSamplesBusy(true);
+    setAiSamplesError(null);
     setWaError(null);
     try {
       const res = await fetch('/api/expo/retailer/whatsapp', {
@@ -434,13 +436,16 @@ export function RetailerCustomersAndShootsTab({
         }),
       });
       const data = await res.json().catch(() => null);
-      if (res.ok && data?.success) {
-        setAiSamples(Array.isArray(data.samples) ? data.samples : []);
+      const samples = Array.isArray(data?.samples) ? data.samples : [];
+      if (res.ok && data?.success && samples.length > 0) {
+        setAiSamples(samples);
       } else {
-        setWaError(data?.error || 'Could not generate AI preview samples.');
+        setAiSamples([]);
+        setAiSamplesError(`AI preview failed: ${data?.error || `No variations returned (HTTP ${res.status})`}`);
       }
-    } catch {
-      setWaError('Network error while generating AI preview samples.');
+    } catch (err: any) {
+      setAiSamples([]);
+      setAiSamplesError(`AI preview failed: ${err?.message || 'Network error while generating samples.'}`);
     } finally {
       setAiSamplesBusy(false);
     }
@@ -831,6 +836,11 @@ export function RetailerCustomersAndShootsTab({
                 <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
                   ⚠ Same message to all numbers increases block risk.
                 </p>
+              )}
+              {aiRewriteEnabled && aiSamplesError && (
+                <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">
+                  {aiSamplesError}
+                </div>
               )}
               {aiRewriteEnabled && aiSamples.length > 0 && (
                 <div className="space-y-1.5 pt-1 border-t border-slate-100 dark:border-zinc-800">

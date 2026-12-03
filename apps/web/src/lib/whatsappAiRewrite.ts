@@ -21,7 +21,7 @@ type ProviderTarget = {
 
 function getProviderTargets(): ProviderTarget[] {
   const targets: ProviderTarget[] = [];
-  const nvidiaModels = ['meta/llama-3.1-8b-instruct', 'meta/llama-3.1-70b-instruct'];
+  const nvidiaModels = ['nvidia/nemotron-3.5-bolt-e4b', 'nvidia/nemotron-3.5-lightning-30b-a3b'];
 
   for (const model of nvidiaModels) {
     for (const apiKey of NVIDIA_KEYS) {
@@ -78,8 +78,16 @@ function cleanModelOutput(raw: string): string {
     .trim();
 }
 
-async function callRewriteAI(systemPrompt: string, userPrompt: string, temperature: number): Promise<string | null> {
+async function callRewriteAI(
+  systemPrompt: string,
+  userPrompt: string,
+  temperature: number
+): Promise<{ text: string | null; error?: string }> {
   const targets = getProviderTargets();
+  if (targets.length === 0) {
+    return { text: null, error: 'No AI API keys configured on server (NVIDIA_API_KEY missing).' };
+  }
+  let lastError = 'All AI providers failed.';
   for (const target of targets) {
     try {
       const res = await fetch(target.url, {
@@ -95,21 +103,27 @@ async function callRewriteAI(systemPrompt: string, userPrompt: string, temperatu
             { role: 'user', content: userPrompt },
           ],
           temperature,
-          max_tokens: 600,
+          max_tokens: 800,
         }),
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(8000),
       });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        lastError = `${target.model} HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 120)}` : ''}`;
+        continue;
+      }
       const data = await res.json().catch(() => null);
       const content = data?.choices?.[0]?.message?.content;
       if (typeof content === 'string' && content.trim()) {
-        return cleanModelOutput(content);
+        return { text: cleanModelOutput(content) };
       }
-    } catch {
+      lastError = `${target.model} returned empty content`;
+    } catch (e: any) {
+      lastError = e?.message || 'AI request timed out';
       continue;
     }
   }
-  return null;
+  return { text: null, error: lastError };
 }
 
 export async function rewriteWhatsAppTemplate(params: {
@@ -117,7 +131,7 @@ export async function rewriteWhatsAppTemplate(params: {
   shopName?: string;
   avoidVariants?: string[];
   variationSeed?: number;
-}): Promise<{ text: string; mode: 'ai-rewritten' | 'fallback' }> {
+}): Promise<{ text: string; mode: 'ai-rewritten' | 'fallback'; error?: string }> {
   const template = params.template.trim();
   if (!template) return { text: template, mode: 'fallback' };
 
@@ -141,16 +155,25 @@ ${recentAvoid.length > 0 ? `\nAlready sent versions (do NOT repeat these exact w
 
 Write variation #${(params.variationSeed ?? 1) + 1} with fresh wording now:`;
 
+  let lastError: string | undefined;
   for (const temp of [0.85, 0.98]) {
-    const candidate = await callRewriteAI(systemPrompt, userPrompt, temp);
-    if (!candidate) continue;
-    if (hasNameTag && !/\{\{name\}\}/i.test(candidate)) continue;
+    const aiRes = await callRewriteAI(systemPrompt, userPrompt, temp);
+    if (!aiRes.text) {
+      lastError = aiRes.error;
+      continue;
+    }
+    const candidate = aiRes.text;
+    if (hasNameTag && !/\{\{name\}\}/i.test(candidate)) {
+      lastError = 'AI dropped {{name}} placeholder';
+      continue;
+    }
     if (!avoidSet.has(normalizeForCompare(candidate))) {
       return { text: candidate, mode: 'ai-rewritten' };
     }
+    lastError = 'AI returned duplicate wording';
   }
 
-  return { text: template, mode: 'fallback' };
+  return { text: template, mode: 'fallback', error: lastError };
 }
 
 export async function generateRewriteSamples(params: {
@@ -158,11 +181,12 @@ export async function generateRewriteSamples(params: {
   shopName?: string;
   sampleName?: string;
   count?: number;
-}): Promise<{ samples: string[]; aiAvailable: boolean }> {
+}): Promise<{ samples: string[]; aiAvailable: boolean; error?: string }> {
   const count = Math.min(Math.max(params.count || 3, 1), 3);
   const samples: string[] = [];
   const avoid: string[] = [];
   let aiHits = 0;
+  let lastError: string | undefined;
 
   for (let i = 0; i < count; i++) {
     const res = await rewriteWhatsAppTemplate({
@@ -175,8 +199,14 @@ export async function generateRewriteSamples(params: {
       aiHits++;
       avoid.push(res.text);
       samples.push(res.text.replace(/\{\{name\}\}/gi, params.sampleName || 'Aarav'));
+    } else if (res.error) {
+      lastError = res.error;
     }
   }
 
-  return { samples, aiAvailable: aiHits > 0 };
+  return {
+    samples,
+    aiAvailable: aiHits > 0,
+    error: aiHits === 0 ? lastError || 'AI could not generate rewritten variations.' : undefined,
+  };
 }
