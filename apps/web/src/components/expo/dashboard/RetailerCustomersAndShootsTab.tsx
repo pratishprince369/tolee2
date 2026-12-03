@@ -41,6 +41,15 @@ export function RetailerCustomersAndShootsTab({
   const [waBusy, setWaBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [waError, setWaError] = useState<string | null>(null);
+  const [aiRewriteEnabled, setAiRewriteEnabled] = useState(true);
+  const [aiSamples, setAiSamples] = useState<string[]>([]);
+  const [aiSamplesBusy, setAiSamplesBusy] = useState(false);
+  const [shootProgress, setShootProgress] = useState<{
+    current: number;
+    total: number;
+    nextDelaySec: number | null;
+    items: Array<{ recipient: string; name: string; status: 'SENT' | 'FAILED'; mode: string; error?: string | null }>;
+  } | null>(null);
 
   const loadCustomers = async () => {
     const params = new URLSearchParams({ listingId: listing.id, source: sourceFilter });
@@ -409,17 +418,166 @@ export function RetailerCustomersAndShootsTab({
     return () => clearInterval(timer);
   }, [section, evoQr, waConfig?.connectionStatus]);
 
+  const fetchAiSamples = async () => {
+    if (!waCampaignForm.message.trim()) return;
+    setAiSamplesBusy(true);
+    setWaError(null);
+    try {
+      const res = await fetch('/api/expo/retailer/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'PREVIEW_REWRITES',
+          listingId: listing.id,
+          message: waCampaignForm.message,
+          sampleName: waCustomers[0]?.name || 'Aarav',
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        setAiSamples(Array.isArray(data.samples) ? data.samples : []);
+      } else {
+        setWaError(data?.error || 'Could not generate AI preview samples.');
+      }
+    } catch {
+      setWaError('Network error while generating AI preview samples.');
+    } finally {
+      setAiSamplesBusy(false);
+    }
+  };
+
   const sendWhatsappCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     setWaBusy(true);
     setStatusMsg(null);
+    setWaError(null);
     try {
       const isConnected = waConfig?.connectionStatus === 'CONNECTED';
-      const action = isDemo
-        ? 'SIMULATE_DEMO_CAMPAIGN'
-        : isConnected
-          ? 'SEND_CAMPAIGN'
-          : 'SEND_DIRECT_CAMPAIGN';
+      if (!isDemo && isConnected) {
+        const initRes = await fetch('/api/expo/retailer/whatsapp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'INIT_CAMPAIGN',
+            listingId: listing.id,
+            title: waCampaignForm.title,
+            message: waCampaignForm.message,
+            extraNumbers: waCampaignForm.extraNumbers,
+            customerIds: waCampaignForm.selectedIds,
+          }),
+        });
+        const initData = await initRes.json().catch(() => null);
+        if (!initRes.ok || !initData?.success) {
+          setWaError(initData?.error || 'Failed to start campaign.');
+          return;
+        }
+
+        const recipients: Array<{ id: string; recipient: string; recipientName: string | null }> = initData.recipients || [];
+        const usedVariants: string[] = [];
+        let sentCount = 0;
+        let failedCount = 0;
+        let stoppedError: string | null = null;
+
+        setShootProgress({ current: 0, total: recipients.length, nextDelaySec: null, items: [] });
+
+        for (let idx = 0; idx < recipients.length; idx++) {
+          const item = recipients[idx];
+          const hasNext = idx < recipients.length - 1;
+          const baseDelay = 8 + Math.floor(Math.random() * 13); // 8-20s
+          const batchPause = (idx + 1) % 10 === 0 ? 15 : 0;
+          const nextDelaySec = hasNext ? baseDelay + batchPause : 0;
+
+          setShootProgress((prev) =>
+            prev ? { ...prev, current: idx + 1, nextDelaySec: null } : prev
+          );
+
+          const stepRes = await fetch('/api/expo/retailer/whatsapp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'SEND_CAMPAIGN_STEP',
+              listingId: listing.id,
+              shootId: initData.shootId,
+              messageId: item.id,
+              aiRewrite: aiRewriteEnabled,
+              usedVariants,
+              delaySec: nextDelaySec,
+              variationSeed: idx,
+            }),
+          });
+          const stepData = await stepRes.json().catch(() => null);
+
+          if (!stepRes.ok || !stepData?.success) {
+            failedCount++;
+            const errTxt = stepData?.error || `HTTP ${stepRes.status}`;
+            setShootProgress((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    items: [...prev.items, { recipient: item.recipient, name: item.recipientName || 'Customer', status: 'FAILED', mode: 'original', error: errTxt }],
+                  }
+                : prev
+            );
+            continue;
+          }
+
+          if (stepData.variantText && stepData.rewriteMode === 'ai-rewritten') {
+            usedVariants.push(stepData.variantText);
+          }
+          if (stepData.delivered) sentCount++;
+          else failedCount++;
+
+          setShootProgress((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  items: [
+                    ...prev.items,
+                    {
+                      recipient: item.recipient,
+                      name: item.recipientName || 'Customer',
+                      status: stepData.delivered ? 'SENT' : 'FAILED',
+                      mode: stepData.rewriteMode || 'original',
+                      error: stepData.error,
+                    },
+                  ],
+                }
+              : prev
+          );
+
+          if (stepData.fatalStop) {
+            stoppedError = stepData.error || 'WhatsApp gateway reported a block, rate-limit, or auth error.';
+            setWaError(`Campaign stopped automatically: ${stoppedError}`);
+            break;
+          }
+
+          if (hasNext) {
+            for (let rem = nextDelaySec; rem > 0; rem--) {
+              setShootProgress((prev) => (prev ? { ...prev, nextDelaySec: rem } : prev));
+              await new Promise((r) => setTimeout(r, 1000));
+            }
+          }
+        }
+
+        await fetch('/api/expo/retailer/whatsapp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'FINALIZE_CAMPAIGN',
+            listingId: listing.id,
+            shootId: initData.shootId,
+            stoppedReason: stoppedError,
+          }),
+        }).catch(() => {});
+
+        setStatusMsg(`Campaign finished: ${sentCount} Sent, ${failedCount} Failed.`);
+        setWaCampaignForm({ title: '', message: '', extraNumbers: '', selectedIds: [] });
+        setAiSamples([]);
+        loadWhatsapp();
+        return;
+      }
+
+      const action = isDemo ? 'SIMULATE_DEMO_CAMPAIGN' : 'SEND_DIRECT_CAMPAIGN';
       const res = await fetch('/api/expo/retailer/whatsapp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -433,7 +591,7 @@ export function RetailerCustomersAndShootsTab({
         }),
       });
       const data = await res.json();
-      if (!data.success) alert(data.error || 'Campaign failed');
+      if (!data.success) setWaError(data.error || 'Campaign failed');
       else {
         if (Array.isArray(data.directQueue)) {
           setDirectQueue(data.directQueue);
@@ -634,9 +792,58 @@ export function RetailerCustomersAndShootsTab({
               required
               placeholder="Message text (use {{name}} for customer name)..."
               value={waCampaignForm.message}
-              onChange={(e) => setWaCampaignForm({ ...waCampaignForm, message: e.target.value })}
+              onChange={(e) => {
+                setWaCampaignForm({ ...waCampaignForm, message: e.target.value });
+                if (aiSamples.length > 0) setAiSamples([]);
+              }}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
             />
+            <div className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={aiRewriteEnabled}
+                    onChange={(e) => setAiRewriteEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600 rounded"
+                  />
+                  <span className="font-black text-slate-800 dark:text-zinc-100">
+                    AI Rewrite Each Message (Recommended)
+                  </span>
+                </label>
+                {aiRewriteEnabled && waCampaignForm.message.trim() && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={fetchAiSamples}
+                    disabled={aiSamplesBusy || waBusy}
+                    className="h-7 px-3 text-[11px] font-bold rounded-lg border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                  >
+                    {aiSamplesBusy ? 'Generating samples...' : aiSamples.length > 0 ? 'Regenerate samples' : 'Preview 3 AI Samples'}
+                  </Button>
+                )}
+              </div>
+              {aiRewriteEnabled ? (
+                <p className="text-[11px] text-slate-500">
+                  Each customer gets a fresh version of your message, so WhatsApp is less likely to block your number.
+                </p>
+              ) : (
+                <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
+                  ⚠ Same message to all numbers increases block risk.
+                </p>
+              )}
+              {aiRewriteEnabled && aiSamples.length > 0 && (
+                <div className="space-y-1.5 pt-1 border-t border-slate-100 dark:border-zinc-800">
+                  <div className="text-[10px] font-black uppercase text-emerald-700">AI Sample Variations:</div>
+                  {aiSamples.map((sample, sIdx) => (
+                    <div key={sIdx} className="p-2 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 text-[11px] whitespace-pre-line">
+                      <span className="font-bold text-emerald-700 mr-1.5">#{sIdx + 1}:</span>
+                      {sample}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
             {waCampaignForm.message.trim() && (
               <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 text-[11px]">
                 <span className="font-black uppercase text-emerald-800 dark:text-emerald-300">Live Message Preview:</span>
@@ -645,19 +852,48 @@ export function RetailerCustomersAndShootsTab({
                 </p>
               </div>
             )}
-            <Button
-              type="submit"
-              disabled={waBusy || (waCustomers.length === 0 && !waCampaignForm.extraNumbers.trim())}
-              className="bg-emerald-600 text-white font-black rounded-xl text-xs px-5"
-            >
-              {waBusy
-                ? 'Sending...'
-                : isDemo
-                  ? 'Simulate Demo WhatsApp Preview'
-                  : waConfig?.connectionStatus === 'CONNECTED'
-                    ? 'Shoot WhatsApp via Connected QR'
-                    : `Shoot WhatsApp Messages (${waCampaignForm.selectedIds.length || waCustomers.length} Customers)`}
-            </Button>
+            <div className="space-y-1.5">
+              <Button
+                type="submit"
+                disabled={waBusy || (waCustomers.length === 0 && !waCampaignForm.extraNumbers.trim())}
+                className="bg-emerald-600 text-white font-black rounded-xl text-xs px-5"
+              >
+                {waBusy
+                  ? 'Sending...'
+                  : isDemo
+                    ? 'Simulate Demo WhatsApp Preview'
+                    : waConfig?.connectionStatus === 'CONNECTED'
+                      ? 'Shoot WhatsApp via Connected QR'
+                      : `Shoot WhatsApp Messages (${waCampaignForm.selectedIds.length || waCustomers.length} Customers)`}
+              </Button>
+              <p className="text-[11px] text-slate-500">
+                Messages will be sent with a random 8–20s gap between each number.
+              </p>
+            </div>
+            {shootProgress && (
+              <div className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-emerald-300 dark:border-emerald-800 space-y-2">
+                <div className="font-black text-emerald-700 dark:text-emerald-400">
+                  {waBusy
+                    ? `Sending ${shootProgress.current} of ${shootProgress.total}${shootProgress.nextDelaySec ? `… next in ~${shootProgress.nextDelaySec}s` : '…'}`
+                    : `Completed ${shootProgress.items.length} of ${shootProgress.total}`}
+                </div>
+                {shootProgress.items.length > 0 && (
+                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                    {shootProgress.items.map((it, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-slate-100 dark:border-zinc-800 last:border-0">
+                        <span className="truncate font-semibold">{it.name} (+{it.recipient})</span>
+                        <span className="shrink-0 flex items-center gap-1.5">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-[10px]">{it.mode}</span>
+                          <span className={`font-bold ${it.status === 'SENT' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                            {it.status}
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </form>
 
           {directQueue.length > 0 && (
@@ -694,14 +930,40 @@ export function RetailerCustomersAndShootsTab({
       <div className="space-y-2 text-xs">
         <div className="font-black text-slate-400 uppercase text-[10px]">WhatsApp Campaign History</div>
         {waShoots.map((s) => (
-          <div key={s.id} className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-800/40 flex justify-between items-center">
-            <div>
-              <strong>{s.title}</strong>
-              <span className="ml-2 text-slate-400">{new Date(s.createdAt).toLocaleString('en-IN')}</span>
+          <div key={s.id} className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-800/40 space-y-2">
+            <div className="flex justify-between items-center">
+              <div>
+                <strong>{s.title}</strong>
+                <span className="ml-2 text-slate-400">{new Date(s.createdAt).toLocaleString('en-IN')}</span>
+              </div>
+              <span className="font-bold">
+                Sent: <span className="text-emerald-600">{s.sentCount}</span> • Failed: <span className="text-rose-600">{s.failedCount}</span> ({s.status})
+              </span>
             </div>
-            <span className="font-bold">
-              Sent: <span className="text-emerald-600">{s.sentCount}</span> • Failed: <span className="text-rose-600">{s.failedCount}</span> ({s.status})
-            </span>
+            {Array.isArray(s.messages) && s.messages.length > 0 && (
+              <div className="space-y-1 pt-1 border-t border-slate-200 dark:border-zinc-700 max-h-40 overflow-y-auto">
+                {s.messages.map((m: any) => {
+                  const metaParts = String(m.customVar || '').split('|');
+                  const versionLabel = metaParts[0] || 'original';
+                  const delayLabel = metaParts.find((p: string) => p.startsWith('delay='))?.replace('delay=', '') || '0s';
+                  return (
+                    <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-zinc-300">
+                      <span className="truncate max-w-xs">
+                        <strong>{m.recipientName || m.recipient}</strong> ({m.recipient})
+                      </span>
+                      <span className="flex items-center gap-2 shrink-0">
+                        <span className="px-1.5 py-0.5 rounded bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-[10px]">
+                          {versionLabel} • delay {delayLabel}
+                        </span>
+                        <span className={`font-bold ${m.status === 'SENT' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                          {m.status}
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ))}
       </div>
