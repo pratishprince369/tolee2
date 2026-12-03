@@ -65,6 +65,7 @@ export function RetailerCustomersAndShootsTab({
     const data = await res.json();
     if (data.success) {
       setWaConfig(data.config);
+      if (data.config?.connectionStatus === 'CONNECTED') setEvoQr(null);
       setWaShoots(data.shoots || []);
       setWaCustomers(data.optedInCustomers || []);
       setWaUsage({ used: data.usedThisMonth || 0, limit: data.monthlyLimit || 0 });
@@ -311,6 +312,10 @@ export function RetailerCustomersAndShootsTab({
   }
 
   // WhatsApp Shoot Section (Direct QR Code + Existing Numbers)
+  const isWaConnected = waConfig?.connectionStatus === 'CONNECTED';
+  const connectedLabel = [waConfig?.profileName, waConfig?.displayPhone].filter(Boolean).join(' • ') || 'Linked WhatsApp';
+  const connectedAtLabel = waConfig?.updatedAt ? new Date(waConfig.updatedAt).toLocaleString() : null;
+
   const checkEvolutionQr = async () => {
     setWaBusy(true);
     setStatusMsg(null);
@@ -330,7 +335,11 @@ export function RetailerCustomersAndShootsTab({
         if (data.status === 'CONNECTED') {
           setEvoQr(null);
           const who = [data.profileName, data.phoneNumber].filter(Boolean).join(' • ');
-          setStatusMsg(`Connected as ${who || 'Linked WhatsApp'}!`);
+          setStatusMsg(
+            isWaConnected
+              ? `Connected as ${who || 'Linked WhatsApp'}.`
+              : `Your WhatsApp is Connected! You can now send shoots from ${data.phoneNumber || who || 'your linked number'}.`
+          );
         } else if (data.qrBase64) {
           setEvoQr(data.qrBase64);
           setStatusMsg('QR Code ready — scan with WhatsApp → Linked Devices → Link a Device.');
@@ -385,7 +394,9 @@ export function RetailerCustomersAndShootsTab({
         if (data.status === 'CONNECTED') {
           setEvoQr(null);
           const who = [data.profileName, data.phoneNumber].filter(Boolean).join(' • ');
-          setStatusMsg(`Connected as ${who || 'Linked WhatsApp'}!`);
+          setStatusMsg(
+            `Your WhatsApp is Connected! You can now send shoots from ${data.phoneNumber || who || 'your linked number'}.`
+          );
           loadWhatsapp();
         } else if (data.status === 'EXPIRED') {
           setEvoQr(null);
@@ -495,41 +506,61 @@ export function RetailerCustomersAndShootsTab({
       ) : (
         <>
           {/* Direct QR Connection Card (No API keys or tokens required) */}
-          <div className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-4 text-xs">
-            <div className="space-y-1.5 max-w-xl">
-              <div className="font-black text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4" /> Scan WhatsApp QR Code (No API Setup Needed)
+          {isWaConnected ? (
+            <div className="p-5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-500 flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-xl bg-emerald-600 text-white shrink-0">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-base font-black text-emerald-800 dark:text-emerald-300">
+                    Your WhatsApp is Connected!
+                  </div>
+                  <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                    Connected as {connectedLabel}
+                  </div>
+                  {connectedAtLabel && (
+                    <div className="text-[11px] text-emerald-600/80 dark:text-emerald-400/80">
+                      Connected since {connectedAtLabel}
+                    </div>
+                  )}
+                </div>
               </div>
-              <p className="text-[11px] text-slate-500">
-                Open WhatsApp on your phone → <strong>Linked Devices</strong> → <strong>Link a Device</strong> → scan the QR code to send bulk WhatsApp shoots directly from your shop number to all existing customers &amp; enquiry leads.
-              </p>
-              <div className="pt-1 flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" onClick={checkEvolutionQr} disabled={waBusy} className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold">
-                  {waBusy ? 'Generating QR...' : waConfig?.connectionStatus === 'CONNECTED' ? 'Refresh Status' : 'Generate WhatsApp QR Code'}
+                  {waBusy ? 'Refreshing...' : 'Refresh Status'}
                 </Button>
-                {waConfig?.connectionStatus === 'CONNECTED' && (
-                  <Button type="button" variant="outline" onClick={disconnectWhatsappQr} disabled={waBusy} className="border-rose-300 text-rose-700 hover:bg-rose-50 rounded-xl text-xs font-bold">
-                    Disconnect / Unlink
-                  </Button>
-                )}
-                <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
-                  waConfig?.connectionStatus === 'CONNECTED'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-amber-100 text-amber-800'
-                }`}>
-                  {waConfig?.connectionStatus === 'CONNECTED'
-                    ? `Connected as ${[waConfig?.profileName, waConfig?.displayPhone].filter(Boolean).join(' • ') || 'Linked WhatsApp'}`
-                    : 'Not Paired (Direct Shoot Still Works)'}
-                </span>
+                <Button type="button" variant="outline" onClick={disconnectWhatsappQr} disabled={waBusy} className="border-rose-300 text-rose-700 hover:bg-rose-50 rounded-xl text-xs font-bold">
+                  Disconnect / Unlink
+                </Button>
               </div>
             </div>
-            {evoQr && (
-              <div className="p-3 rounded-2xl bg-white border-2 border-emerald-500 shadow-sm text-center">
-                <img src={evoQr} alt="WhatsApp QR Code" className="w-44 h-44 rounded-xl mx-auto" />
-                <div className="text-[11px] font-bold text-emerald-700 mt-1.5">Scan with WhatsApp → Linked Devices</div>
+          ) : (
+            <div className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div className="space-y-1.5 max-w-xl">
+                <div className="font-black text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4" /> Scan WhatsApp QR Code (No API Setup Needed)
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Open WhatsApp on your phone → <strong>Linked Devices</strong> → <strong>Link a Device</strong> → scan the QR code to send bulk WhatsApp shoots directly from your shop number to all existing customers &amp; enquiry leads.
+                </p>
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <Button type="button" onClick={checkEvolutionQr} disabled={waBusy} className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold">
+                    {waBusy ? 'Generating QR...' : 'Generate WhatsApp QR Code'}
+                  </Button>
+                  <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800">
+                    Not Paired (Direct Shoot Still Works)
+                  </span>
+                </div>
               </div>
-            )}
-          </div>
+              {evoQr && (
+                <div className="p-3 rounded-2xl bg-white border-2 border-emerald-500 shadow-sm text-center">
+                  <img src={evoQr} alt="WhatsApp QR Code" className="w-44 h-44 rounded-xl mx-auto" />
+                  <div className="text-[11px] font-bold text-emerald-700 mt-1.5">Scan with WhatsApp → Linked Devices</div>
+                </div>
+              )}
+            </div>
+          )}
 
           <form onSubmit={sendWhatsappCampaign} className="space-y-3 p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-200 dark:border-zinc-800 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
