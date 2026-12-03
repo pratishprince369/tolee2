@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { decryptSecret, encryptSecret, resolveRetailerEntitlements } from '@/lib/expoEntitlements';
-import { EvolutionEngine } from '@/lib/evolutionApiService';
-import { getOrCreateWhatsAppSession, sendDirectWhatsAppMessage } from '@/lib/baileysSession';
+import { EvolutionEngine, isExternalEvolutionConfigured } from '@/lib/evolutionApiService';
 import { fetchMetaMessageTemplates, sendWhatomateCloudMessage } from '@/lib/whatomateService';
 import { getExpoRetailerActor } from '@/lib/expoListingAuth';
 import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
@@ -268,13 +267,17 @@ export async function POST(req: Request) {
       let phoneNumber: string | null = connState.phoneNumber || null;
       let gateway = 'evolution-go';
 
+      let evoError: string | undefined;
       if (!isConnected) {
         const evo = await EvolutionEngine.connectInstance(instanceName);
         if (evo.success && evo.qrCodeDataUrl) {
           qrBase64 = evo.qrCodeDataUrl;
+        } else if (isExternalEvolutionConfigured()) {
+          evoError = evo.error || 'Evolution Go did not return a QR code.';
         } else {
-          // Fallback to in-process Baileys QR session when Evolution Go external server is not configured
+          // Fallback to in-process Baileys QR session ONLY when external Evolution Go server is not configured
           gateway = 'baileys-direct';
+          const { getOrCreateWhatsAppSession } = await import('@/lib/baileysSession');
           let sessionState = await getOrCreateWhatsAppSession(instanceName);
           for (let attempt = 0; attempt < 8 && !sessionState.qrCodeDataUrl && sessionState.status !== 'CONNECTED'; attempt++) {
             await new Promise((r) => setTimeout(r, 500));
@@ -294,6 +297,7 @@ export async function POST(req: Request) {
           {
             success: false,
             error:
+              evoError ||
               'QR Gateway is currently offline (set EVOLUTION_GO_URL in environment or use Direct WhatsApp Shoot below to message customers immediately).',
           },
           { status: 503 }
@@ -657,6 +661,7 @@ export async function POST(req: Request) {
             delivered = true;
             msgId = evoRes.messageId || null;
           } else {
+            const { sendDirectWhatsAppMessage } = await import('@/lib/baileysSession');
             const baileysRes = await sendDirectWhatsAppMessage(instanceName, cleanPhone, personalized).catch(() => ({
               success: false,
               error: evoRes.error,

@@ -40,6 +40,7 @@ export function RetailerCustomersAndShootsTab({
   const [evoQr, setEvoQr] = useState<string | null>(null);
   const [waBusy, setWaBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [waError, setWaError] = useState<string | null>(null);
 
   const loadCustomers = async () => {
     const params = new URLSearchParams({ listingId: listing.id, source: sourceFilter });
@@ -254,6 +255,7 @@ export function RetailerCustomersAndShootsTab({
         </div>
 
         {statusMsg && <div className="p-3 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-bold">{statusMsg}</div>}
+      {waError && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">{waError}</div>}
 
         {isLocked('toleeShoot') || isExpiredOrSuspended ? (
           <div className="p-4 rounded-2xl bg-slate-100 dark:bg-zinc-800 text-xs font-bold flex items-center gap-2 text-slate-500">
@@ -312,15 +314,18 @@ export function RetailerCustomersAndShootsTab({
   const checkEvolutionQr = async () => {
     setWaBusy(true);
     setStatusMsg(null);
+    setWaError(null);
     try {
       const res = await fetch('/api/expo/retailer/whatsapp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'CHECK_EVOLUTION_QR', listingId: listing.id }),
       });
-      const data = await res.json();
-      if (!data.success) {
-        setStatusMsg(data.error || 'QR server offline — you can still use Direct WhatsApp Shoot below.');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setWaError(
+          data?.error || `QR generation failed (HTTP ${res.status}). Please wake Render and retry.`
+        );
       } else {
         if (data.qrBase64) setEvoQr(data.qrBase64);
         if (data.status === 'CONNECTED') {
@@ -329,6 +334,8 @@ export function RetailerCustomersAndShootsTab({
         }
         loadWhatsapp();
       }
+    } catch (err: any) {
+      setWaError(err?.message || 'Network error while generating WhatsApp QR code.');
     } finally {
       setWaBusy(false);
     }
@@ -438,6 +445,7 @@ export function RetailerCustomersAndShootsTab({
       )}
 
       {statusMsg && <div className="p-3 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-bold">{statusMsg}</div>}
+      {waError && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">{waError}</div>}
 
       {isLocked('whatsappShoot') || isExpiredOrSuspended ? (
         <div className="p-4 rounded-2xl bg-slate-100 dark:bg-zinc-800 text-xs font-bold flex items-center gap-2 text-slate-500">

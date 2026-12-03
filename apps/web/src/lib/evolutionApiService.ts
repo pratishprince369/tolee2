@@ -1,5 +1,5 @@
 import { prismaAI } from '@/lib/prisma-ai';
-import { generateInstantQR, sendDirectWhatsAppMessage } from '@/lib/baileysSession';
+import QRCode from 'qrcode';
 
 /**
  * Evolution API Client (v2)
@@ -9,9 +9,13 @@ import { generateInstantQR, sendDirectWhatsAppMessage } from '@/lib/baileysSessi
  */
 
 const DEFAULT_EVOLUTION_URL =
-  process.env.EVOLUTION_GO_URL || process.env.EVOLUTION_API_URL || 'https://evolution-api.tolee.in';
+  process.env.EVOLUTION_GO_URL || process.env.EVOLUTION_API_URL || '';
 const DEFAULT_EVOLUTION_KEY =
   process.env.EVOLUTION_GO_API_KEY || process.env.EVOLUTION_API_KEY || 'tolee_evolution_secret_key';
+
+export function isExternalEvolutionConfigured(): boolean {
+  return Boolean((process.env.EVOLUTION_GO_URL || process.env.EVOLUTION_API_URL || '').trim());
+}
 
 export interface EvolutionConnectionState {
   state: 'open' | 'connecting' | 'close' | 'DISCONNECTED';
@@ -42,9 +46,12 @@ export class EvolutionApiService {
   }
 
   /**
-   * 1. Create or Find Instance in Evolution API
+   * 1. Create or Find Instance in Evolution Go (name + token) / Evolution API v2
    */
   async createInstance(instanceName: string): Promise<{ success: boolean; instance?: any; error?: string }> {
+    if (!this.baseUrl) {
+      return { success: false, error: 'EVOLUTION_GO_URL is not configured on the server.' };
+    }
     try {
       const url = `${this.baseUrl}/instance/create`;
       const controller = new AbortController();
@@ -55,8 +62,9 @@ export class EvolutionApiService {
         headers: this.getHeaders(),
         signal: controller.signal,
         body: JSON.stringify({
+          name: instanceName,
           instanceName,
-          token: `tolee_token_${instanceName}`,
+          token: this.getInstanceToken(instanceName),
           qrcode: true,
           integration: 'WHATSAPP-BAILEYS',
           reject_call: false,
@@ -70,13 +78,20 @@ export class EvolutionApiService {
       clearTimeout(timeout);
 
       const data = await res.json().catch(() => ({}));
-      if (res.ok || res.status === 403 || data?.instance?.instanceName) {
-        return { success: true, instance: data.instance || { instanceName } };
+      const errText = String(data?.error || data?.response?.message || '');
+      if (
+        res.ok ||
+        res.status === 409 ||
+        /already exists|duplicate/i.test(errText) ||
+        data?.data?.id ||
+        data?.instance?.instanceName
+      ) {
+        return { success: true, instance: data?.data || data?.instance || { instanceName } };
       }
 
-      return { success: false, error: data.response?.message || 'Instance creation error' };
+      return { success: false, error: errText || `Instance creation failed (HTTP ${res.status})` };
     } catch (err: any) {
-      return { success: false, error: err.message };
+      return { success: false, error: err?.message || 'Unable to reach Evolution Go server' };
     }
   }
 
@@ -90,65 +105,90 @@ export class EvolutionApiService {
     pairingCode?: string;
     error?: string;
   }> {
+    if (!this.baseUrl) {
+      return { success: false, error: 'EVOLUTION_GO_URL is not configured on the server.' };
+    }
     try {
-      await this.createInstance(instanceName);
+      const created = await this.createInstance(instanceName);
+      if (!created.success) {
+        return { success: false, error: created.error || 'Failed to initialize WhatsApp instance.' };
+      }
+
       const instToken = this.getInstanceToken(instanceName);
 
       // Evolution Go: POST /instance/connect with instance token, then poll GET /instance/qr
+      let connectStatus = 0;
       try {
-        await fetch(`${this.baseUrl}/instance/connect`, {
+        const connRes = await fetch(`${this.baseUrl}/instance/connect`, {
           method: 'POST',
           headers: this.getHeaders(instToken),
           body: JSON.stringify({}),
           signal: AbortSignal.timeout(15000),
         });
+        connectStatus = connRes.status;
       } catch {}
 
-      const candidateRequests: Array<{ url: string; headers: Record<string, string> }> = [
-        { url: `${this.baseUrl}/instance/qr`, headers: this.getHeaders(instToken) },
-        { url: `${this.baseUrl}/instance/${encodeURIComponent(instanceName)}/qrcode`, headers: this.getHeaders() },
-        { url: `${this.baseUrl}/instance/connect/${encodeURIComponent(instanceName)}`, headers: this.getHeaders() },
-      ];
+      const extractQr = async (data: any) => {
+        const payload = data?.data || data;
+        const rawBase64 = payload?.Qrcode || payload?.qrcode || payload?.base64 || payload?.qr || data?.qrcode?.base64;
+        const rawCode = payload?.Code || payload?.code || data?.qrcode?.code;
+        if (!rawBase64 && !rawCode) return null;
+        const qrUrl =
+          typeof rawBase64 === 'string' && rawBase64.startsWith('data:image')
+            ? rawBase64
+            : typeof rawBase64 === 'string' && rawBase64.length > 30
+              ? `data:image/png;base64,${rawBase64}`
+              : null;
+        return {
+          success: true,
+          qrCodeDataUrl: qrUrl || (await QRCode.toDataURL(String(rawCode), { margin: 2, scale: 8 })),
+          code: rawCode,
+          pairingCode: payload?.pairingCode,
+        };
+      };
 
-      for (let attempt = 0; attempt < 4; attempt++) {
-        if (attempt > 0) await new Promise((r) => setTimeout(r, 1200));
-        for (const reqInfo of candidateRequests) {
+      // Poll Evolution Go /instance/qr (fast, up to ~4s total)
+      if (connectStatus !== 404) {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          if (attempt > 0) await new Promise((r) => setTimeout(r, 900));
           try {
-            const res = await fetch(reqInfo.url, {
-              headers: reqInfo.headers,
-              signal: AbortSignal.timeout(12000),
+            const res = await fetch(`${this.baseUrl}/instance/qr`, {
+              headers: this.getHeaders(instToken),
+              signal: AbortSignal.timeout(10000),
             });
             const data = await res.json().catch(() => ({}));
-            const payload = data?.data || data;
-            const rawBase64 = payload?.Qrcode || payload?.qrcode || payload?.base64 || payload?.qr || data?.qrcode?.base64;
-            const rawCode = payload?.Code || payload?.code || data?.qrcode?.code;
-            if (res.ok && (rawBase64 || rawCode)) {
-              const qrUrl = typeof rawBase64 === 'string' && rawBase64.startsWith('data:image')
-                ? rawBase64
-                : typeof rawBase64 === 'string' && rawBase64.length > 30
-                ? `data:image/png;base64,${rawBase64}`
-                : null;
-              return {
-                success: true,
-                qrCodeDataUrl: qrUrl || (await generateInstantQR(rawCode)),
-                code: rawCode,
-                pairingCode: payload?.pairingCode,
-              };
-            }
-          } catch {
-            // Try next endpoint format
-          }
+            const extracted = res.ok ? await extractQr(data) : null;
+            if (extracted) return extracted;
+            if (res.status === 404) break;
+          } catch {}
         }
+      }
+
+      // Fallback for Evolution API v2 / alternate forks
+      const fallbackUrls = [
+        `${this.baseUrl}/instance/connect/${encodeURIComponent(instanceName)}`,
+        `${this.baseUrl}/instance/${encodeURIComponent(instanceName)}/qrcode`,
+      ];
+      for (const url of fallbackUrls) {
+        try {
+          const res = await fetch(url, {
+            headers: this.getHeaders(),
+            signal: AbortSignal.timeout(8000),
+          });
+          const data = await res.json().catch(() => ({}));
+          const extracted = res.ok ? await extractQr(data) : null;
+          if (extracted) return extracted;
+        } catch {}
       }
 
       return {
         success: false,
-        error: 'Evolution Go / API server is not responding yet.',
+        error: 'Evolution Go did not return a QR code yet. Please click Generate WhatsApp QR Code again.',
       };
     } catch (err: any) {
       return {
         success: false,
-        error: 'Evolution Go / API server unreachable.',
+        error: err?.message || 'Evolution Go server unreachable.',
       };
     }
   }
