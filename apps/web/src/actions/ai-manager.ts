@@ -15,6 +15,7 @@ import { CentralAIEngine } from '@/lib/ai-gateway/central-engine';
 import { ApprovalEngine } from '@/modules/tolee-ai-agent/approvals/approval-engine';
 import { AgentTaskManager } from '@/modules/tolee-ai-agent/tasks/agent-task-manager';
 import { ToleeMem0Engine } from '@/lib/ai-gateway/mem0-service';
+import { handleAIManagerWhatsAppCommand } from '@/lib/aiManagerWhatsapp';
 
 async function getUserId(): Promise<string> {
   const session = await getServerSession(authOptions);
@@ -534,6 +535,16 @@ export async function processAIPersonalMessage(
       return {
         success: true,
         response: `🤖 **Tolee AI Manager**: Hello! How can I assist you today? Feel free to ask a question, share a document or image, write code, or request an image generation.`
+      };
+    }
+
+    const waResult = await handleAIManagerWhatsAppCommand({ userId, text: trimmed });
+    if (waResult?.handled) {
+      return {
+        success: true,
+        response: waResult.response,
+        action: waResult.interactiveAction?.type || 'WHATSAPP_CHAT',
+        interactiveAction: waResult.interactiveAction,
       };
     }
 

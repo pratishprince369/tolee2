@@ -780,53 +780,69 @@ export async function POST(req: Request) {
       const leadIds = customerIds.filter((id: string) => id.startsWith('lead:')).map((id: string) => id.slice(5));
       const realCustomerIds = customerIds.filter((id: string) => !id.startsWith('lead:'));
 
-      const [dbCustomers, dbLeads] = await Promise.all([
-        prisma.retailerCustomer.findMany({
-          where: {
-            listingId: resolved.listing.id,
-            ownerUserId: userId,
-            phone: { not: null },
-            ...(customerIds.length > 0 ? { id: { in: realCustomerIds.length > 0 ? realCustomerIds : ['__none__'] } } : {}),
-          },
-          select: { id: true, name: true, phone: true },
-          take: 200,
-        }),
-        prisma.expoEnquiry.findMany({
-          where: {
-            listingId: resolved.listing.id,
-            ownerUserId: userId,
-            mobileNumber: { not: '' },
-            ...(customerIds.length > 0 ? { id: { in: leadIds.length > 0 ? leadIds : ['__none__'] } } : {}),
-          },
-          select: { id: true, customerName: true, mobileNumber: true },
-          take: 150,
-        }),
-      ]);
-
+      const explicitRecipients = Array.isArray(body.recipients) ? body.recipients : [];
       const recipientMap = new Map<string, { id: string; name: string; phone: string }>();
-      for (const c of dbCustomers) {
-        const digits = String(c.phone || '').replace(/\D/g, '').slice(-10);
-        if (digits.length >= 10 && !recipientMap.has(digits)) {
-          recipientMap.set(digits, { id: c.id, name: c.name || 'Customer', phone: c.phone || '' });
+
+      if (explicitRecipients.length > 0) {
+        explicitRecipients.forEach((r: any, i: number) => {
+          const phone = String(r?.phone || '').trim();
+          const digits = phone.replace(/\D/g, '').slice(-10);
+          if (digits.length >= 10 && !recipientMap.has(digits)) {
+            recipientMap.set(digits, {
+              id: String(r?.id || `chat_${i}`),
+              name: String(r?.name || 'Customer'),
+              phone,
+            });
+          }
+        });
+      } else {
+        const [dbCustomers, dbLeads] = await Promise.all([
+          prisma.retailerCustomer.findMany({
+            where: {
+              listingId: resolved.listing.id,
+              ownerUserId: userId,
+              phone: { not: null },
+              ...(customerIds.length > 0 ? { id: { in: realCustomerIds.length > 0 ? realCustomerIds : ['__none__'] } } : {}),
+            },
+            select: { id: true, name: true, phone: true },
+            take: 200,
+          }),
+          prisma.expoEnquiry.findMany({
+            where: {
+              listingId: resolved.listing.id,
+              ownerUserId: userId,
+              mobileNumber: { not: '' },
+              ...(customerIds.length > 0 ? { id: { in: leadIds.length > 0 ? leadIds : ['__none__'] } } : {}),
+            },
+            select: { id: true, customerName: true, mobileNumber: true },
+            take: 150,
+          }),
+        ]);
+
+        for (const c of dbCustomers) {
+          const digits = String(c.phone || '').replace(/\D/g, '').slice(-10);
+          if (digits.length >= 10 && !recipientMap.has(digits)) {
+            recipientMap.set(digits, { id: c.id, name: c.name || 'Customer', phone: c.phone || '' });
+          }
         }
-      }
-      for (const l of dbLeads) {
-        const digits = String(l.mobileNumber || '').replace(/\D/g, '').slice(-10);
-        if (digits.length >= 10 && !recipientMap.has(digits)) {
-          recipientMap.set(digits, { id: l.id, name: l.customerName || 'Enquiry Lead', phone: l.mobileNumber || '' });
+        for (const l of dbLeads) {
+          const digits = String(l.mobileNumber || '').replace(/\D/g, '').slice(-10);
+          if (digits.length >= 10 && !recipientMap.has(digits)) {
+            recipientMap.set(digits, { id: l.id, name: l.customerName || 'Enquiry Lead', phone: l.mobileNumber || '' });
+          }
         }
-      }
-      if (rawExtra) {
-        rawExtra
-          .split(/[\n,;]+/)
-          .map((n) => n.trim())
-          .filter(Boolean)
-          .forEach((num, i) => {
-            const digits = num.replace(/\D/g, '').slice(-10);
-            if (digits.length >= 10 && !recipientMap.has(digits)) {
-              recipientMap.set(digits, { id: `extra_${i}`, name: 'Customer', phone: num });
-            }
-          });
+        if (rawExtra) {
+          rawExtra
+            .split(/[\n,;]+/)
+            .map((n) => n.trim())
+            .filter(Boolean)
+            .forEach((num, i) => {
+              const digits = num.replace(/\D/g, '').slice(-10);
+              if (digits.length >= 10 && !recipientMap.has(digits)) {
+                recipientMap.set(digits, { id: `extra_${i}`, name: 'Customer', phone: num });
+              }
+            });
+        }
       }
 
       const customers = Array.from(recipientMap.values()).slice(0, 150);

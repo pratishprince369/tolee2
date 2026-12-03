@@ -88,6 +88,7 @@ export function AIDashboard() {
   const [isMobileActivityOpen, setIsMobileActivityOpen] = useState(false);
 
   const [inputMessage, setInputMessage] = useState('');
+  const [pendingWhatsappTask, setPendingWhatsappTask] = useState<any>(null);
   const [searchThreadQuery, setSearchThreadQuery] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
@@ -152,6 +153,227 @@ export function AIDashboard() {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
+  const appendAiMessage = (text: string, extra?: Partial<Message>): string => {
+    const id = `ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const aiMsg: Message = {
+      id,
+      sender: 'Tolee AI Manager',
+      text,
+      isAI: true,
+      time: formatTime(),
+      ...extra,
+    };
+    setMessages((prev) => {
+      const next = [...prev, aiMsg];
+      saveCurrentThreadMessages(activeThreadId, next);
+      return next;
+    });
+    return id;
+  };
+
+  const executeSteppedWhatsappCampaign = async (task: any) => {
+    const initRes = await fetch('/api/expo/retailer/whatsapp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'INIT_CAMPAIGN',
+        listingId: task.listingId,
+        title: task.title,
+        message: task.messageText,
+        recipients: task.recipients,
+      }),
+    });
+    const initData = await initRes.json().catch(() => null);
+    if (!initRes.ok || !initData?.success) {
+      appendAiMessage(`❌ WhatsApp campaign start nahi ho paya: ${initData?.error || `HTTP ${initRes.status}`}`);
+      return;
+    }
+
+    const recipients: Array<{ id: string; recipient: string; recipientName: string | null }> = initData.recipients || [];
+    const progressMsgId = appendAiMessage(`⏳ **WhatsApp Shoot shuru ho gaya** (0 / ${recipients.length})...`);
+    const usedVariants: string[] = [];
+    const logs: string[] = [];
+    let sentCount = 0;
+    let failedCount = 0;
+    let stoppedError: string | null = null;
+    let needsReconnect = false;
+
+    for (let idx = 0; idx < recipients.length; idx++) {
+      const item = recipients[idx];
+      const hasNext = idx < recipients.length - 1;
+      const baseDelay = 8 + Math.floor(Math.random() * 13);
+      const batchPause = (idx + 1) % 10 === 0 ? 15 : 0;
+      const nextDelaySec = hasNext ? baseDelay + batchPause : 0;
+
+      const stepRes = await fetch('/api/expo/retailer/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SEND_CAMPAIGN_STEP',
+          listingId: task.listingId,
+          shootId: initData.shootId,
+          messageId: item.id,
+          aiRewrite: true,
+          usedVariants,
+          delaySec: nextDelaySec,
+          variationSeed: idx,
+        }),
+      });
+      const stepData = await stepRes.json().catch(() => null);
+
+      if (stepData?.variantText && stepData.rewriteMode === 'ai-rewritten') {
+        usedVariants.push(stepData.variantText);
+      }
+      if (stepData?.delivered) {
+        sentCount++;
+        logs.push(`• +${item.recipient}: **SENT** (${stepData.rewriteMode || 'ai-rewritten'})`);
+      } else {
+        failedCount++;
+        const errTxt = stepData?.error || `HTTP ${stepRes.status}`;
+        logs.push(`• +${item.recipient}: **FAILED** (${errTxt})`);
+      }
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === progressMsgId
+            ? {
+                ...m,
+                text: `📤 **Sending ${idx + 1} of ${recipients.length}**${hasNext ? ` — next in ~${nextDelaySec}s` : ''}\n\n${logs.join('\n')}`,
+              }
+            : m
+        )
+      );
+
+      if (stepData?.fatalStop) {
+        stoppedError = stepData.error || 'WhatsApp gateway reported block/rate-limit/auth error.';
+        needsReconnect = /401|logged.?out|disconnected|not connected|session/i.test(stoppedError || '');
+        break;
+      }
+
+      if (hasNext) {
+        await new Promise((r) => setTimeout(r, nextDelaySec * 1000));
+      }
+    }
+
+    await fetch('/api/expo/retailer/whatsapp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'FINALIZE_CAMPAIGN',
+        listingId: task.listingId,
+        shootId: initData.shootId,
+        stoppedReason: stoppedError,
+      }),
+    }).catch(() => {});
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === progressMsgId
+          ? {
+              ...m,
+              text: `${stoppedError ? `⚠️ **Campaign Stopped:** ${stoppedError}` : '✅ **WhatsApp Shoot Complete!**'} (${sentCount} Sent, ${failedCount} Failed)\n\n${logs.join('\n')}`,
+            }
+          : m
+      )
+    );
+
+    if (needsReconnect) {
+      await startWhatsappQrInChat(task);
+    }
+  };
+
+  const startWhatsappQrInChat = async (task: any) => {
+    const qrRes = await fetch('/api/expo/retailer/whatsapp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'CHECK_EVOLUTION_QR', listingId: task.listingId }),
+    });
+    const qrData = await qrRes.json().catch(() => null);
+    if (!qrRes.ok || !qrData?.success || !qrData?.qrBase64) {
+      appendAiMessage(`❌ WhatsApp QR generate nahi ho paya: ${qrData?.error || `HTTP ${qrRes.status}`}`);
+      return;
+    }
+
+    const qrMsgId = appendAiMessage(
+      '📱 WhatsApp connect karne ke liye ye QR scan karo — **WhatsApp → Linked Devices → Link a Device**.',
+      { attachment: { url: qrData.qrBase64, type: 'whatsapp_qr', name: 'WhatsApp QR Code' } }
+    );
+
+    for (let poll = 0; poll < 80; poll++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const stRes = await fetch('/api/expo/retailer/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'CHECK_QR_STATUS', listingId: task.listingId }),
+      });
+      const stData = await stRes.json().catch(() => null);
+      if (!stData?.success) continue;
+
+      if (stData.status === 'CONNECTED') {
+        const who = [stData.profileName, stData.phoneNumber].filter(Boolean).join(' • ') || 'Linked WhatsApp';
+        setMessages((prev) =>
+          prev.map((m) => (m.id === qrMsgId ? { ...m, attachment: undefined } : m))
+        );
+        appendAiMessage(`🎉 **Your WhatsApp is Connected!** Connected as **${who}**. Ab aapka task chal raha hai...`);
+        await executeSteppedWhatsappCampaign(task);
+        return;
+      }
+
+      if (stData.status === 'EXPIRED') {
+        const freshRes = await fetch('/api/expo/retailer/whatsapp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'CHECK_EVOLUTION_QR', listingId: task.listingId }),
+        });
+        const freshData = await freshRes.json().catch(() => null);
+        if (freshData?.success && freshData?.qrBase64) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === qrMsgId
+                ? {
+                    ...m,
+                    text: '🔄 QR expire ho gaya, naya QR bhej raha hun — dobara scan karo.',
+                    attachment: { url: freshData.qrBase64, type: 'whatsapp_qr', name: 'WhatsApp QR Code' },
+                  }
+                : m
+            )
+          );
+        } else {
+          appendAiMessage('❌ QR expire ho gaya aur naya QR generate nahi ho paya. Dobara koshish karein.');
+          return;
+        }
+      } else if (stData.qrBase64) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === qrMsgId
+              ? { ...m, attachment: { url: stData.qrBase64, type: 'whatsapp_qr', name: 'WhatsApp QR Code' } }
+              : m
+          )
+        );
+      }
+    }
+  };
+
+  const runConfirmedWhatsappTask = async (task: any) => {
+    setIsLoading(true);
+    try {
+      const statusRes = await fetch(`/api/expo/retailer/whatsapp?listingId=${encodeURIComponent(task.listingId)}`);
+      const statusData = await statusRes.json().catch(() => null);
+      const cfg = statusData?.config;
+      if (cfg?.connectionStatus === 'CONNECTED') {
+        const who = [cfg.profileName, cfg.displayPhone].filter(Boolean).join(' • ') || 'Linked WhatsApp';
+        appendAiMessage(`✅ **Connected as ${who}** — sending now.`);
+        await executeSteppedWhatsappCampaign(task);
+      } else {
+        await startWhatsappQrInChat(task);
+      }
+    } catch (err: any) {
+      appendAiMessage(`❌ WhatsApp task error: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleSendMessage = async (textToSend: string) => {
     const text = textToSend.trim();
     if (!text) return;
@@ -167,6 +389,34 @@ export function AIDashboard() {
     const updatedMessages = [...messages, userMsg];
     setMessages(updatedMessages);
     setInputMessage('');
+
+    if (pendingWhatsappTask && /^(yes|haan|ha|han|ok|okay|bhej do|bhejo|send|confirm|karo|ji)\b/i.test(text)) {
+      const taskToRun = pendingWhatsappTask;
+      setPendingWhatsappTask(null);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.interactiveAction?.type === 'WHATSAPP_CONFIRM'
+            ? { ...m, interactiveAction: { ...m.interactiveAction, executed: true } }
+            : m
+        )
+      );
+      await runConfirmedWhatsappTask(taskToRun);
+      return;
+    }
+
+    if (pendingWhatsappTask && /^(no|nahi|na|cancel|mat bhejo|ruko)\b/i.test(text)) {
+      setPendingWhatsappTask(null);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.interactiveAction?.type === 'WHATSAPP_CONFIRM'
+            ? { ...m, interactiveAction: { ...m.interactiveAction, executed: true } }
+            : m
+        )
+      );
+      appendAiMessage('Theek hai, WhatsApp message cancel kar diya.');
+      return;
+    }
+
     setIsLoading(true);
 
     // If first message in this thread, add thread to Left side history!
@@ -242,6 +492,10 @@ export function AIDashboard() {
           snippet: 'Browsed live information and verified source data...'
         } : undefined
       };
+
+      if (aiMsg.interactiveAction?.type === 'WHATSAPP_CONFIRM') {
+        setPendingWhatsappTask(aiMsg.interactiveAction.payload);
+      }
 
       const finalMessages = [...updatedMessages, aiMsg];
       setMessages(finalMessages);
@@ -1128,9 +1382,40 @@ export function AIDashboard() {
                 </div>
               )}
 
-              {/* Interactive Action Card (Open-Higgsfield Video / Image actions) */}
+              {msg.attachment?.type === 'whatsapp_qr' && msg.attachment.url && (
+                <div className="p-3 rounded-2xl bg-white border-2 border-emerald-500 shadow-sm w-fit">
+                  <img src={msg.attachment.url} alt="WhatsApp QR Code" className="w-44 h-44 rounded-xl" />
+                  <div className="text-[11px] font-bold text-emerald-700 mt-1.5 text-center">
+                    Scan with WhatsApp → Linked Devices
+                  </div>
+                </div>
+              )}
+
+              {/* Interactive Action Card (Open-Higgsfield Video / Image / WhatsApp actions) */}
               {msg.interactiveAction && !msg.interactiveAction.executed && (
                 <div className="pt-1 flex items-center gap-2">
+                  {msg.interactiveAction.type === 'WHATSAPP_CONFIRM' && (
+                    <>
+                      <Button
+                        size="sm"
+                        onClick={() => handleSendMessage('Yes')}
+                        disabled={isLoading}
+                        className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold gap-1.5 h-8 shadow-xs"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Yes, Bhej Do</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleSendMessage('Cancel')}
+                        disabled={isLoading}
+                        className="rounded-xl border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-bold h-8"
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  )}
                   {msg.interactiveAction.type === 'PREVIEW_VIDEO' && (
                     <Button
                       size="sm"
