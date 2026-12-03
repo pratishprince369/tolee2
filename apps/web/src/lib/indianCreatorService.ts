@@ -222,92 +222,12 @@ export async function ensureIndianCreatorNetworkProvisioned(): Promise<{
   creators: any[];
   sourcesCount: number;
 }> {
-  const createdProfiles: any[] = [];
-  const defaultPwdHash = await bcrypt.hash(crypto.randomBytes(18).toString('hex'), 10);
-
-  for (const bp of INDIAN_CREATOR_BLUEPRINTS) {
-    let user = await prisma.user.findFirst({
-      where: { OR: [{ email: bp.email }, { username: bp.username }] },
-    });
-
-    if (!user) {
-      user = await prisma.user.create({
-        data: {
-          email: bp.email,
-          username: bp.username,
-          name: bp.displayName,
-          passwordHash: defaultPwdHash,
-          avatar: bp.avatarUrl,
-          bio: bp.bio,
-          location: 'India',
-          preferredLanguage: bp.preferredLanguage,
-          isVerified: true,
-          email_verified: true,
-          emailVerified: new Date(),
-          phoneVerified: true,
-          isCreator: true,
-          creatorStatus: 'approved',
-          creatorTier: 'verified_creator',
-        },
-      });
-    } else if (!user.isCreator || user.creatorStatus !== 'approved') {
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          isCreator: true,
-          creatorStatus: 'approved',
-          creatorTier: user.creatorTier || 'verified_creator',
-          isVerified: true,
-          email_verified: true,
-        },
-      });
-    }
-
-    const profile = await prisma.managedCreatorProfile.upsert({
-      where: { userId: user.id },
-      create: {
-        userId: user.id,
-        displayName: bp.displayName,
-        username: user.username || bp.username,
-        personaBadge: 'Tolee Official Virtual Creator',
-        gender: bp.gender,
-        bio: bp.bio,
-        avatarUrl: bp.avatarUrl,
-        preferredLanguage: bp.preferredLanguage,
-        region: 'India',
-        categories: bp.categories,
-        scheduleInterval: bp.scheduleInterval,
-        approvalMode: 'MANUAL',
-        isPaused: false,
-        nextScheduledAt: computeNextScheduleTime(bp.scheduleInterval),
-      },
-      update: {
-        displayName: bp.displayName,
-        personaBadge: 'Tolee Official Virtual Creator',
-      },
-    });
-    createdProfiles.push(profile);
-  }
-
-  for (const src of INITIAL_AUTHORIZED_SOURCES) {
-    await prisma.authorizedContentSource.upsert({
-      where: {
-        sourcePlatform_sourceUrl: {
-          sourcePlatform: src.sourcePlatform,
-          sourceUrl: src.sourceUrl,
-        },
-      },
-      create: {
-        ...src,
-        approvedByAdmin: 'system-licensed-seed',
-        approvedAt: new Date(),
-      },
-      update: {},
-    });
-  }
-
+  // Do not auto-create the 5 removed virtual creator accounts; return existing profiles only.
+  const existingProfiles = await prisma.managedCreatorProfile.findMany({
+    orderBy: { createdAt: 'asc' },
+  });
   const sourcesCount = await prisma.authorizedContentSource.count();
-  return { creators: createdProfiles, sourcesCount };
+  return { creators: existingProfiles, sourcesCount };
 }
 
 /**
