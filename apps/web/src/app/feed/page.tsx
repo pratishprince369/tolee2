@@ -33,10 +33,14 @@ export default async function GlobalFeedPage() {
   }
 
   const currentUserId = (session?.user as any)?.id;
-  const userGeo = await resolveUserGeoContext(currentUserId);
-
-  // Throttled background publishers (non-blocking)
-  triggerBackgroundReelsPublisherIfNeeded(userGeo.countryCode);
+  let userGeo: any = { countryCode: 'IN', countryName: 'India', isIndia: true, newsLanguageNames: ['Hindi', 'Marathi', 'English'] };
+  try {
+    userGeo = await resolveUserGeoContext(currentUserId);
+    // Throttled background publishers (non-blocking)
+    triggerBackgroundReelsPublisherIfNeeded(userGeo.countryCode);
+  } catch (geoErr) {
+    console.error('[GlobalFeedPage] Geo/background publisher fallback:', geoErr);
+  }
 
   void (async () => {
     try {

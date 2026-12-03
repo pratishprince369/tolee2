@@ -25,6 +25,11 @@ export default function FeedError({
           <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
             A temporary display sync occurred. Tap below to reload your latest posts.
           </p>
+          {error?.message && (
+            <p className="text-[10px] font-mono text-gray-400 dark:text-zinc-500 break-all">
+              {error.message}
+            </p>
+          )}
         </div>
         <div className="pt-2 flex gap-3">
           <button

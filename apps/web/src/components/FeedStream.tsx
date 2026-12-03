@@ -309,9 +309,9 @@ export function FeedStream({
   };
 
   const hasJoinedTolees = true;
-  const [feedPosts, setFeedPosts] = useState(initialPosts);
+  const [feedPosts, setFeedPosts] = useState<any[]>(Array.isArray(initialPosts) ? initialPosts : []);
   const [isPosting, setIsPosting] = useState(false);
-  const [hasMoreFeed, setHasMoreFeed] = useState(initialHasMore);
+  const [hasMoreFeed, setHasMoreFeed] = useState(Boolean(initialHasMore));
   const [loadingMoreFeed, setLoadingMoreFeed] = useState(false);
   const [refreshingFeed, setRefreshingFeed] = useState(false);
   const sessionIdRef = useRef<string>(initialSessionId || '');
@@ -320,8 +320,8 @@ export function FeedStream({
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setFeedPosts(initialPosts);
-    setHasMoreFeed(initialHasMore);
+    setFeedPosts(Array.isArray(initialPosts) ? initialPosts : []);
+    setHasMoreFeed(Boolean(initialHasMore));
     if (initialSessionId) sessionIdRef.current = initialSessionId;
     if (initialVisitSeed) visitSeedRef.current = initialVisitSeed;
   }, [initialPosts, initialSessionId, initialVisitSeed, initialHasMore]);
@@ -401,7 +401,7 @@ export function FeedStream({
   // Infinite scroll trigger for fresh feed pagination
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
-    if (!el || !hasMoreFeed) return;
+    if (!el || !hasMoreFeed || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
