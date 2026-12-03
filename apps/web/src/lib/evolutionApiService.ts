@@ -48,7 +48,7 @@ export class EvolutionApiService {
     try {
       const url = `${this.baseUrl}/instance/create`;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3000);
+      const timeout = setTimeout(() => controller.abort(), 15000);
 
       const res = await fetch(url, {
         method: 'POST',
@@ -94,13 +94,13 @@ export class EvolutionApiService {
       await this.createInstance(instanceName);
       const instToken = this.getInstanceToken(instanceName);
 
-      // Evolution Go: POST /instance/connect with instance token, then GET /instance/qr
+      // Evolution Go: POST /instance/connect with instance token, then poll GET /instance/qr
       try {
         await fetch(`${this.baseUrl}/instance/connect`, {
           method: 'POST',
           headers: this.getHeaders(instToken),
           body: JSON.stringify({}),
-          signal: AbortSignal.timeout(3500),
+          signal: AbortSignal.timeout(15000),
         });
       } catch {}
 
@@ -110,31 +110,34 @@ export class EvolutionApiService {
         { url: `${this.baseUrl}/instance/connect/${encodeURIComponent(instanceName)}`, headers: this.getHeaders() },
       ];
 
-      for (const reqInfo of candidateRequests) {
-        try {
-          const res = await fetch(reqInfo.url, {
-            headers: reqInfo.headers,
-            signal: AbortSignal.timeout(4000),
-          });
-          const data = await res.json().catch(() => ({}));
-          const payload = data?.data || data;
-          const rawBase64 = payload?.Qrcode || payload?.qrcode || payload?.base64 || payload?.qr || data?.qrcode?.base64;
-          const rawCode = payload?.Code || payload?.code || data?.qrcode?.code;
-          if (res.ok && (rawBase64 || rawCode)) {
-            const qrUrl = typeof rawBase64 === 'string' && rawBase64.startsWith('data:image')
-              ? rawBase64
-              : typeof rawBase64 === 'string' && rawBase64.length > 30
-              ? `data:image/png;base64,${rawBase64}`
-              : null;
-            return {
-              success: true,
-              qrCodeDataUrl: qrUrl || (await generateInstantQR(rawCode)),
-              code: rawCode,
-              pairingCode: payload?.pairingCode,
-            };
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, 1200));
+        for (const reqInfo of candidateRequests) {
+          try {
+            const res = await fetch(reqInfo.url, {
+              headers: reqInfo.headers,
+              signal: AbortSignal.timeout(12000),
+            });
+            const data = await res.json().catch(() => ({}));
+            const payload = data?.data || data;
+            const rawBase64 = payload?.Qrcode || payload?.qrcode || payload?.base64 || payload?.qr || data?.qrcode?.base64;
+            const rawCode = payload?.Code || payload?.code || data?.qrcode?.code;
+            if (res.ok && (rawBase64 || rawCode)) {
+              const qrUrl = typeof rawBase64 === 'string' && rawBase64.startsWith('data:image')
+                ? rawBase64
+                : typeof rawBase64 === 'string' && rawBase64.length > 30
+                ? `data:image/png;base64,${rawBase64}`
+                : null;
+              return {
+                success: true,
+                qrCodeDataUrl: qrUrl || (await generateInstantQR(rawCode)),
+                code: rawCode,
+                pairingCode: payload?.pairingCode,
+              };
+            }
+          } catch {
+            // Try next endpoint format
           }
-        } catch {
-          // Try next endpoint format
         }
       }
 
