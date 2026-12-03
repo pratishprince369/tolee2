@@ -327,15 +327,45 @@ export function RetailerCustomersAndShootsTab({
           data?.error || `QR generation failed (HTTP ${res.status}). Please wake Render and retry.`
         );
       } else {
-        if (data.qrBase64) setEvoQr(data.qrBase64);
         if (data.status === 'CONNECTED') {
           setEvoQr(null);
-          setStatusMsg(`WhatsApp Connected (${data.phoneNumber || 'Linked Device'})!`);
+          const who = [data.profileName, data.phoneNumber].filter(Boolean).join(' • ');
+          setStatusMsg(`Connected as ${who || 'Linked WhatsApp'}!`);
+        } else if (data.qrBase64) {
+          setEvoQr(data.qrBase64);
+          setStatusMsg('QR Code ready — scan with WhatsApp → Linked Devices → Link a Device.');
+        } else {
+          setWaError('QR image was not returned by the server. Please try again.');
         }
         loadWhatsapp();
       }
     } catch (err: any) {
       setWaError(err?.message || 'Network error while generating WhatsApp QR code.');
+    } finally {
+      setWaBusy(false);
+    }
+  };
+
+  const disconnectWhatsappQr = async () => {
+    setWaBusy(true);
+    setStatusMsg(null);
+    setWaError(null);
+    try {
+      const res = await fetch('/api/expo/retailer/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'DISCONNECT_QR', listingId: listing.id }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setWaError(data?.error || 'Failed to disconnect WhatsApp.');
+      } else {
+        setEvoQr(null);
+        setStatusMsg('WhatsApp unlinked. You can generate a new QR code to link another number.');
+        loadWhatsapp();
+      }
+    } catch (err: any) {
+      setWaError(err?.message || 'Network error while disconnecting WhatsApp.');
     } finally {
       setWaBusy(false);
     }
@@ -350,14 +380,21 @@ export function RetailerCustomersAndShootsTab({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'CHECK_QR_STATUS', listingId: listing.id }),
         });
-        const data = await res.json();
-        if (data?.success && data.status === 'CONNECTED') {
+        const data = await res.json().catch(() => null);
+        if (!data?.success) return;
+        if (data.status === 'CONNECTED') {
           setEvoQr(null);
-          setStatusMsg(`WhatsApp Connected (${data.phoneNumber || 'Linked Device'})!`);
+          const who = [data.profileName, data.phoneNumber].filter(Boolean).join(' • ');
+          setStatusMsg(`Connected as ${who || 'Linked WhatsApp'}!`);
           loadWhatsapp();
+        } else if (data.status === 'EXPIRED') {
+          setEvoQr(null);
+          setWaError('QR code expired (or max QR refreshes reached). Click Generate WhatsApp QR Code for a fresh QR.');
+        } else if (data.qrBase64) {
+          setEvoQr(data.qrBase64);
         }
       } catch {}
-    }, 5000);
+    }, 3000);
     return () => clearInterval(timer);
   }, [section, evoQr, waConfig?.connectionStatus]);
 
@@ -425,7 +462,11 @@ export function RetailerCustomersAndShootsTab({
             <span>WhatsApp Shoot (Direct QR Connection)</span>
           </h2>
           <p className="text-xs text-slate-500">
-            Status: <strong>{waConfig?.connectionStatus || 'DISCONNECTED'}</strong> {waConfig?.displayPhone ? `(${waConfig.displayPhone})` : ''} • Monthly Usage: {waUsage.used} / {waUsage.limit}
+            Status: <strong>{waConfig?.connectionStatus || 'DISCONNECTED'}</strong>{' '}
+            {waConfig?.connectionStatus === 'CONNECTED' && (waConfig?.displayPhone || waConfig?.profileName)
+              ? `• Connected as ${[waConfig?.profileName, waConfig?.displayPhone].filter(Boolean).join(' • ')}`
+              : ''}{' '}
+            • Monthly Usage: {waUsage.used} / {waUsage.limit}
           </p>
         </div>
         {isDemo && (
@@ -464,23 +505,28 @@ export function RetailerCustomersAndShootsTab({
               </p>
               <div className="pt-1 flex flex-wrap items-center gap-2">
                 <Button type="button" onClick={checkEvolutionQr} disabled={waBusy} className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold">
-                  {waBusy ? 'Generating QR...' : waConfig?.connectionStatus === 'CONNECTED' ? 'Refresh QR / Status' : 'Generate WhatsApp QR Code'}
+                  {waBusy ? 'Generating QR...' : waConfig?.connectionStatus === 'CONNECTED' ? 'Refresh Status' : 'Generate WhatsApp QR Code'}
                 </Button>
+                {waConfig?.connectionStatus === 'CONNECTED' && (
+                  <Button type="button" variant="outline" onClick={disconnectWhatsappQr} disabled={waBusy} className="border-rose-300 text-rose-700 hover:bg-rose-50 rounded-xl text-xs font-bold">
+                    Disconnect / Unlink
+                  </Button>
+                )}
                 <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
                   waConfig?.connectionStatus === 'CONNECTED'
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-amber-100 text-amber-800'
                 }`}>
                   {waConfig?.connectionStatus === 'CONNECTED'
-                    ? `Connected ${waConfig?.displayPhone ? `(${waConfig.displayPhone})` : ''}`
+                    ? `Connected as ${[waConfig?.profileName, waConfig?.displayPhone].filter(Boolean).join(' • ') || 'Linked WhatsApp'}`
                     : 'Not Paired (Direct Shoot Still Works)'}
                 </span>
               </div>
             </div>
             {evoQr && (
-              <div className="p-2 rounded-2xl bg-white border border-slate-200 shadow-xs text-center">
-                <img src={evoQr} alt="WhatsApp QR Code" className="w-40 h-40 rounded-xl" />
-                <div className="text-[10px] font-bold text-slate-500 mt-1">Scan with WhatsApp</div>
+              <div className="p-3 rounded-2xl bg-white border-2 border-emerald-500 shadow-sm text-center">
+                <img src={evoQr} alt="WhatsApp QR Code" className="w-44 h-44 rounded-xl mx-auto" />
+                <div className="text-[11px] font-bold text-emerald-700 mt-1.5">Scan with WhatsApp → Linked Devices</div>
               </div>
             )}
           </div>

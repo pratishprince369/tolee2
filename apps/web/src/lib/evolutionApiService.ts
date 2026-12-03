@@ -21,8 +21,16 @@ export interface EvolutionConnectionState {
   state: 'open' | 'connecting' | 'close' | 'DISCONNECTED';
   instanceName: string;
   phoneNumber?: string | null;
+  profileName?: string | null;
   qrCodeBase64?: string | null;
   pairingCode?: string | null;
+}
+
+export function formatWhatsAppJidToPhone(jid: string | null | undefined): string | null {
+  if (!jid) return null;
+  const raw = String(jid).split('@')[0].split(':')[0].replace(/\D/g, '');
+  if (raw.length < 10) return null;
+  return `+${raw}`;
 }
 
 export class EvolutionApiService {
@@ -226,23 +234,87 @@ export class EvolutionApiService {
   }
 
   /**
-   * 3. Get Real Connection State (Evolution Go /instance/status + Evolution v2)
+   * Fetch existing QR code once without re-creating instance (used for 3s polling)
    */
-  async getConnectionState(instanceName: string): Promise<EvolutionConnectionState> {
-    const instToken = this.getInstanceToken(instanceName);
+  async fetchCurrentQr(
+    instanceName: string,
+    customToken?: string
+  ): Promise<{ success: boolean; qrCodeDataUrl?: string; error?: string }> {
+    if (!this.baseUrl) return { success: false, error: 'EVOLUTION_GO_URL is not configured.' };
+    const instToken = customToken || this.getInstanceToken(instanceName);
+    try {
+      const res = await fetch(`${this.baseUrl}/instance/qr`, {
+        headers: this.getHeaders(instToken),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json().catch(() => ({}));
+      const payload = data?.data || data;
+      const rawBase64 = payload?.Qrcode || payload?.qrcode || payload?.base64 || payload?.qr;
+      const rawCode = payload?.Code || payload?.code;
+      if (res.ok && (rawBase64 || rawCode)) {
+        const qrUrl =
+          typeof rawBase64 === 'string' && rawBase64.startsWith('data:image')
+            ? rawBase64
+            : typeof rawBase64 === 'string' && rawBase64.length > 30
+              ? `data:image/png;base64,${rawBase64}`
+              : null;
+        return {
+          success: true,
+          qrCodeDataUrl: qrUrl || (await QRCode.toDataURL(String(rawCode), { margin: 2, scale: 8 })),
+        };
+      }
+      return { success: false, error: data?.error || data?.message || undefined };
+    } catch (err: any) {
+      return { success: false, error: err?.message };
+    }
+  }
+
+  /**
+   * Check if a specific instance name already exists on Evolution Go
+   */
+  async findInstanceByName(instanceName: string): Promise<{ id?: string; name: string; token?: string; jid?: string; connected?: boolean } | null> {
+    if (!this.baseUrl) return null;
+    try {
+      const res = await fetch(`${this.baseUrl}/instance/all`, {
+        headers: this.getHeaders(),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => ({}));
+      const list = Array.isArray(data?.data) ? data.data : [];
+      return list.find((i: any) => i?.name === instanceName) || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 3. Get Real Connection State (Evolution Go /instance/status + /instance/all JID + Evolution v2)
+   */
+  async getConnectionState(instanceName: string, customToken?: string): Promise<EvolutionConnectionState> {
+    const instToken = customToken || this.getInstanceToken(instanceName);
     try {
       const goRes = await fetch(`${this.baseUrl}/instance/status`, {
         headers: this.getHeaders(instToken),
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(8000),
       });
       if (goRes.ok) {
         const goData = await goRes.json().catch(() => ({}));
         const st = goData?.data || goData;
         const isOpen = Boolean(st?.Connected || st?.LoggedIn || st?.connected || st?.loggedIn);
+        let phone = formatWhatsAppJidToPhone(st?.Jid || st?.jid);
+        let profileName: string | null = st?.PushName || st?.pushName || null;
+
+        if (isOpen && !phone) {
+          const info = await this.findInstanceByName(instanceName);
+          phone = formatWhatsAppJidToPhone(info?.jid);
+        }
+
         return {
           instanceName,
           state: isOpen ? 'open' : 'connecting',
-          phoneNumber: st?.Jid || st?.jid || null,
+          phoneNumber: phone,
+          profileName,
         };
       }
     } catch {}
@@ -250,7 +322,7 @@ export class EvolutionApiService {
     try {
       const url = `${this.baseUrl}/instance/connectionState/${encodeURIComponent(instanceName)}`;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2500);
+      const timeout = setTimeout(() => controller.abort(), 3000);
 
       const res = await fetch(url, {
         headers: this.getHeaders(),
@@ -264,7 +336,7 @@ export class EvolutionApiService {
         return {
           instanceName,
           state: state === 'open' ? 'open' : state === 'connecting' ? 'connecting' : 'close',
-          phoneNumber: data?.instance?.ownerJid ? `+${data.instance.ownerJid.split('@')[0]}` : null,
+          phoneNumber: formatWhatsAppJidToPhone(data?.instance?.ownerJid),
         };
       }
     } catch {}
@@ -374,20 +446,27 @@ export class EvolutionApiService {
   }
 
   /**
-   * 6. Logout & Delete Instance
+   * 6. Logout & Disconnect Instance (Evolution Go + Evolution v2)
    */
-  async logoutInstance(instanceName: string): Promise<boolean> {
+  async logoutInstance(instanceName: string, customToken?: string): Promise<boolean> {
+    const instToken = customToken || this.getInstanceToken(instanceName);
     try {
-      const url = `${this.baseUrl}/instance/logout/${encodeURIComponent(instanceName)}`;
-      await fetch(url, {
-        method: 'DELETE',
-        headers: this.getHeaders(),
+      await fetch(`${this.baseUrl}/instance/disconnect`, {
+        method: 'POST',
+        headers: this.getHeaders(instToken),
+        signal: AbortSignal.timeout(6000),
       }).catch(() => {});
 
-      const deleteUrl = `${this.baseUrl}/instance/delete/${encodeURIComponent(instanceName)}`;
-      await fetch(deleteUrl, {
+      await fetch(`${this.baseUrl}/instance/logout`, {
+        method: 'DELETE',
+        headers: this.getHeaders(instToken),
+        signal: AbortSignal.timeout(6000),
+      }).catch(() => {});
+
+      await fetch(`${this.baseUrl}/instance/logout/${encodeURIComponent(instanceName)}`, {
         method: 'DELETE',
         headers: this.getHeaders(),
+        signal: AbortSignal.timeout(4000),
       }).catch(() => {});
 
       return true;
