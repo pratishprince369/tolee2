@@ -24,6 +24,7 @@ import { OpenMuseTaskCard } from '../Components/OpenMuseTaskCard';
 import { LiveBrowserOperatorCanvas } from '../Components/LiveBrowserOperatorCanvas';
 import { getAIDashboardSummary, processAIPersonalMessage, executeConfirmedAIAction, getAgentTasks, cancelAgentTask, resumeAgentTask } from '@/actions/ai-manager';
 import { GenerativeAiStudioModal } from '@/components/GenerativeAiStudioModal';
+import { WhatsAppConnectButton } from '@/components/whatsapp/WhatsAppConnectButton';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 
@@ -1618,6 +1619,9 @@ export function AIDashboard() {
               <Sparkles className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">AI Studio</span>
             </Button>
+
+            {/* Shared WhatsApp Connect Button */}
+            <WhatsAppConnectButton />
 
             {/* Invite Button */}
             <Button

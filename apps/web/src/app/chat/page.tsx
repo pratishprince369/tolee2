@@ -58,6 +58,7 @@ import {
   extractVideoMetadata 
 } from '@/components/chat/MediaAttachmentMessage';
 import { MediaViewerModal, ActiveMediaViewerData } from '@/components/chat/MediaViewerModal';
+import { WhatsAppConnectButton } from '@/components/whatsapp/WhatsAppConnectButton';
 import { AttachmentMenu, AttachmentOption } from '@/components/chat/AttachmentMenu';
 import { AttachmentPreviewModal, PendingAttachmentItem } from '@/components/chat/AttachmentPreviewModal';
 import { VoiceMessagePlayer, VoiceRecorder } from '@/components/chat/VoiceMessage';
@@ -3144,10 +3145,11 @@ export default function ChatPage() {
       {/* Left Chat List (WhatsApp Left Panel) */}
       <div className={`w-full md:w-[350px] lg:w-[400px] flex-shrink-0 border-r border-zinc-100 dark:border-zinc-900 flex flex-col bg-white dark:bg-[#121212] ${activeChat ? 'hidden md:flex' : 'flex'}`}>
         {/* Header */}
-        <div className="h-16 flex items-center justify-between px-4 bg-white dark:bg-zinc-950 border-b border-zinc-100 dark:border-zinc-900">
-          <h2 className="text-xl font-bold text-gray-900 dark:text-white">Chats</h2>
-          <div className="flex gap-2">
-            <Button variant="ghost" size="icon" className="text-gray-500 rounded-full hover:bg-zinc-50 dark:hover:bg-zinc-900"><PlusCircle className="w-5 h-5 stroke-[1.5]" /></Button>
+        <div className="h-16 flex items-center justify-between gap-2 px-4 bg-white dark:bg-zinc-950 border-b border-zinc-100 dark:border-zinc-900">
+          <h2 className="text-xl font-bold text-gray-900 dark:text-white shrink-0">Chats</h2>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <WhatsAppConnectButton />
+            <Button variant="ghost" size="icon" className="text-gray-500 rounded-full hover:bg-zinc-50 dark:hover:bg-zinc-900 shrink-0"><PlusCircle className="w-5 h-5 stroke-[1.5]" /></Button>
             <DropdownMenu>
               <DropdownMenuTrigger className="text-gray-500 rounded-full hover:bg-zinc-50 dark:hover:bg-zinc-900 h-9 w-9 flex items-center justify-center focus:outline-none">
                 <MoreVertical className="w-5 h-5 stroke-[1.5]" />
