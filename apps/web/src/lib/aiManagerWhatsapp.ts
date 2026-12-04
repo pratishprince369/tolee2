@@ -9,20 +9,53 @@ export interface WhatsAppChatResult {
   };
 }
 
-function isWhatsAppShootIntent(text: string): boolean {
-  const hasChannel = /\b(whatsapp|wa)\b/i.test(text);
-  const hasAction = /\b(shoot|bhejo|bhejna|send|offer|campaign|message|status|connect|deal|follow[\s-]?up)\b/i.test(text);
-  return hasChannel && hasAction;
+function isWhatsAppShootIntent(
+  text: string,
+  history: Array<{ role?: string; content?: string }> = []
+): boolean {
+  const t = (text || '').trim();
+  if (!t) return false;
+
+  // Match "whatsapp", "whats app", "wa"
+  const hasChannel = /\b(whats\s*app|wa)\b/i.test(t);
+  const hasAction = /\b(shoot|bhejo|bhejna|send|offer|campaign|message|status|connect(?:ed|ing|ion)?|kare|karo|link|qr)\b/i.test(
+    t
+  );
+  if (hasChannel && hasAction) return true;
+
+  // Direct QR code requests ("send me qr code", "yes send me qr code", "qr dikhao", "qr bhejo")
+  if (/\bqr(\s*code)?\b/i.test(t) && /\b(send|show|dikhao|bhejo|chahiye|generate|scan|yes|haan|please|pls|me)\b/i.test(t)) {
+    return true;
+  }
+
+  // Multi-turn follow-up when previous turns mentioned WhatsApp / QR / connect
+  const recentContext = history
+    .slice(-4)
+    .map((h) => String(h?.content || ''))
+    .join(' ');
+  const recentWasWhatsapp = /\b(whats\s*app|qr\s*code|linked devices|connect(?:ed)?)\b/i.test(recentContext);
+  const isConnectFollowUp = /\b(connect|qr|link|scan|bhejo|send|karo|kare|status|check)\b/i.test(t);
+  if (recentWasWhatsapp && isConnectFollowUp) {
+    return true;
+  }
+
+  return false;
 }
 
 export async function handleAIManagerWhatsAppCommand(params: {
   userId: string;
   text: string;
+  history?: Array<{ role?: string; content?: string }>;
 }): Promise<WhatsAppChatResult | null> {
   const trimmed = (params.text || '').trim();
-  if (!trimmed || !isWhatsAppShootIntent(trimmed)) {
+  if (!trimmed || !isWhatsAppShootIntent(trimmed, params.history || [])) {
     return null;
   }
+
+  console.info('[AI_MANAGER_TOOL] Triggered WHATSAPP_MUSE_START', {
+    userId: params.userId,
+    textLength: trimmed.length,
+  });
 
   return {
     handled: true,

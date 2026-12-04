@@ -226,7 +226,18 @@ export function AIDashboard() {
     return { valid, invalid };
   };
 
-  const showQrInChatAndPoll = async () => {
+  const updateActivityStatus = (activityId: string | undefined, completed: boolean, subtitle: string) => {
+    if (!activityId) return;
+    setActivities((prev) => {
+      const updated = prev.map((a) => (a.id === activityId ? { ...a, completed, subtitle } : a));
+      try {
+        localStorage.setItem('tolee_ai_activities', JSON.stringify(updated));
+      } catch (_) {}
+      return updated;
+    });
+  };
+
+  const showQrInChatAndPoll = async (activityId?: string) => {
     const fetchQr = async () => {
       const res = await fetch('/api/whatsapp/qr', { cache: 'no-store' });
       return res.json().catch(() => null);
@@ -237,6 +248,7 @@ export function AIDashboard() {
       const dashRes = await fetch('/api/whatsapp/dashboard', { cache: 'no-store' }).catch(() => null);
       const dashData = dashRes ? await dashRes.json().catch(() => null) : null;
       const lastRecipients = Array.isArray(dashData?.lastRecipients) ? dashData.lastRecipients : [];
+      updateActivityStatus(activityId, true, `WhatsApp connected (${first.phoneNumber})`);
       appendAiMessage(
         `✅ **WhatsApp Connected!** Connected as **${first.phoneNumber}**\n\nKya WhatsApp shoot karu? Message aur numbers batao.${
           lastRecipients.length > 0 ? `\n\n(Pichhli baar wali list me ${lastRecipients.length} numbers the — **"Pichhli baar wali list use karo"** bhi bol sakte ho.)` : ''
@@ -247,10 +259,12 @@ export function AIDashboard() {
     }
 
     if (!first?.success || !first?.qrImage) {
-      appendAiMessage(`❌ QR generate nahi ho paya: ${first?.error || 'WhatsApp gateway error'}`);
+      updateActivityStatus(activityId, false, 'QR fetch failed');
+      appendAiMessage(`❌ check nahi ho paya, dobara try karo (${first?.error || 'WhatsApp QR error'})`);
       return;
     }
 
+    updateActivityStatus(activityId, true, 'QR shown — waiting for scan');
     const qrMsgId = appendAiMessage(
       '📱 Apne WhatsApp se scan karo: **WhatsApp → Linked Devices → Link a Device**',
       { attachment: { url: first.qrImage, type: 'whatsapp_qr', name: 'WhatsApp QR Code' } }
@@ -309,19 +323,21 @@ export function AIDashboard() {
     }
   };
 
-  const startWhatsappMuseFlow = async () => {
+  const startWhatsappMuseFlow = async (activityId?: string) => {
     setIsLoading(true);
     try {
       const stRes = await fetch('/api/whatsapp/status', { cache: 'no-store' });
       const stData = await stRes.json().catch(() => null);
       if (!stRes.ok || !stData?.success) {
-        appendAiMessage('❌ WhatsApp status check nahi ho paya. Kripya thodi der baad dobara try karein.');
+        updateActivityStatus(activityId, false, 'WhatsApp status check failed');
+        appendAiMessage('❌ check nahi ho paya, dobara try karo.');
         return;
       }
       if (stData.connected && stData.phoneNumber) {
         const dashRes = await fetch('/api/whatsapp/dashboard', { cache: 'no-store' }).catch(() => null);
         const dashData = dashRes ? await dashRes.json().catch(() => null) : null;
         const lastRecipients = Array.isArray(dashData?.lastRecipients) ? dashData.lastRecipients : [];
+        updateActivityStatus(activityId, true, `Verified connected (${stData.phoneNumber})`);
         appendAiMessage(
           `WhatsApp connected hai, **${stData.phoneNumber}**.\n\nKya WhatsApp shoot karu? Message aur numbers batao.${
             lastRecipients.length > 0 ? `\n\n(Pichhli baar wali list me ${lastRecipients.length} numbers the — **"Pichhli baar wali list use karo"** bhi bol sakte ho.)` : ''
@@ -330,10 +346,11 @@ export function AIDashboard() {
         setWaFlow({ step: 'COLLECT', aiRewrite: true, lastRecipients });
       } else {
         appendAiMessage('WhatsApp connected nahi hai.');
-        await showQrInChatAndPoll();
+        await showQrInChatAndPoll(activityId);
       }
     } catch {
-      appendAiMessage('❌ WhatsApp status check nahi ho paya.');
+      updateActivityStatus(activityId, false, 'WhatsApp status check failed');
+      appendAiMessage('❌ check nahi ho paya, dobara try karo.');
     } finally {
       setIsLoading(false);
     }
@@ -718,8 +735,13 @@ export function AIDashboard() {
         setMessages(finalMessages);
         saveCurrentThreadMessages(activeThreadId, finalMessages);
 
+        let isWhatsappStart = false;
         if (finalAiMsg.interactiveAction?.type === 'WHATSAPP_MUSE_START') {
-          startWhatsappMuseFlow();
+          isWhatsappStart = true;
+          startWhatsappMuseFlow(newAct.id);
+        }
+        if (!isWhatsappStart) {
+          updateActivityStatus(newAct.id, true, 'Completed & verified');
         }
       } else {
         const errJson = await streamRes.json().catch(() => null);
@@ -758,23 +780,17 @@ export function AIDashboard() {
             browserSession: sessionData,
           };
           if (aiMsg.interactiveAction?.type === 'WHATSAPP_MUSE_START') {
-            startWhatsappMuseFlow();
+            startWhatsappMuseFlow(newAct.id);
+          } else {
+            updateActivityStatus(newAct.id, true, 'Completed & verified');
           }
           const finalMessages = [...updatedMessages, aiMsg];
           setMessages(finalMessages);
           saveCurrentThreadMessages(activeThreadId, finalMessages);
         }
       }
-
-      // Mark activity as completed on right panel
-      setActivities((prev) => {
-        const updated = prev.map((a) => (a.id === newAct.id ? { ...a, completed: true, subtitle: 'Completed & verified' } : a));
-        try {
-          localStorage.setItem('tolee_ai_activities', JSON.stringify(updated));
-        } catch (_) {}
-        return updated;
-      });
     } catch (err: any) {
+      updateActivityStatus(newAct.id, false, 'Request failed');
       const errMsg: Message = {
         id: `err_${Date.now()}`,
         sender: 'Tolee AI Manager',

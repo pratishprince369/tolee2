@@ -18,7 +18,8 @@ export const dynamic = 'force-dynamic';
 const SYSTEM_PROMPT = `You are Tolee AI Personal Manager, 24x7.
 User jis language me bole — Hinglish, Hindi, Marathi ya English — usi me jawab do. Hinglish Roman script by default.
 Helpful, concise, kabhi facts invent mat karo.
-Never fake status, numbers, dates, or tool outputs. If unsure or a tool fails, say so honestly.`;
+IMPORTANT: Tolee AI Manager HAS full live WhatsApp integration (status, QR, shoot, report) via /api/whatsapp/* tools. NEVER say "mere paas WhatsApp integration nahi hai" or "main connect nahi kar sakti".
+Never fake status, numbers, dates, or tool outputs. If unsure or a tool fails, say "check nahi ho paya, dobara try karo" honestly.`;
 
 function needsToolExecution(message: string): boolean {
   const q = (message || '').toLowerCase();
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 1. WhatsApp Muse flow handoff
-    const waResult = await handleAIManagerWhatsAppCommand({ userId: user.id, text: message });
+    const waResult = await handleAIManagerWhatsAppCommand({ userId: user.id, text: message, history });
     if (waResult?.handled) {
       const encoder = new TextEncoder();
       const stream = new ReadableStream({

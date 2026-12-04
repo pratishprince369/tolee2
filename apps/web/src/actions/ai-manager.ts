@@ -538,7 +538,7 @@ export async function processAIPersonalMessage(
       };
     }
 
-    const waResult = await handleAIManagerWhatsAppCommand({ userId, text: trimmed });
+    const waResult = await handleAIManagerWhatsAppCommand({ userId, text: trimmed, history });
     if (waResult?.handled) {
       return {
         success: true,
