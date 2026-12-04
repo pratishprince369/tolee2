@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { AIMessageRenderer } from '../Components/AIMessageRenderer';
 import { useVoiceChat } from '../Components/useVoiceChat';
+import { VoiceModeOverlay } from '../Components/VoiceModeOverlay';
 import { OpenDotsApprovalCard } from '../Components/OpenDotsApprovalCard';
 import { OpenMuseTaskCard } from '../Components/OpenMuseTaskCard';
 import { LiveBrowserOperatorCanvas } from '../Components/LiveBrowserOperatorCanvas';
@@ -98,6 +99,7 @@ export function AIDashboard() {
   }>({ step: 'IDLE', aiRewrite: true });
   const [searchThreadQuery, setSearchThreadQuery] = useState('');
   const [isListening, setIsListening] = useState(false);
+  const [isVoiceOverlayOpen, setIsVoiceOverlayOpen] = useState(false);
   const handleSendMessageRef = useRef<((text?: string) => void) | null>(null);
   const voiceChat = useVoiceChat({
     onTranscriptCommit: (transcript) => handleSendMessageRef.current?.(transcript),
@@ -2006,22 +2008,10 @@ export function AIDashboard() {
               {/* Voice / Mic Button */}
               <button
                 type="button"
-                onPointerDown={() => {
-                  if (voiceChat.voiceEnabled && voiceChat.voiceMode === 'push-to-talk') {
-                    voiceChat.startListening('push-to-talk');
-                  }
-                }}
-                onPointerUp={() => {
-                  if (voiceChat.voiceEnabled && voiceChat.voiceMode === 'push-to-talk' && voiceChat.isListening) {
-                    voiceChat.stopListening();
-                  }
-                }}
                 onClick={() => {
                   if (voiceChat.voiceEnabled) {
-                    if (voiceChat.voiceMode === 'hands-free') {
-                      if (voiceChat.isListening) voiceChat.stopListening();
-                      else voiceChat.startListening('hands-free');
-                    }
+                    setIsVoiceOverlayOpen(true);
+                    voiceChat.startListening('hands-free');
                     return;
                   }
                   if (!('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {
@@ -2043,11 +2033,7 @@ export function AIDashboard() {
                 }}
                 title={
                   voiceChat.voiceEnabled
-                    ? voiceChat.voiceMode === 'push-to-talk'
-                      ? 'Hold to speak (Push-to-Talk)'
-                      : voiceChat.isListening
-                        ? 'Tap to stop'
-                        : 'Tap for hands-free voice'
+                    ? 'Open Voice Mode'
                     : isListening
                       ? 'Listening...'
                       : 'Voice input'
@@ -2544,6 +2530,29 @@ export function AIDashboard() {
         onClose={() => setIsGenerativeStudioOpen(false)}
         title="Tolee AI Creative Studio"
       />
+
+      {voiceChat.voiceEnabled && (
+        <VoiceModeOverlay
+          isOpen={isVoiceOverlayOpen}
+          onClose={() => {
+            setIsVoiceOverlayOpen(false);
+            voiceChat.stopListening();
+            voiceChat.stopSpeaking();
+          }}
+          messages={messages}
+          isThinking={isLoading}
+          isListening={voiceChat.isListening}
+          isSpeaking={voiceChat.isSpeaking}
+          isSpeakerMuted={voiceChat.isMuted}
+          onToggleSpeakerMute={voiceChat.toggleMute}
+          partialTranscript={voiceChat.partialTranscript}
+          voiceNotice={voiceChat.voiceNotice}
+          onDismissNotice={() => voiceChat.setVoiceNotice(null)}
+          onStartListening={() => voiceChat.startListening('hands-free')}
+          onStopListening={voiceChat.stopListening}
+          onSendTypedMessage={(t) => handleSendMessage(t)}
+        />
+      )}
     </div>
   );
 }
