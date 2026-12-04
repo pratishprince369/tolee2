@@ -141,3 +141,158 @@ export async function getToleeChatInbox(
     };
   }
 }
+
+export interface ToleeChatSendReceipt {
+  success: boolean;
+  messageId?: string;
+  chatId?: string;
+  peerId?: string;
+  peerName?: string;
+  sentAtISO?: string;
+  sentAtLabel?: string;
+  link?: string;
+  error?: string;
+}
+
+/**
+ * Resolves a peer user by name/username (preferring existing DM peers first).
+ */
+export async function resolveToleeChatPeer(
+  userId: string,
+  recipientQuery: string
+): Promise<{ peerId: string; peerName: string; chatId?: string } | null> {
+  const q = String(recipientQuery || '').trim();
+  if (!q) return null;
+
+  // 1. Check existing DM peers first
+  const dms = await prisma.chat.findMany({
+    where: { isGroupChat: false, participants: { some: { userId } } },
+    include: { participants: true },
+  });
+  const dmPeerIds = Array.from(
+    new Set(
+      dms
+        .map((dm) => dm.participants.find((p) => p.userId !== userId)?.userId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+  if (dmPeerIds.length > 0) {
+    const matchedDmUser = await prisma.user.findFirst({
+      where: {
+        id: { in: dmPeerIds },
+        OR: [
+          { name: { contains: q, mode: 'insensitive' } },
+          { username: { contains: q, mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true, name: true, username: true },
+    });
+    if (matchedDmUser) {
+      const dm = dms.find((d) => d.participants.some((p) => p.userId === matchedDmUser.id));
+      return {
+        peerId: matchedDmUser.id,
+        peerName: matchedDmUser.name || matchedDmUser.username || q,
+        chatId: dm?.id,
+      };
+    }
+  }
+
+  // 2. Fallback to global user search
+  const userMatch = await prisma.user.findFirst({
+    where: {
+      id: { not: userId },
+      OR: [
+        { name: { contains: q, mode: 'insensitive' } },
+        { username: { contains: q, mode: 'insensitive' } },
+      ],
+    },
+    select: { id: true, name: true, username: true },
+  });
+  if (!userMatch) return null;
+
+  return {
+    peerId: userMatch.id,
+    peerName: userMatch.name || userMatch.username || q,
+  };
+}
+
+/**
+ * Sends a REAL Tolee Chat DM message and returns a DB-backed delivery receipt.
+ */
+export async function sendToleeChatMessage(params: {
+  userId: string;
+  recipientQuery: string;
+  messageText: string;
+}): Promise<ToleeChatSendReceipt> {
+  try {
+    const text = String(params.messageText || '').trim();
+    if (!text) {
+      return { success: false, error: 'Message text empty hai.' };
+    }
+
+    const peer = await resolveToleeChatPeer(params.userId, params.recipientQuery);
+    if (!peer) {
+      return { success: false, error: `"${params.recipientQuery}" naam ka user Tolee Chat par nahi mila.` };
+    }
+
+    let chatId = peer.chatId;
+    if (!chatId) {
+      const existing = await prisma.chat.findFirst({
+        where: {
+          isGroupChat: false,
+          AND: [
+            { participants: { some: { userId: params.userId } } },
+            { participants: { some: { userId: peer.peerId } } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (existing) {
+        chatId = existing.id;
+      } else {
+        const created = await prisma.chat.create({
+          data: {
+            isGroupChat: false,
+            status: 'accepted',
+            participants: {
+              create: [{ userId: params.userId }, { userId: peer.peerId }],
+            },
+          },
+          select: { id: true },
+        });
+        chatId = created.id;
+      }
+    }
+
+    const msg = await prisma.message.create({
+      data: {
+        chatId,
+        senderId: params.userId,
+        content: text,
+        isRead: false,
+      },
+      select: { id: true, createdAt: true },
+    });
+
+    console.info('[TOLEE_CHAT_SEND_RECEIPT]', {
+      userId: params.userId,
+      chatId,
+      messageId: msg.id,
+      at: msg.createdAt.toISOString(),
+    });
+
+    return {
+      success: true,
+      messageId: msg.id,
+      chatId,
+      peerId: peer.peerId,
+      peerName: peer.peerName,
+      sentAtISO: msg.createdAt.toISOString(),
+      sentAtLabel: msg.createdAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      link: `/chat?chatId=${chatId}`,
+    };
+  } catch (err: any) {
+    console.error('[TOLEE_CHAT_SEND_ERROR]', err?.message || err);
+    return { success: false, error: err?.message || 'Database write failed' };
+  }
+}

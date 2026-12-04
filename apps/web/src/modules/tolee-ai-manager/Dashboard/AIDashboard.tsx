@@ -222,6 +222,38 @@ export function AIDashboard() {
   const [activities, setActivities] = useState<ActivityItem[]>([]);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const seenBriefingIdsRef = useRef<Set<string>>(new Set());
+
+  // Always-Active Proactive Watcher & Briefing (deduped + respects quiet hours for background pings)
+  useEffect(() => {
+    let active = true;
+    const checkBriefing = async (isInitial: boolean) => {
+      try {
+        const res = await fetch('/api/ai-manager/briefing', { cache: 'no-store' });
+        const data = await res.json().catch(() => null);
+        if (!active || !data?.success || !Array.isArray(data.items) || data.items.length === 0) return;
+        if (!isInitial && data.isQuietHours) return;
+
+        const fresh = data.items.filter((it: any) => it?.id && !seenBriefingIdsRef.current.has(it.id));
+        if (fresh.length === 0) return;
+        for (const it of fresh) seenBriefingIdsRef.current.add(it.id);
+
+        const lines = fresh.slice(0, 5).map((it: any) => `• ${it.text} ([Open](${it.link}))`);
+        appendAiMessage(`🔔 **Live Update (${fresh.length}):**\n${lines.join('\n')}`);
+      } catch {}
+    };
+
+    checkBriefing(true);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        checkBriefing(false);
+      }
+    }, 45000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   // Load saved threads & activities from localStorage for returning users
   useEffect(() => {
@@ -1942,7 +1974,7 @@ export function AIDashboard() {
                         )}
                     </div>
                   )}
-                  {msg.interactiveAction.type === 'WHATSAPP_SEND_CONFIRM' && (
+                  {(msg.interactiveAction.type === 'WHATSAPP_SEND_CONFIRM' || msg.interactiveAction.type === 'TOLEE_CHAT_SEND_CONFIRM') && (
                     <>
                       <Button
                         size="sm"

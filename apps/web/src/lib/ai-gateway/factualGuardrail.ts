@@ -12,7 +12,7 @@ const FACTUAL_CLAIM_PATTERNS: Array<{ name: string; regex: RegExp }> = [
   },
   {
     name: 'whatsapp_send_claim',
-    regex: /\b(message\s+(?:sent|bhej\s+diya)|shoot\s+(?:sent|completed|started|bhej\s+diya))\b/i,
+    regex: /\b(message\s+(?:sent|bhej\s+diya|deliver\s+ho\s+gaya)|dobara\s+message\s+bhej\s+diya|shoot\s+(?:sent|completed|started|bhej\s+diya)|post\s+kar\s+diya|publish\s+kar\s+diya|done\.\s*(?:mainne|maine).*bhej\s+diya)\b/i,
   },
   {
     name: 'music_playback_claim',

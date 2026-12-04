@@ -1,4 +1,4 @@
-import { getToleeChatInbox } from '@/lib/toleeChatInboxService';
+import { getToleeChatInbox, resolveToleeChatPeer, sendToleeChatMessage } from '@/lib/toleeChatInboxService';
 
 export interface InboxRouterResult {
   handled: boolean;
@@ -73,6 +73,30 @@ function isAmbiguousChatQuery(
   return true;
 }
 
+function extractToleeSendParts(text: string): { recipient: string | null; message: string | null } {
+  const t = (text || '').trim();
+  const quoted = t.match(/["'“”‘’]([^"'“”‘’]{1,500})["'“”‘’]/);
+  const message = quoted?.[1]?.trim() || null;
+
+  const beforeKo = t.match(/^(.+?)\s+ko\b/i);
+  const recipient = beforeKo?.[1]
+    ? beforeKo[1].replace(/\b(tolee\s*chat\s*(?:se|par|pe|me)?|message|msg|send|bhejo)\b/gi, '').trim()
+    : null;
+
+  if (!message && beforeKo) {
+    const afterKo = t
+      .slice(beforeKo[0].length)
+      .replace(/\b(tolee\s*chat\s*(?:se|par|pe|me)?|yeh|ye|message|msg|bhejo|bhej\s*do|send\s*karo|likh\s*do)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (afterKo.length >= 2) {
+      return { recipient: recipient || null, message: afterKo };
+    }
+  }
+
+  return { recipient: recipient || null, message };
+}
+
 export async function handleToleeOrAmbiguousInbox(params: {
   userId: string;
   text: string;
@@ -80,6 +104,82 @@ export async function handleToleeOrAmbiguousInbox(params: {
 }): Promise<InboxRouterResult | null> {
   const trimmed = (params.text || '').trim();
   const history = params.history || [];
+
+  // 0a. Confirmation reply for pending Tolee Chat send ("haan bhejo", "हां भेजो", "yes")
+  const lastAssistant = [...history].reverse().find((h) => h?.role === 'assistant')?.content || '';
+  if (
+    /Confirm karein:.*Tolee Chat par yeh message bhejun/i.test(lastAssistant) &&
+    /^(haan|ha|yes|ok|okay|confirm|bhejo|bhej\s*do|send|kar\s*do|kardo|हां|हाँ)/i.test(trimmed)
+  ) {
+    const toMatch = lastAssistant.match(/\*\*To:\*\*\s*([^\n]+)/);
+    const msgMatch = lastAssistant.match(/\*\*Message:\*\*\s*"([\s\S]+?)"/);
+    const recipientQuery = toMatch?.[1]?.trim() || '';
+    const messageText = msgMatch?.[1]?.trim() || '';
+    if (recipientQuery && messageText) {
+      const receipt = await sendToleeChatMessage({
+        userId: params.userId,
+        recipientQuery,
+        messageText,
+      });
+      if (!receipt.success || !receipt.messageId) {
+        return {
+          handled: true,
+          verified: false,
+          failed: true,
+          failReason: receipt.error || 'Send failed',
+          response: `❌ Bhej nahi paya, wajah: ${receipt.error || 'message save nahi hua'}`,
+        };
+      }
+      return {
+        handled: true,
+        verified: true,
+        response: `✅ **Tolee Chat Message Sent!**\n• **To:** ${receipt.peerName}\n• **Message:** "${messageText}"\n• **Receipt ID:** \`${receipt.messageId}\`\n• **Time:** ${receipt.sentAtLabel}\n• **Verify:** [Open Chat](${receipt.link})`,
+        interactiveAction: {
+          type: 'TOLEE_CHAT_SENT',
+          label: 'View in Tolee Chat',
+          payload: receipt,
+          executed: true,
+        },
+      };
+    }
+  }
+
+  // 0b. New Tolee Chat SEND request ("pratish prince ko Tolee chat se 'khana hua kya?' bhejo")
+  if (
+    !hasExplicitWhatsAppMention(trimmed) &&
+    /\b(ko)\b/i.test(trimmed) &&
+    /\b(bhejo|bhej\s*do|send|likh\s*do|msg\s*karo|message\s*karo)\b/i.test(trimmed) &&
+    (/\b(tolee|chat)\b/i.test(trimmed) || /["'“”‘’]/.test(trimmed))
+  ) {
+    const { recipient, message } = extractToleeSendParts(trimmed);
+    if (!recipient || !message) {
+      return {
+        handled: true,
+        verified: false,
+        response: 'Kis user ko aur kya message bhejna hai? Jaise: `pratish prince ko Tolee chat se "khana hua kya?" bhejo`',
+      };
+    }
+    const peer = await resolveToleeChatPeer(params.userId, recipient);
+    if (!peer) {
+      return {
+        handled: true,
+        verified: false,
+        failed: true,
+        failReason: 'Recipient not found',
+        response: `❌ "${recipient}" naam ka user Tolee Chat par nahi mila. Sahi naam ya username batayein.`,
+      };
+    }
+    return {
+      handled: true,
+      verified: false,
+      response: `Confirm karein: kya main **${peer.peerName}** ko Tolee Chat par yeh message bhejun?\n\n• **To:** ${peer.peerName}\n• **Message:** "${message}"\n\nBhejne ke liye **"Haan, bhejo"** bolen.`,
+      interactiveAction: {
+        type: 'TOLEE_CHAT_SEND_CONFIRM',
+        label: `Send to ${peer.peerName}`,
+        payload: { recipientQuery: peer.peerName, messageText: message },
+      },
+    };
+  }
 
   if (isExplicitToleeChatIntent(trimmed, history)) {
     console.info('[AI_MANAGER_TOOL] Triggered tolee.chat.inbox', { userId: params.userId });
