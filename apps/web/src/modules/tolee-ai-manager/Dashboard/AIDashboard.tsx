@@ -721,6 +721,7 @@ export function AIDashboard() {
           history: recentHistory,
           clientLocalISO: clientISO,
           timeZone,
+          inputMode: isVoiceOverlayOpen ? 'voice' : 'text',
         }),
       });
 
@@ -788,6 +789,18 @@ export function AIDashboard() {
         const finalMessages = [...updatedMessages, finalAiMsg];
         setMessages(finalMessages);
         saveCurrentThreadMessages(activeThreadId, finalMessages);
+        if (finalAiMsg.interactiveAction?.type === 'STOP_MUSIC_PLAYER' && typeof document !== 'undefined') {
+          document.querySelectorAll('audio').forEach((a) => {
+            try { a.pause(); } catch {}
+          });
+        }
+        if (isVoiceOverlayOpen) {
+          console.info('[VOICE_TRACE]', {
+            rawTranscript: text,
+            routedAction: finalAiMsg.interactiveAction?.type || 'TEXT_REPLY',
+            playerTriggered: finalAiMsg.interactiveAction?.type === 'MUSIC_PLAYER',
+          });
+        }
         voiceChat.speakManagerReply(finalAiMsg.text);
 
         let isWhatsappStart = false;

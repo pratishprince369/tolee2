@@ -10,6 +10,11 @@ export interface VoiceOverlayMessage {
   text: string;
   isAI: boolean;
   time: string;
+  interactiveAction?: {
+    type: string;
+    label: string;
+    payload: any;
+  };
 }
 
 interface VoiceModeOverlayProps {
@@ -206,6 +211,20 @@ export function VoiceModeOverlay({
               }`}
             >
               {m.isAI ? <AIMessageRenderer content={m.text} /> : <span>{m.text}</span>}
+              {m.interactiveAction?.type === 'MUSIC_PLAYER' && m.interactiveAction.payload?.song?.audioUrl && (
+                <div className="mt-2 p-2.5 rounded-xl bg-teal-950/90 border border-teal-500/30 space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase text-teal-300">
+                    {m.interactiveAction.payload.confirmRequired ? 'Suggested • Tolee Songs' : 'Now Playing • Tolee Songs'}
+                  </div>
+                  <div className="text-xs font-bold truncate">{m.interactiveAction.payload.song.title}</div>
+                  <audio
+                    controls
+                    autoPlay={!m.interactiveAction.payload.confirmRequired}
+                    src={m.interactiveAction.payload.song.audioUrl}
+                    className="w-full h-8"
+                  />
+                </div>
+              )}
               <div className={`text-[10px] mt-1 ${m.isAI ? 'text-zinc-500' : 'text-zinc-500'}`}>
                 {m.time}
               </div>

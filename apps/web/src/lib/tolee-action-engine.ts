@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { callNvidiaLLM, generateAIImageWithFallback } from '@/modules/tolee-ai-manager/Core/chat-engine';
 import { generateAndVerifyAIImage } from '@/modules/tolee-ai-manager/Core/image-verification-engine';
+import { fuzzyScoreSongTitle, normalizeIndicToRoman } from '@/lib/hindiTransliterate';
 
 export interface ActionExecutionContext {
   userId: string;
@@ -1054,40 +1055,66 @@ export async function executeToleeAIAction(ctx: ActionExecutionContext): Promise
   // ==========================================
   // 11. TOLEE SONGS MUSIC & AUDIO ACTION
   // ==========================================
+  const romanCommand = normalizeIndicToRoman(trimmed);
+  const romanLower = romanCommand.toLowerCase();
+
   const isSongsIntent =
-    lower.includes('song') ||
-    lower.includes('gana') ||
-    lower.includes('gaana') ||
-    lower.includes('music') ||
-    /\bplay\b/i.test(lower) ||
-    lower.includes('chalao') ||
-    lower.includes('bajao') ||
-    lower.includes('sunao') ||
-    lower.includes('suno') ||
-    trimmed.includes('गाना') ||
-    trimmed.includes('सॉन्ग') ||
-    trimmed.includes('म्यूजिक') ||
-    trimmed.includes('बजाओ') ||
-    trimmed.includes('चलाओ');
+    romanLower.includes('song') ||
+    romanLower.includes('gana') ||
+    romanLower.includes('gaana') ||
+    romanLower.includes('geet') ||
+    romanLower.includes('music') ||
+    /\bplay\b/i.test(romanLower) ||
+    romanLower.includes('chalao') ||
+    romanLower.includes('bajao') ||
+    romanLower.includes('sunao') ||
+    romanLower.includes('suno');
 
   if (isSongsIntent && !isImageOrCreativeIntent && !isVideoIntent) {
+    // 11a. Stop song command ("gana band karo", "stop the song", "गाना बंद करो")
+    if (/\b(band\s*karo|stop\s*(?:the\s*)?(?:song|music|gana|gaana)|gana\s*band|music\s*band|pause\s*(?:the\s*)?(?:song|music))\b/i.test(romanLower)) {
+      console.info('[AI_MANAGER_TOOL] Tolee Songs stop', { userId, raw: trimmed, normalized: romanCommand });
+      return {
+        success: true,
+        action: 'STOP_SONG',
+        message: '⏹️ Gana band kar diya gaya hai.',
+        interactiveAction: {
+          type: 'STOP_MUSIC_PLAYER',
+          label: 'Stopped Tolee Songs',
+          payload: {},
+        },
+      };
+    }
+
     try {
       const { searchSongsAction } = await import('@/actions/songs');
       const { searchToleeMusic } = await import('@/lib/toleeMusicApi');
 
       const isAccessQuestion =
-        /\b(access|use kar|kar sakti|kar sakte|available)\b/i.test(lower) &&
-        !/\bplay\b|\bbajao\b|\bchalao\b|\bsunao\b/i.test(lower);
+        /\b(access|use kar|kar sakti|kar sakte|available)\b/i.test(romanLower) &&
+        !/\bplay\b|\bbajao\b|\bchalao\b|\bsunao\b/i.test(romanLower);
 
-      let songQuery = trimmed
+      const isVagueGoodSong =
+        /\b(koi\s+achha|koi\s+badiya|any\s+good|some\s+good|good\s+song|nice\s+song)\b/i.test(romanLower);
+
+      let songQuery = romanCommand
         .replace(/^(kya|tum|mere|liye|lekin|tumhare|pass|tolee|songs?|ka|ki|ke|access|hai|na|mujhe|hamko|humko|kripya|please)\b/gi, ' ')
-        .replace(/\b(kya|tum|mere|liye|lekin|tumhare|pass|tolee|songs?|ka|ki|ke|of|for|the|a|access|hai|na|karoge|karogi|play|karake|karke|karo|kijiye|do|chalao|chala|bajao|sunao|suno|gana|gaana|music|track|गाना|सॉन्ग|म्यूजिक|बजाओ|चलाओ)\b/gi, ' ')
+        .replace(/\b(kya|tum|mere|liye|lekin|tumhare|pass|tolee|songs?|ka|ki|ke|of|for|the|a|an|any|some|koi|achha|badiya|good|nice|access|hai|na|karoge|karogi|play|karake|karke|karo|kijiye|do|chalao|chala|bajao|sunao|suno|gana|gaana|geet|music|track)\b/gi, ' ')
         .replace(/[?!.,]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 
+      if (isVagueGoodSong && !songQuery) {
+        console.info('[AI_MANAGER_TOOL] Tolee Songs vague query -> asking song name', { userId, raw: trimmed, normalized: romanCommand });
+        return {
+          success: true,
+          action: 'ASK_SONG_NAME',
+          message: '🎵 Kaunsa gana play karun? Gaane ya artist ka naam batayein (jaise: "Tere Naam").',
+        };
+      }
+
       const queryToUse = isAccessQuestion ? '' : songQuery;
-      console.info('[AI_MANAGER_TOOL] Tolee Songs search', { userId, query: queryToUse || '(trending)' });
+      console.info('[AI_MANAGER_TOOL] Tolee Songs search', { userId, raw: trimmed, normalized: romanCommand, query: queryToUse || '(trending)' });
 
       // Query same source as /songs page first, then fallback to universal catalog
       let results: any[] = [];
@@ -1101,6 +1128,49 @@ export async function executeToleeAIAction(ctx: ActionExecutionContext): Promise
       if (results.length === 0) {
         const fallbackTracks = await searchToleeMusic(queryToUse || 'trending').catch(() => []);
         if (Array.isArray(fallbackTracks)) results = fallbackTracks;
+      }
+
+      // Fuzzy match fallback when exact catalog search returns nothing for a specific songQuery
+      if (results.length === 0 && songQuery) {
+        const poolRes = await searchSongsAction('').catch(() => null);
+        const pool: any[] = Array.isArray((poolRes as any)?.songs)
+          ? (poolRes as any).songs
+          : Array.isArray(poolRes)
+            ? poolRes
+            : [];
+        const scored = pool
+          .map((s) => ({ song: s, score: fuzzyScoreSongTitle(songQuery, String(s?.title || '')) }))
+          .filter((x) => x.score >= 0.55)
+          .sort((a, b) => b.score - a.score);
+
+        if (scored.length > 0) {
+          const best = scored[0].song;
+          const artist =
+            best.artistName ||
+            (best.artist && typeof best.artist === 'object' ? (best.artist as any).name : best.artist) ||
+            'Tolee Artist';
+          return {
+            success: true,
+            action: 'PLAY_SONG_FUZZY_CONFIRM',
+            message: `🎵 Exact "${songQuery}" nahi mila — kya aap **"${best.title}"** by **${artist}** sunna chahte hain?`,
+            interactiveAction: {
+              type: 'MUSIC_PLAYER',
+              label: `▶️ Play "${best.title}" on Tolee Songs`,
+              payload: {
+                confirmRequired: true,
+                song: {
+                  id: best.id,
+                  title: best.title,
+                  artistName: artist,
+                  coverUrl: best.coverUrl,
+                  audioUrl: best.audioUrl,
+                  duration: best.duration,
+                },
+                url: `/songs/audio/${best.id}`,
+              },
+            },
+          };
+        }
       }
 
       if (results.length > 0) {
