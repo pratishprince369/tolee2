@@ -54,9 +54,14 @@ export async function GET() {
 
     if (connected && dbSession?.status !== 'CONNECTED') {
       import('@/lib/whatsappInboxService')
-        .then(({ syncWhatsAppInboxForUser }) => syncWhatsAppInboxForUser(userId, { syncMessagesForTopChats: 10 }))
+        .then(({ syncWhatsAppInboxForUser }) => syncWhatsAppInboxForUser(userId, { fullSync: true }))
         .catch(() => {});
     }
+
+    const [chatCount, messageCount] = await Promise.all([
+      prisma.whatsAppChat.count({ where: { userId } }).catch(() => 0),
+      prisma.whatsAppMessage.count({ where: { userId } }).catch(() => 0),
+    ]);
 
     return NextResponse.json(
       {
@@ -66,7 +71,8 @@ export async function GET() {
         phoneNumber,
         profileName,
         connectedAt: connectedAt ? connectedAt.toISOString() : null,
-        lastSyncAt: new Date().toISOString(),
+        lastSyncAt: dbSession?.lastActivityAt ? dbSession.lastActivityAt.toISOString() : new Date().toISOString(),
+        syncStats: { chatCount, messageCount },
       },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
     );

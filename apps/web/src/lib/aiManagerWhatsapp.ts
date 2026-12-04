@@ -1,7 +1,9 @@
 import { callChatCompletionsWithFallback } from '@/lib/ai-gateway/muse-config';
+import { normalizeIndicToRoman } from '@/lib/hindiTransliterate';
 import {
   getUserChatMessages,
   getUserUnreadSummary,
+  getWhatsAppSyncStats,
   listUserWhatsAppChats,
   normalizeWhatsAppDigits,
   sendSingleWhatsAppMessage,
@@ -52,9 +54,14 @@ function isWhatsAppConnectOrShootIntent(
 function detectPhase1InboxIntent(
   text: string,
   history: Array<{ role?: string; content?: string }> = []
-): 'UNREAD' | 'CHAT_HISTORY' | 'CHATS_LIST' | 'SEND_CONFIRM_REPLY' | 'SEND_REQUEST' | null {
+): 'SYNC_STATS' | 'UNREAD' | 'CHAT_HISTORY' | 'CHATS_LIST' | 'SEND_CONFIRM_REPLY' | 'SEND_REQUEST' | null {
   const t = (text || '').trim();
   if (!t) return null;
+
+  // Sync stats ("kitne chats sync hue hain", "whatsapp sync status", "sync status")
+  if (/\b(kitne\s+chats?\s+sync|sync\s+status|chats?\s+sync\s+hue)\b/i.test(t)) {
+    return 'SYNC_STATS';
+  }
 
   // Check if user is replying "haan / yes / bhejo / send" to a pending 1-to-1 send confirmation
   const lastAssistant = [...history].reverse().find((h) => h?.role === 'assistant')?.content || '';
@@ -145,11 +152,33 @@ export async function handleAIManagerWhatsAppCommand(params: {
   text: string;
   history?: Array<{ role?: string; content?: string }>;
 }): Promise<WhatsAppChatResult | null> {
-  const trimmed = (params.text || '').trim();
+  const trimmed = normalizeIndicToRoman((params.text || '').trim());
   if (!trimmed) return null;
 
   const history = params.history || [];
   const phase1Intent = detectPhase1InboxIntent(trimmed, history);
+
+  if (phase1Intent === 'SYNC_STATS') {
+    console.info('[AI_MANAGER_TOOL] Triggered whatsapp.sync.stats', { userId: params.userId });
+    const stats = await getWhatsAppSyncStats(params.userId);
+    if (stats.error && !stats.connected) {
+      return {
+        handled: true,
+        verified: false,
+        failed: true,
+        failReason: stats.error,
+        response: `Abhi sync status check nahi ho paya (${stats.error}).`,
+      };
+    }
+    const lastSyncLabel = stats.lastSyncAt ? new Date(stats.lastSyncAt).toLocaleString('en-IN') : 'abhi tak nahi';
+    return {
+      handled: true,
+      verified: true,
+      response: stats.connected
+        ? `📊 **WhatsApp Sync Status (${stats.phoneNumber})**:\n• Last sync: **${lastSyncLabel}**\n• Synced chats: **${stats.chatCount}**\n• Synced messages: **${stats.messageCount}**`
+        : `WhatsApp abhi connected nahi hai. Synced DB me **${stats.chatCount} chats** aur **${stats.messageCount} messages** hain (last sync: ${lastSyncLabel}).`,
+    };
+  }
 
   if (phase1Intent === 'UNREAD') {
     console.info('[AI_MANAGER_TOOL] Triggered whatsapp.unread.summary', { userId: params.userId });

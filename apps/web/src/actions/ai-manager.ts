@@ -569,8 +569,16 @@ export async function processAIPersonalMessage(
       mediaAttachment,
     });
 
+    const { enforceNoUnverifiedClaim } = await import('@/lib/ai-gateway/factualGuardrail');
+    const guard = enforceNoUnverifiedClaim({
+      turnId: `action_${Date.now()}`,
+      userId,
+      replyText: result.content,
+      toolExecuted: Boolean(result.toolUsed || result.interactiveAction),
+    });
+
     // 🧠 Mem0 Engine: Asynchronously extract and self-improve user preferences (non-blocking)
-    if (userId && trimmed) {
+    if (userId && trimmed && !guard.blocked) {
       ToleeMem0Engine.extractAndStoreMemories(userId, trimmed, result.content).catch((mErr) => {
         console.warn('[Mem0] Background memory extraction notice:', mErr?.message);
       });
@@ -578,7 +586,7 @@ export async function processAIPersonalMessage(
 
     return {
       success: result.success,
-      response: result.content,
+      response: guard.text,
       action: result.toolUsed || result.metadata.intent.toUpperCase(),
       interactiveAction: result.interactiveAction,
       approvalPayload: result.interactiveAction?.type === 'APPROVAL_REQUEST' ? result.interactiveAction.payload : (result as any).approvalPayload,

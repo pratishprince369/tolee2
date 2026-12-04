@@ -322,10 +322,25 @@ export async function POST(req: NextRequest) {
             }
           }
         } finally {
-          if (user.id && message && fullText) {
+          const { enforceNoUnverifiedClaim } = await import('@/lib/ai-gateway/factualGuardrail');
+          const guard = enforceNoUnverifiedClaim({
+            turnId: `stream_${Date.now()}`,
+            userId: user.id,
+            replyText: fullText,
+            toolExecuted: false,
+          });
+          if (user.id && message && fullText && !guard.blocked) {
             ToleeMem0Engine.extractAndStoreMemories(user.id, message, fullText).catch(() => {});
           }
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'DONE' })}\n\n`));
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({
+                type: 'DONE',
+                verified: false,
+                ...(guard.blocked ? { replaceText: guard.text, blockedRule: guard.matchedRule } : {}),
+              })}\n\n`
+            )
+          );
           controller.close();
         }
       },

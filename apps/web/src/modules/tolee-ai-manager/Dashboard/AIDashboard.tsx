@@ -876,7 +876,7 @@ export function AIDashboard() {
 
         const finalAiMsg: Message = {
           ...initialAiMsg,
-          text: aiText || 'Task processed successfully.',
+          text: doneMeta.replaceText || aiText || 'Task processed successfully.',
           approvalPayload: doneMeta.approvalPayload || doneMeta.interactiveAction?.approval,
           interactiveAction: doneMeta.interactiveAction,
           browserSession: sessionData,

@@ -32,7 +32,7 @@ export function normalizeWhatsAppDigits(raw: string): string | null {
  */
 export async function syncWhatsAppInboxForUser(
   userId: string,
-  options?: { syncMessagesForTopChats?: number }
+  options?: { syncMessagesForTopChats?: number; fullSync?: boolean }
 ): Promise<{
   connected: boolean;
   phoneNumber: string | null;
@@ -104,10 +104,13 @@ export async function syncWhatsAppInboxForUser(
     } catch {}
   }
 
-  const topN = Math.min(options?.syncMessagesForTopChats ?? 10, upsertedChats.length);
+  const topN = options?.fullSync
+    ? Math.min(50, upsertedChats.length)
+    : Math.min(options?.syncMessagesForTopChats ?? 10, upsertedChats.length);
+  const perChatLimit = options?.fullSync ? 50 : 30;
   for (let i = 0; i < topN; i++) {
     const ch = upsertedChats[i];
-    const msgs = await EvolutionEngine.fetchChatMessages(instanceName, ch.remoteJid, 30).catch(() => []);
+    const msgs = await EvolutionEngine.fetchChatMessages(instanceName, ch.remoteJid, perChatLimit).catch(() => []);
     for (const m of msgs) {
       try {
         await prisma.whatsAppMessage.upsert({
@@ -132,7 +135,14 @@ export async function syncWhatsAppInboxForUser(
     }
   }
 
-  console.info('[WA_INBOX_SYNC]', { userId, syncedChats, syncedMessages, at: new Date().toISOString() });
+  await prisma.whatsAppSession
+    .updateMany({
+      where: { userId },
+      data: { lastActivityAt: new Date() },
+    })
+    .catch(() => {});
+
+  console.info('[WA_INBOX_SYNC]', { userId, fullSync: Boolean(options?.fullSync), syncedChats, syncedMessages, at: new Date().toISOString() });
 
   return {
     connected: true,
@@ -140,7 +150,37 @@ export async function syncWhatsAppInboxForUser(
     syncedChats,
     syncedMessages,
     partialHistoryNote:
-      'Sirf WhatsApp Web session ke zariye available recent chat history sync hui hai; agar koi purana message show na ho to woh WhatsApp Web ne abhi sync nahi kiya.',
+      'WhatsApp Web session ke zariye available chat history sync hui hai; agar purana history na dikhe to naye messages webhook se real-time me aate rahenge.',
+  };
+}
+
+export async function getWhatsAppSyncStats(userId: string): Promise<{
+  connected: boolean;
+  phoneNumber: string | null;
+  chatCount: number;
+  messageCount: number;
+  lastSyncAt: string | null;
+  error?: string;
+}> {
+  const instanceName = getUserInstanceName(userId);
+  const instanceToken = `tolee_token_${instanceName}`;
+
+  const [chatCount, messageCount, dbSession, live] = await Promise.all([
+    prisma.whatsAppChat.count({ where: { userId } }),
+    prisma.whatsAppMessage.count({ where: { userId } }),
+    prisma.whatsAppSession.findUnique({ where: { userId }, select: { lastActivityAt: true } }),
+    isExternalEvolutionConfigured()
+      ? EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  return {
+    connected: Boolean(live && live.state === 'open' && live.phoneNumber),
+    phoneNumber: live?.phoneNumber || null,
+    chatCount,
+    messageCount,
+    lastSyncAt: dbSession?.lastActivityAt ? dbSession.lastActivityAt.toISOString() : null,
+    ...(!isExternalEvolutionConfigured() ? { error: 'EVOLUTION_GO_URL configured nahi hai' } : {}),
   };
 }
 
