@@ -93,35 +93,36 @@ export async function GET() {
       }),
     ]);
 
-    let status = dbSession?.status || 'DISCONNECTED';
-    let phoneNumber = dbSession?.phoneNumber || null;
+    let status: 'CONNECTED' | 'DISCONNECTED' = 'DISCONNECTED';
+    let phoneNumber: string | null = null;
     let profileName: string | null = null;
+    let connectedAt: Date | null = null;
 
     if (isExternalEvolutionConfigured()) {
       const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
-      if (live) {
-        status = live.state === 'open' ? 'CONNECTED' : 'DISCONNECTED';
-        phoneNumber = live.phoneNumber || phoneNumber;
-        profileName = live.profileName || null;
+      const isTrulyConnected = Boolean(live && live.state === 'open' && live.phoneNumber);
+      status = isTrulyConnected ? 'CONNECTED' : 'DISCONNECTED';
+      phoneNumber = isTrulyConnected ? live!.phoneNumber || null : null;
+      profileName = isTrulyConnected ? live!.profileName || null : null;
+      connectedAt = isTrulyConnected ? dbSession?.lastConnectedAt || new Date() : null;
 
-        await prisma.whatsAppSession.upsert({
-          where: { userId },
-          create: {
-            userId,
-            openwaSessionId: instanceName,
-            phoneNumber,
-            status,
-            lastConnectedAt: status === 'CONNECTED' ? new Date() : null,
-            lastActivityAt: new Date(),
-          },
-          update: {
-            status,
-            phoneNumber: status === 'CONNECTED' ? phoneNumber : null,
-            lastConnectedAt: status === 'CONNECTED' ? dbSession?.lastConnectedAt || new Date() : dbSession?.lastConnectedAt,
-            lastActivityAt: new Date(),
-          },
-        });
-      }
+      await prisma.whatsAppSession.upsert({
+        where: { userId },
+        create: {
+          userId,
+          openwaSessionId: instanceName,
+          phoneNumber,
+          status,
+          lastConnectedAt: connectedAt,
+          lastActivityAt: new Date(),
+        },
+        update: {
+          status,
+          phoneNumber,
+          lastConnectedAt: connectedAt,
+          lastActivityAt: new Date(),
+        },
+      });
     }
 
     const stats = shoots.reduce(
@@ -134,18 +135,23 @@ export async function GET() {
       { totalShoots: 0, totalSent: 0, totalFailed: 0 }
     );
 
-    return NextResponse.json({
-      success: true,
-      connection: {
-        status,
-        phoneNumber,
-        profileName,
-        instanceName,
-        lastConnectedAt: dbSession?.lastConnectedAt || null,
+    return NextResponse.json(
+      {
+        success: true,
+        connection: {
+          connected: status === 'CONNECTED',
+          status,
+          phoneNumber,
+          profileName,
+          instanceName,
+          lastConnectedAt: connectedAt ? connectedAt.toISOString() : null,
+          lastSyncAt: new Date().toISOString(),
+        },
+        stats,
+        shoots,
       },
-      stats,
-      shoots,
-    });
+      { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+    );
   } catch (err: any) {
     console.error('[GET /api/whatsapp/dashboard]:', err);
     return NextResponse.json({ success: false, error: err?.message || 'Failed to load WhatsApp dashboard' }, { status: 500 });
@@ -172,7 +178,7 @@ export async function POST(req: Request) {
         profileName: null,
       }));
 
-      let isConnected = live.state === 'open';
+      let isConnected = live.state === 'open' && Boolean(live.phoneNumber);
       let qrBase64: string | null = null;
       let qrExpired = false;
       let evoError: string | undefined;
@@ -202,21 +208,21 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: evoError || 'Unable to generate QR code.' }, { status: 502 });
       }
 
-      const nextStatus = isConnected ? 'CONNECTED' : 'SCAN_QR';
+      const nextStatus = isConnected ? 'CONNECTED' : 'DISCONNECTED';
       await prisma.whatsAppSession.upsert({
         where: { userId },
         create: {
           userId,
           openwaSessionId: instanceName,
-          phoneNumber: live.phoneNumber || null,
+          phoneNumber: isConnected ? live.phoneNumber || null : null,
           status: nextStatus,
           lastConnectedAt: isConnected ? new Date() : null,
           lastActivityAt: new Date(),
         },
         update: {
           status: nextStatus,
-          phoneNumber: isConnected ? live.phoneNumber || null : undefined,
-          lastConnectedAt: isConnected ? new Date() : undefined,
+          phoneNumber: isConnected ? live.phoneNumber || null : null,
+          lastConnectedAt: isConnected ? new Date() : null,
           lastActivityAt: new Date(),
         },
       });
@@ -224,9 +230,9 @@ export async function POST(req: Request) {
       return NextResponse.json({
         success: true,
         status: nextStatus,
-        qrBase64,
-        phoneNumber: live.phoneNumber || null,
-        profileName: live.profileName || null,
+        qrBase64: isConnected ? null : qrBase64,
+        phoneNumber: isConnected ? live.phoneNumber || null : null,
+        profileName: isConnected ? live.profileName || null : null,
       });
     }
 
@@ -239,13 +245,22 @@ export async function POST(req: Request) {
           openwaSessionId: instanceName,
           status: 'DISCONNECTED',
           phoneNumber: null,
+          lastConnectedAt: null,
         },
         update: {
           status: 'DISCONNECTED',
           phoneNumber: null,
+          lastConnectedAt: null,
+          lastActivityAt: new Date(),
         },
       });
-      return NextResponse.json({ success: true, status: 'DISCONNECTED' });
+      return NextResponse.json({
+        success: true,
+        connected: false,
+        status: 'DISCONNECTED',
+        phoneNumber: null,
+        connectedAt: null,
+      });
     }
 
     if (action === 'PREVIEW_REWRITES') {

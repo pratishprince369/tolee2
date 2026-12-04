@@ -55,17 +55,28 @@ export default function WhatsAppDashboardClient() {
   const [quickPhone, setQuickPhone] = useState('');
   const [quickMsg, setQuickMsg] = useState('');
 
-  const isConnected = connection.status === 'CONNECTED';
-  const connectedLabel =
-    [connection.profileName, connection.phoneNumber].filter(Boolean).join(' • ') || 'Linked WhatsApp';
+  const isConnected = connection.status === 'CONNECTED' && Boolean(connection.phoneNumber);
+  const connectedLabel = [connection.profileName, connection.phoneNumber].filter(Boolean).join(' • ');
 
   const loadDashboard = async () => {
     try {
-      const res = await fetch('/api/whatsapp/dashboard');
+      const [res, statusRes] = await Promise.all([
+        fetch('/api/whatsapp/dashboard', { cache: 'no-store' }),
+        fetch('/api/whatsapp/status', { cache: 'no-store' }),
+      ]);
       const data = await res.json().catch(() => null);
+      const statusData = await statusRes.json().catch(() => null);
       if (res.ok && data?.success) {
-        setConnection(data.connection);
-        if (data.connection?.status === 'CONNECTED') setQrBase64(null);
+        const liveConn = statusData?.success
+          ? {
+              status: statusData.status,
+              phoneNumber: statusData.phoneNumber,
+              profileName: statusData.profileName,
+              lastConnectedAt: statusData.connectedAt,
+            }
+          : data.connection;
+        setConnection(liveConn);
+        if (liveConn?.status === 'CONNECTED' && liveConn?.phoneNumber) setQrBase64(null);
         setStats(data.stats || { totalShoots: 0, totalSent: 0, totalFailed: 0 });
         setShoots(data.shoots || []);
       }
@@ -93,15 +104,17 @@ export default function WhatsAppDashboardClient() {
         });
         const data = await res.json().catch(() => null);
         if (!data?.success) return;
-        if (data.status === 'CONNECTED') {
+        if (data.status === 'CONNECTED' && data.phoneNumber) {
           setQrBase64(null);
+          setErrorMsg(null);
           setStatusMsg(
-            `Your WhatsApp is Connected! You can now send shoots from ${data.phoneNumber || data.profileName || 'your linked number'}.`
+            `Your WhatsApp is Connected! You can now send shoots from ${data.phoneNumber}.`
           );
           loadDashboard();
         } else if (data.status === 'EXPIRED') {
           setQrBase64(null);
-          setErrorMsg('QR code expired. Click Generate WhatsApp QR Code for a fresh QR.');
+          setStatusMsg(null);
+          setErrorMsg('QR expired — Generate new QR');
         } else if (data.qrBase64) {
           setQrBase64(data.qrBase64);
         }
@@ -123,9 +136,9 @@ export default function WhatsAppDashboardClient() {
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success) {
         setErrorMsg(data?.error || `Failed to generate QR (HTTP ${res.status})`);
-      } else if (data.status === 'CONNECTED') {
+      } else if (data.status === 'CONNECTED' && data.phoneNumber) {
         setQrBase64(null);
-        setStatusMsg(`Connected as ${data.phoneNumber || data.profileName || 'Linked WhatsApp'}.`);
+        setStatusMsg(`Connected as ${data.phoneNumber}.`);
         loadDashboard();
       } else if (data.qrBase64) {
         setQrBase64(data.qrBase64);
@@ -409,7 +422,7 @@ export default function WhatsAppDashboardClient() {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={handleGenerateQr} disabled={busy} className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold">
+              <Button type="button" onClick={loadDashboard} disabled={busy} className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold">
                 Refresh Status
               </Button>
               <Button type="button" variant="outline" onClick={handleDisconnect} disabled={busy} className="border-rose-300 text-rose-700 hover:bg-rose-50 rounded-xl text-xs font-bold gap-1.5">

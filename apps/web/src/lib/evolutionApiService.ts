@@ -301,20 +301,27 @@ export class EvolutionApiService {
       if (goRes.ok) {
         const goData = await goRes.json().catch(() => ({}));
         const st = goData?.data || goData;
-        const isOpen = Boolean(st?.Connected || st?.LoggedIn || st?.connected || st?.loggedIn);
+        // Evolution Go sets Connected=true as soon as WS opens to fetch QR; ONLY LoggedIn=true means a phone actually paired.
+        const hasLoggedInFlag = typeof st?.LoggedIn === 'boolean' || typeof st?.loggedIn === 'boolean';
+        const isLoggedIn = hasLoggedInFlag
+          ? Boolean(st?.LoggedIn ?? st?.loggedIn)
+          : Boolean(st?.Connected && (st?.Jid || st?.jid));
         let phone = formatWhatsAppJidToPhone(st?.Jid || st?.jid);
         let profileName: string | null = st?.PushName || st?.pushName || null;
 
-        if (isOpen && !phone) {
+        let instanceConnected = isLoggedIn;
+        if (isLoggedIn && !phone) {
           const info = await this.findInstanceByName(instanceName);
           phone = formatWhatsAppJidToPhone(info?.jid);
+          if (info && info.connected === false) instanceConnected = false;
         }
 
+        const trulyOpen = Boolean(isLoggedIn && instanceConnected && phone);
         return {
           instanceName,
-          state: isOpen ? 'open' : 'connecting',
-          phoneNumber: phone,
-          profileName,
+          state: trulyOpen ? 'open' : 'close',
+          phoneNumber: trulyOpen ? phone : null,
+          profileName: trulyOpen ? profileName : null,
         };
       }
     } catch {}
@@ -463,6 +470,16 @@ export class EvolutionApiService {
         signal: AbortSignal.timeout(6000),
       }).catch(() => {});
 
+      // Delete the Evolution Go instance completely so stored pairing credentials are wiped and next QR is fresh
+      const info = await this.findInstanceByName(instanceName);
+      if (info?.id) {
+        await fetch(`${this.baseUrl}/instance/delete/${encodeURIComponent(info.id)}`, {
+          method: 'DELETE',
+          headers: this.getHeaders(),
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => {});
+      }
+
       await fetch(`${this.baseUrl}/instance/logout/${encodeURIComponent(instanceName)}`, {
         method: 'DELETE',
         headers: this.getHeaders(),
@@ -471,7 +488,7 @@ export class EvolutionApiService {
 
       return true;
     } catch {
-      return true;
+      return false;
     }
   }
 }
