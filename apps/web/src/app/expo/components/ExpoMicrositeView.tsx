@@ -23,7 +23,11 @@ import {
   Award,
   UserPlus,
   UserCheck,
-  AlertTriangle
+  AlertTriangle,
+  Download,
+  Smartphone,
+  Gift,
+  X
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -49,6 +53,12 @@ export function ExpoMicrositeView({
   const router = useRouter();
   const [followStatus, setFollowStatus] = useState<'approved' | 'pending' | null>(initialFollowStatus);
   const [followBusy, setFollowBusy] = useState(false);
+  const [showFollowAppModal, setShowFollowAppModal] = useState(false);
+  const [isFollowGuest, setIsFollowGuest] = useState(false);
+  const [isIosDevice, setIsIosDevice] = useState(false);
+  const [deferredPwaPrompt, setDeferredPwaPrompt] = useState<any>(null);
+  const [showIosGuide, setShowIosGuide] = useState(false);
+  const [pwaStatusMsg, setPwaStatusMsg] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [enquiryForm, setEnquiryForm] = useState({
     customerName: '',
@@ -95,13 +105,48 @@ export function ExpoMicrositeView({
     }
   }, [listing.id, qrStandeeCode]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const ua = navigator.userAgent || '';
+    const ios = /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    setIsIosDevice(ios);
+    if (ios) setShowIosGuide(true);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPwaPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+  }, []);
+
+  const handlePwaInstall = async () => {
+    if (deferredPwaPrompt) {
+      try {
+        await deferredPwaPrompt.prompt();
+        const choice = await deferredPwaPrompt.userChoice;
+        if (choice?.outcome === 'accepted') {
+          setPwaStatusMsg('Tolee App installed! Open it from your Home Screen for daily offers & scratch cards.');
+        }
+        setDeferredPwaPrompt(null);
+      } catch {}
+    } else {
+      setShowIosGuide(true);
+    }
+  };
+
   const handleToggleFollow = async () => {
     if (isOwner) return;
     setFollowBusy(true);
     try {
       const res = await toggleFollow(listing.userId);
       if (!res.success && res.error === 'Unauthorized') {
-        router.push(`/auth/signin?callbackUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        setIsFollowGuest(true);
+        setShowFollowAppModal(true);
         return;
       }
       if (res.success) {
@@ -113,6 +158,8 @@ export function ExpoMicrositeView({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ listingId: listing.id, standeeCode: qrStandeeCode || undefined }),
           }).catch(() => {});
+          setIsFollowGuest(false);
+          setShowFollowAppModal(true);
         }
       }
     } finally {
@@ -768,6 +815,142 @@ export function ExpoMicrositeView({
           className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4 cursor-zoom-out"
         >
           <img src={activeGalleryModal} alt="Preview" className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-2xl" />
+        </div>
+      )}
+
+      {/* FOLLOW -> APP DOWNLOAD & SCRATCH CARD POPUP */}
+      {showFollowAppModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="relative w-full max-w-md rounded-3xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-6 shadow-2xl space-y-4 text-center">
+            <button
+              type="button"
+              onClick={() => setShowFollowAppModal(false)}
+              aria-label="Close"
+              className="absolute top-4 right-4 p-1.5 rounded-full text-slate-400 hover:bg-slate-100 dark:hover:bg-zinc-800"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            {/* Store Logo */}
+            <div className="mx-auto w-20 h-20 rounded-2xl border-2 border-emerald-500/30 bg-slate-50 dark:bg-zinc-800 overflow-hidden flex items-center justify-center shadow-md">
+              {listing.logoUrl || listing.profileUrl ? (
+                <img
+                  src={listing.logoUrl || listing.profileUrl}
+                  alt={listing.brandName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span className="text-2xl font-black text-emerald-600">
+                  {String(listing.brandName || 'T').slice(0, 2).toUpperCase()}
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[11px] font-black">
+                <Gift className="w-3.5 h-3.5" />
+                <span>DAILY OFFERS &amp; SCRATCH CARDS</span>
+              </div>
+              <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                {isFollowGuest
+                  ? `Follow ${listing.brandName} on Tolee App`
+                  : `You're Following ${listing.brandName}!`}
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
+                Daily offers, exclusive <strong>Scratch Cards</strong> aur naye deals pane ke liye{' '}
+                <strong>Tolee App</strong> download / install karein.
+              </p>
+            </div>
+
+            {pwaStatusMsg && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                {pwaStatusMsg}
+              </div>
+            )}
+
+            <div className="space-y-2.5 pt-1">
+              {isIosDevice ? (
+                <>
+                  <Button
+                    type="button"
+                    onClick={handlePwaInstall}
+                    className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs flex items-center justify-center gap-2"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>Install Tolee App on iPhone (Direct PWA)</span>
+                  </Button>
+                  {showIosGuide && (
+                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-left text-[11px] text-slate-700 dark:text-zinc-200 space-y-1">
+                      <div className="font-black text-slate-900 dark:text-white">iPhone Direct Install Steps (Safari):</div>
+                      <div>1. Neeche Safari bar me <strong>Share</strong> icon (⬆️) dabayein.</div>
+                      <div>2. Scroll karke <strong>&quot;Add to Home Screen&quot;</strong> par tap karein aur <strong>Add</strong> dabayein.</div>
+                    </div>
+                  )}
+                  <a
+                    href="https://play.google.com/store/apps/details?id=in.tolee.app"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-[11px] font-bold text-emerald-700 hover:underline pt-1"
+                  >
+                    Using Android? Download on Google Play →
+                  </a>
+                </>
+              ) : (
+                <>
+                  <a
+                    href="https://play.google.com/store/apps/details?id=in.tolee.app"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download Tolee App (Google Play)</span>
+                  </a>
+                  {deferredPwaPrompt && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handlePwaInstall}
+                      className="w-full py-2.5 rounded-xl border-emerald-300 text-emerald-700 font-bold text-xs flex items-center justify-center gap-2"
+                    >
+                      <Smartphone className="w-4 h-4" />
+                      <span>Install Instant Web App (PWA)</span>
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowIosGuide((v) => !v)}
+                    className="text-[11px] font-bold text-slate-500 hover:text-slate-700 underline cursor-pointer"
+                  >
+                    {showIosGuide ? 'Hide iPhone PWA Install Steps' : 'Using iPhone? Install Direct via PWA'}
+                  </button>
+                  {showIosGuide && (
+                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-left text-[11px] text-slate-700 dark:text-zinc-200 space-y-1">
+                      <div className="font-black">iPhone Direct Install (Safari PWA):</div>
+                      <div>1. Tap <strong>Share</strong> (⬆️) in Safari.</div>
+                      <div>2. Tap <strong>&quot;Add to Home Screen&quot;</strong> → <strong>Add</strong>.</div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {isFollowGuest && (
+              <div className="pt-2 border-t border-slate-100 dark:border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() =>
+                    router.push(
+                      `/auth/signin?callbackUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`
+                    )
+                  }
+                  className="text-xs font-bold text-teal-600 hover:underline cursor-pointer"
+                >
+                  Already have Tolee? Sign in on Web to Follow →
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
