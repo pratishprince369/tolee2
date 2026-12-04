@@ -22,6 +22,9 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
   const roomRef = useRef<any>(null);
   const handsFreeActiveRef = useRef(false);
   const finalBufferRef = useRef('');
+  const speakCallIdRef = useRef(0);
+  const lastSpokenRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+  const recognitionInstanceIdRef = useRef(0);
 
   useEffect(() => {
     try {
@@ -41,6 +44,7 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
   }, []);
 
   const stopSpeaking = useCallback(() => {
+    speakCallIdRef.current += 1;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -60,7 +64,12 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
     });
   }, [stopSpeaking]);
 
-  const speakReply = useCallback(
+  /**
+   * SINGLE central speak function for ALL AI Manager replies.
+   * Uses ONLY the latest voice (`hi-IN` / `en-IN` Web SpeechSynthesis; future Kokoro Goonj-1-82M).
+   * Never falls back to any legacy voice or <audio> TTS.
+   */
+  const speakManagerReply = useCallback(
     (rawText: string) => {
       if (!voiceEnabled || isMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
       const clean = String(rawText || '')
@@ -70,17 +79,42 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
         .trim();
       if (!clean) return;
 
+      // Dedup guard: prevent double-speak of the same reply within 600ms
+      const now = Date.now();
+      if (lastSpokenRef.current.text === clean && now - lastSpokenRef.current.at < 600) {
+        return;
+      }
+      lastSpokenRef.current = { text: clean, at: now };
+
       try {
+        // Cancel any in-progress speech before starting the single voice
         window.speechSynthesis.cancel();
+        const callId = ++speakCallIdRef.current;
+
         const utter = new SpeechSynthesisUtterance(clean);
         const voices = window.speechSynthesis.getVoices();
-        const hiVoice = voices.find((v) => /hi[-_]?IN/i.test(v.lang)) || voices.find((v) => /en[-_]?IN/i.test(v.lang));
-        if (hiVoice) utter.voice = hiVoice;
-        utter.lang = hiVoice?.lang || 'hi-IN';
+        const selectedVoice =
+          voices.find((v) => /hi[-_]?IN/i.test(v.lang)) || voices.find((v) => /en[-_]?IN/i.test(v.lang));
+        if (selectedVoice) utter.voice = selectedVoice;
+        utter.lang = selectedVoice?.lang || 'hi-IN';
         utter.rate = 1.03;
-        utter.onstart = () => setIsSpeaking(true);
-        utter.onend = () => setIsSpeaking(false);
-        utter.onerror = () => setIsSpeaking(false);
+
+        console.info('[VOICE_SPEAK]', {
+          count: 1,
+          callId,
+          voice: selectedVoice?.name || utter.lang,
+        });
+
+        utter.onstart = () => {
+          if (speakCallIdRef.current === callId) setIsSpeaking(true);
+        };
+        utter.onend = () => {
+          if (speakCallIdRef.current === callId) setIsSpeaking(false);
+        };
+        utter.onerror = () => {
+          // Never fall back to any old voice — stay silent text-only
+          if (speakCallIdRef.current === callId) setIsSpeaking(false);
+        };
         window.speechSynthesis.speak(utter);
       } catch {
         setIsSpeaking(false);
@@ -100,15 +134,18 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
       await room.connect(data.livekitUrl, data.token);
       roomRef.current = room;
     } catch {
-      // Graceful fallback to browser speech pipeline
+      // Graceful fallback
     }
   }, [livekitConfigured]);
 
   const stopListening = useCallback(() => {
     handsFreeActiveRef.current = false;
+    recognitionInstanceIdRef.current += 1;
     try {
-      recognitionRef.current?.stop();
+      recognitionRef.current?.abort?.();
+      recognitionRef.current?.stop?.();
     } catch {}
+    recognitionRef.current = null;
     setIsListening(false);
   }, []);
 
@@ -116,6 +153,15 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
     async (modeOverride?: VoiceMode) => {
       if (!voiceEnabled) return;
       const activeMode = modeOverride || voiceMode;
+
+      // Stop any previous SpeechRecognition instance so two listeners can never run at once
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort?.();
+          recognitionRef.current.stop?.();
+        } catch {}
+        recognitionRef.current = null;
+      }
 
       // Interrupt manager speech immediately (<500ms) when user starts speaking
       stopSpeaking();
@@ -128,6 +174,7 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
 
       ensureLiveKitRoom().catch(() => {});
 
+      const instanceId = ++recognitionInstanceIdRef.current;
       const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
       const rec = new SpeechRec();
       rec.lang = 'hi-IN';
@@ -137,12 +184,13 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
       finalBufferRef.current = '';
 
       rec.onstart = () => {
+        if (recognitionInstanceIdRef.current !== instanceId) return;
         setIsListening(true);
         setPartialTranscript('');
       };
 
       rec.onresult = (event: any) => {
-        // Interruption safety: cancel TTS on first speech frame
+        if (recognitionInstanceIdRef.current !== instanceId) return;
         stopSpeaking();
         let interim = '';
         let committed = '';
@@ -170,6 +218,7 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
       };
 
       rec.onerror = (err: any) => {
+        if (recognitionInstanceIdRef.current !== instanceId) return;
         const code = String(err?.error || '');
         if (code === 'not-allowed' || code === 'service-not-allowed') {
           setVoiceNotice('Mic permission denied hai. Browser address bar ke lock icon se Microphone Allow karein — tab tak aap type karke baat kar sakte hain.');
@@ -181,6 +230,7 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
       };
 
       rec.onend = () => {
+        if (recognitionInstanceIdRef.current !== instanceId) return;
         setIsListening(false);
         const pending = finalBufferRef.current.trim();
         if (pending) {
@@ -192,7 +242,7 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
         }
         if (handsFreeActiveRef.current) {
           setTimeout(() => {
-            if (handsFreeActiveRef.current) {
+            if (handsFreeActiveRef.current && recognitionInstanceIdRef.current === instanceId) {
               try {
                 rec.start();
               } catch {}
@@ -214,8 +264,10 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
   useEffect(() => {
     return () => {
       handsFreeActiveRef.current = false;
+      recognitionInstanceIdRef.current += 1;
       try {
-        recognitionRef.current?.stop();
+        recognitionRef.current?.abort?.();
+        recognitionRef.current?.stop?.();
       } catch {}
       try {
         roomRef.current?.disconnect();
@@ -238,7 +290,8 @@ export function useVoiceChat({ onTranscriptCommit }: UseVoiceChatOptions) {
     setVoiceNotice,
     startListening,
     stopListening,
-    speakReply,
+    speakManagerReply,
+    speakReply: speakManagerReply,
     stopSpeaking,
   };
 }

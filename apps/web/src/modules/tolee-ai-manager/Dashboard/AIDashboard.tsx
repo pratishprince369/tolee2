@@ -788,7 +788,7 @@ export function AIDashboard() {
         const finalMessages = [...updatedMessages, finalAiMsg];
         setMessages(finalMessages);
         saveCurrentThreadMessages(activeThreadId, finalMessages);
-        voiceChat.speakReply(finalAiMsg.text);
+        voiceChat.speakManagerReply(finalAiMsg.text);
 
         let isWhatsappStart = false;
         if (finalAiMsg.interactiveAction?.type === 'WHATSAPP_MUSE_START') {
@@ -842,7 +842,7 @@ export function AIDashboard() {
           const finalMessages = [...updatedMessages, aiMsg];
           setMessages(finalMessages);
           saveCurrentThreadMessages(activeThreadId, finalMessages);
-          voiceChat.speakReply(aiMsg.text);
+          voiceChat.speakManagerReply(aiMsg.text);
         }
       }
     } catch (err: any) {
