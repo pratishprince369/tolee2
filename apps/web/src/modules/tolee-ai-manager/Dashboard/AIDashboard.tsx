@@ -88,7 +88,13 @@ export function AIDashboard() {
   const [isMobileActivityOpen, setIsMobileActivityOpen] = useState(false);
 
   const [inputMessage, setInputMessage] = useState('');
-  const [pendingWhatsappTask, setPendingWhatsappTask] = useState<any>(null);
+  const [waFlow, setWaFlow] = useState<{
+    step: 'IDLE' | 'COLLECT' | 'PREVIEW';
+    messageText?: string;
+    recipients?: Array<{ name: string; phone: string }>;
+    lastRecipients?: Array<{ name: string; phone: string }>;
+    aiRewrite: boolean;
+  }>({ step: 'IDLE', aiRewrite: true });
   const [searchThreadQuery, setSearchThreadQuery] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
@@ -171,205 +177,310 @@ export function AIDashboard() {
     return id;
   };
 
-  const executeSteppedWhatsappCampaign = async (task: any) => {
-    const initRes = await fetch('/api/expo/retailer/whatsapp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'INIT_CAMPAIGN',
-        listingId: task.listingId,
-        title: task.title,
-        message: task.messageText,
-        recipients: task.recipients,
-      }),
-    });
-    const initData = await initRes.json().catch(() => null);
-    if (!initRes.ok || !initData?.success) {
-      appendAiMessage(`❌ WhatsApp campaign start nahi ho paya: ${initData?.error || `HTTP ${initRes.status}`}`);
+  const parseChatRecipients = (raw: string): { valid: Array<{ name: string; phone: string }>; invalid: string[] } => {
+    const valid: Array<{ name: string; phone: string }> = [];
+    const invalid: string[] = [];
+    const seen = new Set<string>();
+
+    const lines = raw.split(/[\n;]+/).map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      const parts = line.split(',').map((p) => p.trim()).filter(Boolean);
+      if (parts.length === 2 && !/^\d[\d\s+-]{3,}$/.test(parts[0]) && /\d{4,}/.test(parts[1])) {
+        const digits = parts[1].replace(/\D/g, '');
+        if (/^[6-9]\d{9}$/.test(digits)) {
+          const phone = `91${digits}`;
+          if (!seen.has(phone)) {
+            seen.add(phone);
+            valid.push({ name: parts[0], phone });
+          }
+        } else if (/^91[6-9]\d{9}$/.test(digits) || (digits.length >= 11 && digits.length <= 15)) {
+          if (!seen.has(digits)) {
+            seen.add(digits);
+            valid.push({ name: parts[0], phone: digits });
+          }
+        } else {
+          invalid.push(parts[1]);
+        }
+        continue;
+      }
+
+      const tokens = line.match(/(?:\+?\d[\d\s-]{3,}\d|\b\d{4,15}\b)/g) || [];
+      for (const tok of tokens) {
+        const digits = tok.replace(/\D/g, '');
+        if (/^[6-9]\d{9}$/.test(digits)) {
+          const phone = `91${digits}`;
+          if (!seen.has(phone)) {
+            seen.add(phone);
+            valid.push({ name: 'Friend', phone });
+          }
+        } else if (/^91[6-9]\d{9}$/.test(digits) || (digits.length >= 11 && digits.length <= 15)) {
+          if (!seen.has(digits)) {
+            seen.add(digits);
+            valid.push({ name: digits, phone: digits });
+          }
+        } else if (digits.length >= 4) {
+          invalid.push(tok.trim());
+        }
+      }
+    }
+    return { valid, invalid };
+  };
+
+  const showQrInChatAndPoll = async () => {
+    const fetchQr = async () => {
+      const res = await fetch('/api/whatsapp/qr', { cache: 'no-store' });
+      return res.json().catch(() => null);
+    };
+
+    const first = await fetchQr();
+    if (first?.connected && first?.phoneNumber) {
+      const dashRes = await fetch('/api/whatsapp/dashboard', { cache: 'no-store' }).catch(() => null);
+      const dashData = dashRes ? await dashRes.json().catch(() => null) : null;
+      const lastRecipients = Array.isArray(dashData?.lastRecipients) ? dashData.lastRecipients : [];
+      appendAiMessage(
+        `✅ **WhatsApp Connected!** Connected as **${first.phoneNumber}**\n\nKya WhatsApp shoot karu? Message aur numbers batao.${
+          lastRecipients.length > 0 ? `\n\n(Pichhli baar wali list me ${lastRecipients.length} numbers the — **"Pichhli baar wali list use karo"** bhi bol sakte ho.)` : ''
+        }`
+      );
+      setWaFlow({ step: 'COLLECT', aiRewrite: true, lastRecipients });
       return;
     }
 
-    const recipients: Array<{ id: string; recipient: string; recipientName: string | null }> = initData.recipients || [];
-    const progressMsgId = appendAiMessage(`⏳ **WhatsApp Shoot shuru ho gaya** (0 / ${recipients.length})...`);
-    const usedVariants: string[] = [];
-    const logs: string[] = [];
-    let sentCount = 0;
-    let failedCount = 0;
-    let stoppedError: string | null = null;
-    let needsReconnect = false;
-
-    for (let idx = 0; idx < recipients.length; idx++) {
-      const item = recipients[idx];
-      const hasNext = idx < recipients.length - 1;
-      const baseDelay = 8 + Math.floor(Math.random() * 13);
-      const batchPause = (idx + 1) % 10 === 0 ? 15 : 0;
-      const nextDelaySec = hasNext ? baseDelay + batchPause : 0;
-
-      const stepRes = await fetch('/api/expo/retailer/whatsapp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'SEND_CAMPAIGN_STEP',
-          listingId: task.listingId,
-          shootId: initData.shootId,
-          messageId: item.id,
-          aiRewrite: true,
-          usedVariants,
-          delaySec: nextDelaySec,
-          variationSeed: idx,
-        }),
-      });
-      const stepData = await stepRes.json().catch(() => null);
-
-      if (stepData?.variantText && stepData.rewriteMode === 'ai-rewritten') {
-        usedVariants.push(stepData.variantText);
-      }
-      if (stepData?.delivered) {
-        sentCount++;
-        logs.push(`• +${item.recipient}: **SENT** (${stepData.rewriteMode || 'ai-rewritten'})`);
-      } else {
-        failedCount++;
-        const errTxt = stepData?.error || `HTTP ${stepRes.status}`;
-        logs.push(`• +${item.recipient}: **FAILED** (${errTxt})`);
-      }
-
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === progressMsgId
-            ? {
-                ...m,
-                text: `📤 **Sending ${idx + 1} of ${recipients.length}**${hasNext ? ` — next in ~${nextDelaySec}s` : ''}\n\n${logs.join('\n')}`,
-              }
-            : m
-        )
-      );
-
-      if (stepData?.fatalStop) {
-        stoppedError = stepData.error || 'WhatsApp gateway reported block/rate-limit/auth error.';
-        needsReconnect = /401|logged.?out|disconnected|not connected|session/i.test(stoppedError || '');
-        break;
-      }
-
-      if (hasNext) {
-        await new Promise((r) => setTimeout(r, nextDelaySec * 1000));
-      }
-    }
-
-    await fetch('/api/expo/retailer/whatsapp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'FINALIZE_CAMPAIGN',
-        listingId: task.listingId,
-        shootId: initData.shootId,
-        stoppedReason: stoppedError,
-      }),
-    }).catch(() => {});
-
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === progressMsgId
-          ? {
-              ...m,
-              text: `${stoppedError ? `⚠️ **Campaign Stopped:** ${stoppedError}` : '✅ **WhatsApp Shoot Complete!**'} (${sentCount} Sent, ${failedCount} Failed)\n\n${logs.join('\n')}`,
-            }
-          : m
-      )
-    );
-
-    if (needsReconnect) {
-      await startWhatsappQrInChat(task);
-    }
-  };
-
-  const startWhatsappQrInChat = async (task: any) => {
-    const qrRes = await fetch('/api/expo/retailer/whatsapp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'CHECK_EVOLUTION_QR', listingId: task.listingId }),
-    });
-    const qrData = await qrRes.json().catch(() => null);
-    if (!qrRes.ok || !qrData?.success || !qrData?.qrBase64) {
-      appendAiMessage(`❌ WhatsApp QR generate nahi ho paya: ${qrData?.error || `HTTP ${qrRes.status}`}`);
+    if (!first?.success || !first?.qrImage) {
+      appendAiMessage(`❌ QR generate nahi ho paya: ${first?.error || 'WhatsApp gateway error'}`);
       return;
     }
 
     const qrMsgId = appendAiMessage(
-      '📱 WhatsApp connect karne ke liye ye QR scan karo — **WhatsApp → Linked Devices → Link a Device**.',
-      { attachment: { url: qrData.qrBase64, type: 'whatsapp_qr', name: 'WhatsApp QR Code' } }
+      '📱 Apne WhatsApp se scan karo: **WhatsApp → Linked Devices → Link a Device**',
+      { attachment: { url: first.qrImage, type: 'whatsapp_qr', name: 'WhatsApp QR Code' } }
     );
+
+    let elapsed = 0;
+    let ttl = Number(first.expiresInSeconds || 45);
 
     for (let poll = 0; poll < 80; poll++) {
       await new Promise((r) => setTimeout(r, 3000));
-      const stRes = await fetch('/api/expo/retailer/whatsapp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'CHECK_QR_STATUS', listingId: task.listingId }),
-      });
-      const stData = await stRes.json().catch(() => null);
-      if (!stData?.success) continue;
+      elapsed += 3;
 
-      if (stData.status === 'CONNECTED') {
-        const who = [stData.profileName, stData.phoneNumber].filter(Boolean).join(' • ') || 'Linked WhatsApp';
-        setMessages((prev) =>
-          prev.map((m) => (m.id === qrMsgId ? { ...m, attachment: undefined } : m))
+      const stRes = await fetch('/api/whatsapp/status', { cache: 'no-store' }).catch(() => null);
+      const stData = stRes ? await stRes.json().catch(() => null) : null;
+
+      if (stData?.connected && stData?.phoneNumber) {
+        setMessages((prev) => prev.map((m) => (m.id === qrMsgId ? { ...m, attachment: undefined } : m)));
+        const dashRes = await fetch('/api/whatsapp/dashboard', { cache: 'no-store' }).catch(() => null);
+        const dashData = dashRes ? await dashRes.json().catch(() => null) : null;
+        const lastRecipients = Array.isArray(dashData?.lastRecipients) ? dashData.lastRecipients : [];
+        appendAiMessage(
+          `✅ **WhatsApp Connected!** Connected as **${stData.phoneNumber}**\n\nKya WhatsApp shoot karu? Message aur numbers batao.${
+            lastRecipients.length > 0 ? `\n\n(Pichhli baar wali list me ${lastRecipients.length} numbers the — **"Pichhli baar wali list use karo"** bhi bol sakte ho.)` : ''
+          }`
         );
-        appendAiMessage(`🎉 **Your WhatsApp is Connected!** Connected as **${who}**. Ab aapka task chal raha hai...`);
-        await executeSteppedWhatsappCampaign(task);
+        setWaFlow({ step: 'COLLECT', aiRewrite: true, lastRecipients });
         return;
       }
 
-      if (stData.status === 'EXPIRED') {
-        const freshRes = await fetch('/api/expo/retailer/whatsapp', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'CHECK_EVOLUTION_QR', listingId: task.listingId }),
-        });
-        const freshData = await freshRes.json().catch(() => null);
-        if (freshData?.success && freshData?.qrBase64) {
+      if (elapsed >= ttl) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === qrMsgId ? { ...m, text: '🔄 QR expire ho gaya — naya QR le raha hoon…' } : m
+          )
+        );
+        const fresh = await fetchQr();
+        if (fresh?.success && fresh?.qrImage) {
+          elapsed = 0;
+          ttl = Number(fresh.expiresInSeconds || 45);
           setMessages((prev) =>
             prev.map((m) =>
               m.id === qrMsgId
                 ? {
                     ...m,
-                    text: '🔄 QR expire ho gaya, naya QR bhej raha hun — dobara scan karo.',
-                    attachment: { url: freshData.qrBase64, type: 'whatsapp_qr', name: 'WhatsApp QR Code' },
+                    text: '📱 Naya QR aa gaya — **WhatsApp → Linked Devices → Link a Device** se scan karo.',
+                    attachment: { url: fresh.qrImage, type: 'whatsapp_qr', name: 'WhatsApp QR Code' },
                   }
                 : m
             )
           );
         } else {
-          appendAiMessage('❌ QR expire ho gaya aur naya QR generate nahi ho paya. Dobara koshish karein.');
+          appendAiMessage('❌ Naya QR nahi mil paya. Dobara "WhatsApp shoot" likhkar try karein.');
           return;
         }
-      } else if (stData.qrBase64) {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === qrMsgId
-              ? { ...m, attachment: { url: stData.qrBase64, type: 'whatsapp_qr', name: 'WhatsApp QR Code' } }
-              : m
-          )
-        );
       }
     }
   };
 
-  const runConfirmedWhatsappTask = async (task: any) => {
+  const startWhatsappMuseFlow = async () => {
     setIsLoading(true);
     try {
-      const statusRes = await fetch(`/api/expo/retailer/whatsapp?listingId=${encodeURIComponent(task.listingId)}`);
-      const statusData = await statusRes.json().catch(() => null);
-      const cfg = statusData?.config;
-      if (cfg?.connectionStatus === 'CONNECTED') {
-        const who = [cfg.profileName, cfg.displayPhone].filter(Boolean).join(' • ') || 'Linked WhatsApp';
-        appendAiMessage(`✅ **Connected as ${who}** — sending now.`);
-        await executeSteppedWhatsappCampaign(task);
-      } else {
-        await startWhatsappQrInChat(task);
+      const stRes = await fetch('/api/whatsapp/status', { cache: 'no-store' });
+      const stData = await stRes.json().catch(() => null);
+      if (!stRes.ok || !stData?.success) {
+        appendAiMessage('❌ WhatsApp status check nahi ho paya. Kripya thodi der baad dobara try karein.');
+        return;
       }
-    } catch (err: any) {
-      appendAiMessage(`❌ WhatsApp task error: ${err?.message || 'Unknown error'}`);
+      if (stData.connected && stData.phoneNumber) {
+        const dashRes = await fetch('/api/whatsapp/dashboard', { cache: 'no-store' }).catch(() => null);
+        const dashData = dashRes ? await dashRes.json().catch(() => null) : null;
+        const lastRecipients = Array.isArray(dashData?.lastRecipients) ? dashData.lastRecipients : [];
+        appendAiMessage(
+          `WhatsApp connected hai, **${stData.phoneNumber}**.\n\nKya WhatsApp shoot karu? Message aur numbers batao.${
+            lastRecipients.length > 0 ? `\n\n(Pichhli baar wali list me ${lastRecipients.length} numbers the — **"Pichhli baar wali list use karo"** bhi bol sakte ho.)` : ''
+          }`
+        );
+        setWaFlow({ step: 'COLLECT', aiRewrite: true, lastRecipients });
+      } else {
+        appendAiMessage('WhatsApp connected nahi hai.');
+        await showQrInChatAndPoll();
+      }
+    } catch {
+      appendAiMessage('❌ WhatsApp status check nahi ho paya.');
     } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const runWhatsappPreviewInChat = async (
+    messageText: string,
+    recipients: Array<{ name: string; phone: string }>,
+    aiRewrite: boolean
+  ) => {
+    setIsLoading(true);
+    try {
+      if (aiRewrite) {
+        const res = await fetch('/api/whatsapp/dashboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'PREVIEW_REWRITES', message: messageText }),
+        });
+        const data = await res.json().catch(() => null);
+        const samples: string[] = Array.isArray(data?.samples) ? data.samples : [];
+        if (!res.ok || !data?.success || samples.length === 0) {
+          appendAiMessage(
+            `❌ Preview nahi ban paya, isliye shoot nahi bhej raha — dobara try karo (${data?.error || 'AI service unavailable'}).`
+          );
+          setWaFlow({ step: 'COLLECT', messageText, recipients, aiRewrite });
+          return;
+        }
+
+        const sampleList = samples
+          .map((s, i) => `**${i + 1}.** ${s.replace(/Aarav/g, recipients[i % recipients.length]?.name || 'Friend')}`)
+          .join('\n');
+
+        setWaFlow({ step: 'PREVIEW', messageText, recipients, aiRewrite: true });
+        appendAiMessage(
+          `📋 **Shoot Preview (${recipients.length} numbers • AI Rewrite: ON)**\n\n**Original Message:**\n> ${messageText}\n\n**3 AI-Rewritten Variations:**\n${sampleList}\n\nKya shoot bhej du? (**"Haan, bhejo"** bolen ya button dabayein)`,
+          {
+            interactiveAction: {
+              type: 'WHATSAPP_PREVIEW_CONFIRM',
+              label: 'Confirm Shoot',
+              payload: { messageText, recipients, aiRewrite: true },
+              executed: false,
+            },
+          }
+        );
+      } else {
+        setWaFlow({ step: 'PREVIEW', messageText, recipients, aiRewrite: false });
+        appendAiMessage(
+          `📋 **Shoot Preview (${recipients.length} numbers • AI Rewrite: OFF)**\n\n**Exact Message to Send:**\n> ${messageText}\n\n⚠ Same message sabhi numbers par jayega.\n\nKya shoot bhej du? (**"Haan, bhejo"** bolen ya button dabayein)`,
+          {
+            interactiveAction: {
+              type: 'WHATSAPP_PREVIEW_CONFIRM',
+              label: 'Confirm Shoot',
+              payload: { messageText, recipients, aiRewrite: false },
+              executed: false,
+            },
+          }
+        );
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const executeMuseWhatsappShoot = async (
+    messageText: string,
+    recipients: Array<{ name: string; phone: string }>,
+    aiRewrite: boolean
+  ) => {
+    setIsLoading(true);
+    try {
+      const shootRes = await fetch('/api/whatsapp/shoot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `AI Manager Shoot (${recipients.length})`,
+          recipients,
+          message: messageText,
+          aiRewrite,
+        }),
+      });
+      const shootData = await shootRes.json().catch(() => null);
+      if (!shootRes.ok || !shootData?.success || !shootData?.shootId) {
+        appendAiMessage(`❌ Shoot start nahi ho paya: ${shootData?.error || `HTTP ${shootRes.status}`}`);
+        return;
+      }
+
+      const shootId = shootData.shootId;
+      const queued: Array<{ id: string; recipient: string; recipientName: string | null }> = shootData.recipients || [];
+      appendAiMessage('🚀 Shoot shuru ho gaya hai — report aate hi bhejunga.');
+
+      const usedVariants: string[] = [];
+      let stoppedError: string | null = null;
+
+      for (let idx = 0; idx < queued.length; idx++) {
+        const item = queued[idx];
+        const hasNext = idx < queued.length - 1;
+        const baseDelay = 8 + Math.floor(Math.random() * 13);
+        const batchPause = (idx + 1) % 10 === 0 ? 15 : 0;
+        const nextDelaySec = hasNext ? baseDelay + batchPause : 0;
+
+        const stepRes = await fetch('/api/whatsapp/dashboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'SEND_CAMPAIGN_STEP',
+            shootId,
+            messageId: item.id,
+            aiRewrite,
+            usedVariants,
+            delaySec: nextDelaySec,
+            variationSeed: idx,
+          }),
+        });
+        const stepData = await stepRes.json().catch(() => null);
+        if (stepData?.variantText && stepData.rewriteMode === 'ai-rewritten') {
+          usedVariants.push(stepData.variantText);
+        }
+        if (stepData?.fatalStop) {
+          stoppedError = stepData.error || 'WhatsApp gateway reported block/rate-limit/auth error.';
+          break;
+        }
+        if (hasNext) {
+          await new Promise((r) => setTimeout(r, nextDelaySec * 1000));
+        }
+      }
+
+      await fetch('/api/whatsapp/dashboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'FINALIZE_CAMPAIGN', shootId, stoppedReason: stoppedError }),
+      }).catch(() => {});
+
+      const repRes = await fetch(`/api/whatsapp/shoots/${encodeURIComponent(shootId)}/report`, { cache: 'no-store' });
+      const rep = await repRes.json().catch(() => null);
+      if (repRes.ok && rep?.success) {
+        const failureLines =
+          Array.isArray(rep.failures) && rep.failures.length > 0
+            ? `\n\n**Failed Numbers:**\n${rep.failures.map((f: any) => `• +${f.phone} — ${f.reason}`).join('\n')}`
+            : '';
+        appendAiMessage(
+          `✅ **Shoot complete — ${rep.title || 'WhatsApp Shoot'}**\n\n• Total numbers: **${rep.total}**\n• Sent: **${rep.sent}**\n• Delivered: **${rep.delivered}**\n• Failed: **${rep.failed}**${failureLines}\n\nPoori report WhatsApp Dashboard par bhi hai: https://www.tolee.in/whatsapp-dashboard`
+        );
+      } else {
+        appendAiMessage('⚠️ Shoot finish hua par report fetch nahi ho payi. WhatsApp Dashboard par check karein: https://www.tolee.in/whatsapp-dashboard');
+      }
+    } finally {
+      setWaFlow({ step: 'IDLE', aiRewrite: true });
       setIsLoading(false);
     }
   };
@@ -390,30 +501,101 @@ export function AIDashboard() {
     setMessages(updatedMessages);
     setInputMessage('');
 
-    if (pendingWhatsappTask && /^(yes|haan|ha|han|ok|okay|bhej do|bhejo|send|confirm|karo|ji)\b/i.test(text)) {
-      const taskToRun = pendingWhatsappTask;
-      setPendingWhatsappTask(null);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.interactiveAction?.type === 'WHATSAPP_CONFIRM'
-            ? { ...m, interactiveAction: { ...m.interactiveAction, executed: true } }
-            : m
-        )
-      );
-      await runConfirmedWhatsappTask(taskToRun);
-      return;
+    // Handle active Muse-style WhatsApp state machine
+    if (waFlow.step === 'PREVIEW') {
+      if (/^(no|nahi|na|cancel|mat bhejo|ruko)\b/i.test(text)) {
+        setWaFlow({ step: 'IDLE', aiRewrite: true });
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.interactiveAction?.type === 'WHATSAPP_PREVIEW_CONFIRM'
+              ? { ...m, interactiveAction: { ...m.interactiveAction, executed: true } }
+              : m
+          )
+        );
+        appendAiMessage('Theek hai, WhatsApp shoot cancel kar diya.');
+        return;
+      }
+      if (/\b(ai rewrite off|rewrite off)\b/i.test(text) && waFlow.messageText && waFlow.recipients) {
+        await runWhatsappPreviewInChat(waFlow.messageText, waFlow.recipients, false);
+        return;
+      }
+      if (/\b(ai rewrite on|rewrite on)\b/i.test(text) && waFlow.messageText && waFlow.recipients) {
+        await runWhatsappPreviewInChat(waFlow.messageText, waFlow.recipients, true);
+        return;
+      }
+      if (/^(yes|haan|ha|han|ok|okay|haan,?\s*bhejo|bhej do|bhejo|send|confirm)\b/i.test(text) && waFlow.messageText && waFlow.recipients) {
+        const { messageText, recipients, aiRewrite } = waFlow;
+        setWaFlow({ step: 'IDLE', aiRewrite: true });
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.interactiveAction?.type === 'WHATSAPP_PREVIEW_CONFIRM'
+              ? { ...m, interactiveAction: { ...m.interactiveAction, executed: true } }
+              : m
+          )
+        );
+        await executeMuseWhatsappShoot(messageText, recipients, aiRewrite);
+        return;
+      }
     }
 
-    if (pendingWhatsappTask && /^(no|nahi|na|cancel|mat bhejo|ruko)\b/i.test(text)) {
-      setPendingWhatsappTask(null);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.interactiveAction?.type === 'WHATSAPP_CONFIRM'
-            ? { ...m, interactiveAction: { ...m.interactiveAction, executed: true } }
-            : m
-        )
-      );
-      appendAiMessage('Theek hai, WhatsApp message cancel kar diya.');
+    if (waFlow.step === 'COLLECT') {
+      if (/^(no|nahi|na|cancel|mat bhejo|ruko)\b/i.test(text)) {
+        setWaFlow({ step: 'IDLE', aiRewrite: true });
+        appendAiMessage('Theek hai, WhatsApp shoot cancel kar diya.');
+        return;
+      }
+
+      let nextAiRewrite = waFlow.aiRewrite;
+      if (/\b(ai rewrite off|without ai|rewrite off)\b/i.test(text)) nextAiRewrite = false;
+      if (/\b(ai rewrite on|with ai|rewrite on)\b/i.test(text)) nextAiRewrite = true;
+
+      const parsed = parseChatRecipients(text);
+      let nextRecipients = waFlow.recipients || [];
+      if (parsed.valid.length > 0) {
+        nextRecipients = parsed.valid;
+      } else if (waFlow.lastRecipients && waFlow.lastRecipients.length > 0 && /\b(pichhli|last list|previous|use karo|wahi)\b/i.test(text)) {
+        nextRecipients = waFlow.lastRecipients;
+      }
+
+      if (parsed.invalid.length > 0) {
+        setWaFlow({ ...waFlow, recipients: nextRecipients, aiRewrite: nextAiRewrite });
+        appendAiMessage(
+          `⚠️ Ye ${parsed.invalid.length} number(s) galat hain: **${parsed.invalid.join(', ')}**. Inhe hata du ya sahi 10-digit number bhejo?${
+            nextRecipients.length > 0 ? ` (${nextRecipients.length} valid numbers save kar liye hain.)` : ''
+          }`
+        );
+        return;
+      }
+
+      // Extract message text if user didn't only type numbers/keywords
+      const strippedMsg = text
+        .replace(/(?:\+?\d[\d\s-]{3,}\d|\b\d{4,15}\b)/g, '')
+        .replace(/\b(ai rewrite (on|off)|pichhli baar wali list use karo|sabko|bhej do|bhejo|numbers?:?)\b/gi, '')
+        .replace(/^[\s,:—-]+|[\s,:—-]+$/g, '')
+        .trim();
+      const nextMsg = strippedMsg.length >= 4 ? strippedMsg : waFlow.messageText;
+
+      if (nextRecipients.length === 0) {
+        setWaFlow({ ...waFlow, messageText: nextMsg, aiRewrite: nextAiRewrite });
+        appendAiMessage(
+          `Kin numbers par bheju? Numbers paste karo (comma separated ya ek per line, 'Name, 9876543210' format bhi chalega).${
+            waFlow.lastRecipients && waFlow.lastRecipients.length > 0
+              ? `\n\nPichhli baar wali list (${waFlow.lastRecipients.length} numbers) use karu?`
+              : ''
+          }`
+        );
+        return;
+      }
+
+      if (!nextMsg) {
+        setWaFlow({ ...waFlow, recipients: nextRecipients, aiRewrite: nextAiRewrite });
+        appendAiMessage(
+          `Total **${nextRecipients.length} valid number(s)** ready hain. Ab batao **kya message bhejna hai**? (Aap \`{{name}}\` bhi use kar sakte hain.)`
+        );
+        return;
+      }
+
+      await runWhatsappPreviewInChat(nextMsg, nextRecipients, nextAiRewrite);
       return;
     }
 
@@ -493,8 +675,8 @@ export function AIDashboard() {
         } : undefined
       };
 
-      if (aiMsg.interactiveAction?.type === 'WHATSAPP_CONFIRM') {
-        setPendingWhatsappTask(aiMsg.interactiveAction.payload);
+      if (aiMsg.interactiveAction?.type === 'WHATSAPP_MUSE_START') {
+        startWhatsappMuseFlow();
       }
 
       const finalMessages = [...updatedMessages, aiMsg];
@@ -1394,16 +1576,29 @@ export function AIDashboard() {
               {/* Interactive Action Card (Open-Higgsfield Video / Image / WhatsApp actions) */}
               {msg.interactiveAction && !msg.interactiveAction.executed && (
                 <div className="pt-1 flex items-center gap-2">
-                  {msg.interactiveAction.type === 'WHATSAPP_CONFIRM' && (
+                  {msg.interactiveAction.type === 'WHATSAPP_PREVIEW_CONFIRM' && (
                     <>
                       <Button
                         size="sm"
-                        onClick={() => handleSendMessage('Yes')}
+                        onClick={() => handleSendMessage('Haan, bhejo')}
                         disabled={isLoading}
                         className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold gap-1.5 h-8 shadow-xs"
                       >
                         <Check className="w-3.5 h-3.5" />
-                        <span>Yes, Bhej Do</span>
+                        <span>Haan, Bhejo</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          handleSendMessage(
+                            msg.interactiveAction?.payload?.aiRewrite ? 'AI Rewrite OFF' : 'AI Rewrite ON'
+                          )
+                        }
+                        disabled={isLoading}
+                        className="rounded-xl text-xs font-bold h-8"
+                      >
+                        {msg.interactiveAction?.payload?.aiRewrite ? 'AI Rewrite OFF Karo' : 'AI Rewrite ON Karo'}
                       </Button>
                       <Button
                         size="sm"

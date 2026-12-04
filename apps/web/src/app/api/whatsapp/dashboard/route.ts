@@ -135,6 +135,12 @@ export async function GET() {
       { totalShoots: 0, totalSent: 0, totalFailed: 0 }
     );
 
+    const lastRecipients =
+      shoots[0]?.messages?.map((m) => ({
+        name: m.recipientName || 'Friend',
+        phone: m.recipient,
+      })) || [];
+
     return NextResponse.json(
       {
         success: true,
@@ -149,6 +155,7 @@ export async function GET() {
         },
         stats,
         shoots,
+        lastRecipients,
       },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
     );
