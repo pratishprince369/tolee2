@@ -13,6 +13,12 @@ import {
 import { AIMessageRenderer } from '../Components/AIMessageRenderer';
 import { useVoiceChat } from '../Components/useVoiceChat';
 import { VoiceModeOverlay } from '../Components/VoiceModeOverlay';
+import {
+  isExplicitShootCancel,
+  isShootCollectInput,
+  isShootResumeIntent,
+  type ShootFlowState,
+} from '@/lib/whatsappShootState';
 import { OpenDotsApprovalCard } from '../Components/OpenDotsApprovalCard';
 import { OpenMuseTaskCard } from '../Components/OpenMuseTaskCard';
 import { LiveBrowserOperatorCanvas } from '../Components/LiveBrowserOperatorCanvas';
@@ -90,13 +96,7 @@ export function AIDashboard() {
   const [isMobileActivityOpen, setIsMobileActivityOpen] = useState(false);
 
   const [inputMessage, setInputMessage] = useState('');
-  const [waFlow, setWaFlow] = useState<{
-    step: 'IDLE' | 'COLLECT' | 'PREVIEW';
-    messageText?: string;
-    recipients?: Array<{ name: string; phone: string }>;
-    lastRecipients?: Array<{ name: string; phone: string }>;
-    aiRewrite: boolean;
-  }>({ step: 'IDLE', aiRewrite: true });
+  const [waFlow, setWaFlow] = useState<ShootFlowState>({ step: 'IDLE', aiRewrite: true });
   const [searchThreadQuery, setSearchThreadQuery] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [isVoiceOverlayOpen, setIsVoiceOverlayOpen] = useState(false);
@@ -562,65 +562,112 @@ export function AIDashboard() {
       }
     }
 
-    if (waFlow.step === 'COLLECT') {
-      if (/^(no|nahi|na|cancel|mat bhejo|ruko)\b/i.test(text)) {
-        setWaFlow({ step: 'IDLE', aiRewrite: true });
-        appendAiMessage('Theek hai, WhatsApp shoot cancel kar diya.');
+    if (waFlow.step !== 'IDLE' && isExplicitShootCancel(text)) {
+      console.info('[WA_SHOOT_STATE]', { prevStep: waFlow.step, nextStep: 'IDLE', reason: 'explicit_cancel' });
+      setWaFlow({ step: 'IDLE', aiRewrite: true, lastRecipients: waFlow.lastRecipients });
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.interactiveAction?.type === 'WHATSAPP_PREVIEW_CONFIRM'
+            ? { ...m, interactiveAction: { ...m.interactiveAction, executed: true } }
+            : m
+        )
+      );
+      appendAiMessage('Theek hai, WhatsApp shoot cancel kar diya.');
+      return;
+    }
+
+    if (waFlow.step === 'PARKED' && isShootResumeIntent(text)) {
+      console.info('[WA_SHOOT_STATE]', { prevStep: 'PARKED', nextStep: 'COLLECT', reason: 'user_resumed' });
+      const resumed: ShootFlowState = { ...waFlow, step: 'COLLECT' };
+      setWaFlow(resumed);
+      if ((resumed.recipients?.length || 0) > 0 && resumed.messageText) {
+        await runWhatsappPreviewInChat(resumed.messageText, resumed.recipients!, resumed.aiRewrite);
         return;
       }
+      if ((resumed.recipients?.length || 0) > 0) {
+        appendAiMessage(`Shoot resume kiya (**${resumed.recipients!.length} numbers** saved hain). Ab batao **kya message bhejna hai**?`);
+        return;
+      }
+      appendAiMessage(
+        `Shoot resume kiya. Kin numbers par bheju?${
+          resumed.lastRecipients?.length ? ` Pichhli baar wali list (${resumed.lastRecipients.length} numbers) use karu?` : ''
+        }`
+      );
+      return;
+    }
 
+    if (waFlow.step === 'COLLECT') {
       let nextAiRewrite = waFlow.aiRewrite;
       if (/\b(ai rewrite off|without ai|rewrite off)\b/i.test(text)) nextAiRewrite = false;
       if (/\b(ai rewrite on|with ai|rewrite on)\b/i.test(text)) nextAiRewrite = true;
 
       const parsed = parseChatRecipients(text);
-      let nextRecipients = waFlow.recipients || [];
-      if (parsed.valid.length > 0) {
-        nextRecipients = parsed.valid;
-      } else if (waFlow.lastRecipients && waFlow.lastRecipients.length > 0 && /\b(pichhli|last list|previous|use karo|wahi)\b/i.test(text)) {
-        nextRecipients = waFlow.lastRecipients;
-      }
+      const shouldStayInShoot = isShootCollectInput({
+        text,
+        hasParsedNumbers: parsed.valid.length > 0 || parsed.invalid.length > 0,
+        hasSavedRecipients: (waFlow.recipients?.length || 0) > 0,
+        hasLastRecipients: (waFlow.lastRecipients?.length || 0) > 0,
+      });
 
-      if (parsed.invalid.length > 0) {
-        setWaFlow({ ...waFlow, recipients: nextRecipients, aiRewrite: nextAiRewrite });
-        appendAiMessage(
-          `⚠️ Ye ${parsed.invalid.length} number(s) galat hain: **${parsed.invalid.join(', ')}**. Inhe hata du ya sahi 10-digit number bhejo?${
-            nextRecipients.length > 0 ? ` (${nextRecipients.length} valid numbers save kar liye hain.)` : ''
-          }`
-        );
+      if (!shouldStayInShoot) {
+        // Park the shoot (do NOT lose context, do NOT hijack unrelated messages)
+        console.info('[WA_SHOOT_STATE]', {
+          prevStep: 'COLLECT',
+          nextStep: 'PARKED',
+          hasRecipients: (waFlow.recipients?.length || 0) > 0,
+          hasMessage: Boolean(waFlow.messageText),
+        });
+        setWaFlow({ ...waFlow, step: 'PARKED' });
+      } else {
+        let nextRecipients = waFlow.recipients || [];
+        if (parsed.valid.length > 0) {
+          nextRecipients = parsed.valid;
+        } else if (waFlow.lastRecipients && waFlow.lastRecipients.length > 0 && /\b(pichhli|last list|previous|use karo|wahi|haan|yes)\b/i.test(text)) {
+          nextRecipients = waFlow.lastRecipients;
+        }
+
+        if (parsed.invalid.length > 0) {
+          setWaFlow({ ...waFlow, recipients: nextRecipients, aiRewrite: nextAiRewrite });
+          appendAiMessage(
+            `⚠️ Ye ${parsed.invalid.length} number(s) galat hain: **${parsed.invalid.join(', ')}**. Inhe hata du ya sahi 10-digit number bhejo?${
+              nextRecipients.length > 0 ? ` (${nextRecipients.length} valid numbers save kar liye hain.)` : ''
+            }`
+          );
+          return;
+        }
+
+        const strippedMsg = text
+          .replace(/(?:\+?\d[\d\s-]{3,}\d|\b\d{4,15}\b)/g, '')
+          .replace(/\b(ai rewrite (on|off)|pichhli baar wali list use karo|sabko|bhej do|bhejo|numbers?:?)\b/gi, '')
+          .replace(/^[\s,:—-]+|[\s,:—-]+$/g, '')
+          .trim();
+        const nextMsg = strippedMsg.length >= 4 ? strippedMsg : waFlow.messageText;
+
+        if (nextRecipients.length === 0) {
+          console.info('[WA_SHOOT_STATE]', { step: 'COLLECT', waitingFor: 'recipients' });
+          setWaFlow({ ...waFlow, messageText: nextMsg, aiRewrite: nextAiRewrite });
+          appendAiMessage(
+            `Kin numbers par bheju? Numbers paste karo (comma separated ya ek per line, 'Name, 9876543210' format bhi chalega).${
+              waFlow.lastRecipients && waFlow.lastRecipients.length > 0
+                ? `\n\nPichhli baar wali list (${waFlow.lastRecipients.length} numbers) use karu?`
+                : ''
+            }`
+          );
+          return;
+        }
+
+        if (!nextMsg) {
+          console.info('[WA_SHOOT_STATE]', { step: 'COLLECT', waitingFor: 'messageText', recipientsCount: nextRecipients.length });
+          setWaFlow({ ...waFlow, recipients: nextRecipients, aiRewrite: nextAiRewrite });
+          appendAiMessage(
+            `Total **${nextRecipients.length} valid number(s)** ready hain. Ab batao **kya message bhejna hai**? (Aap \`{{name}}\` bhi use kar sakte hain.)`
+          );
+          return;
+        }
+
+        await runWhatsappPreviewInChat(nextMsg, nextRecipients, nextAiRewrite);
         return;
       }
-
-      // Extract message text if user didn't only type numbers/keywords
-      const strippedMsg = text
-        .replace(/(?:\+?\d[\d\s-]{3,}\d|\b\d{4,15}\b)/g, '')
-        .replace(/\b(ai rewrite (on|off)|pichhli baar wali list use karo|sabko|bhej do|bhejo|numbers?:?)\b/gi, '')
-        .replace(/^[\s,:—-]+|[\s,:—-]+$/g, '')
-        .trim();
-      const nextMsg = strippedMsg.length >= 4 ? strippedMsg : waFlow.messageText;
-
-      if (nextRecipients.length === 0) {
-        setWaFlow({ ...waFlow, messageText: nextMsg, aiRewrite: nextAiRewrite });
-        appendAiMessage(
-          `Kin numbers par bheju? Numbers paste karo (comma separated ya ek per line, 'Name, 9876543210' format bhi chalega).${
-            waFlow.lastRecipients && waFlow.lastRecipients.length > 0
-              ? `\n\nPichhli baar wali list (${waFlow.lastRecipients.length} numbers) use karu?`
-              : ''
-          }`
-        );
-        return;
-      }
-
-      if (!nextMsg) {
-        setWaFlow({ ...waFlow, recipients: nextRecipients, aiRewrite: nextAiRewrite });
-        appendAiMessage(
-          `Total **${nextRecipients.length} valid number(s)** ready hain. Ab batao **kya message bhejna hai**? (Aap \`{{name}}\` bhi use kar sakte hain.)`
-        );
-        return;
-      }
-
-      await runWhatsappPreviewInChat(nextMsg, nextRecipients, nextAiRewrite);
-      return;
     }
 
     setIsLoading(true);

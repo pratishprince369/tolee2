@@ -25,6 +25,7 @@ function isWhatsAppConnectOrShootIntent(
 ): boolean {
   const t = (text || '').trim();
   if (!t) return false;
+  if (/\b(cancel|chhodo|mat\s*bhejo|band\s*karo)\b/i.test(t)) return false;
 
   const hasChannel = /\b(whats\s*app|wa)\b/i.test(t);
   const hasConnectOrShoot = /\b(shoot|campaign|offer|status|connect(?:ed|ing|ion)?|link|qr)\b/i.test(t);
@@ -90,10 +91,13 @@ function detectPhase1InboxIntent(
     return 'CHAT_HISTORY';
   }
 
-  // Inbox list ("mere WhatsApp pe aaj kisne msg kiya", "whatsapp pe kisne message kiya", "whatsapp chats")
+  // Inbox / conversation list ("whats app me last kisaka msg aaya hai check karo", "check whats app conversation", "mere WhatsApp pe aaj kisne msg kiya")
   if (
-    /\b(whats\s*app|wa)\b/i.test(t) &&
-    /\b(kisne\s+(?:msg|message)|kya\s+(?:msg|message)|inbox|chats|messages\s+aaye|aaj\s+kisne)\b/i.test(t)
+    (/\b(whats\s*app|wa)\b/i.test(t) &&
+      /\b(kisne\s+(?:msg|message)|kis(?:a)?ka\s+(?:msg|message)|last\s+.*(?:msg|message)|conversation|conversations|inbox|chats|messages\s+aaye|aaj\s+kisne)\b/i.test(
+        t
+      )) ||
+    /\b(last\s+kis(?:a)?ka\s+(?:msg|message)|check\s+whats\s*app\s+conversation)\b/i.test(t)
   ) {
     return 'CHATS_LIST';
   }
