@@ -1,33 +1,12 @@
 import { AIProvider, AIRequestOptions, AICompletionResult, AIStreamChunk } from '../types';
+import { getAIConfig } from '../muse-config';
 
 export class NvidiaNIMProvider implements AIProvider {
   readonly name = 'NVIDIA NIM Frontier Cluster';
   readonly type = 'nvidia' as const;
 
   private getKeyPool(): string[] {
-    const keys = [
-      process.env.NVIDIA_API_KEY,
-      process.env.NVIDIA_LLM_KEY,
-      process.env.NVIDIA_API_KEY_2,
-      process.env.NVIDIA_API_KEY_3,
-      process.env.NVIDIA_API_KEY_4,
-      process.env.NVIDIA_API_KEY_5,
-      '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',
-      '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',
-      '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',
-      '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',
-      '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',
-      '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',
-      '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',
-      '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',
-      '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',
-      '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',
-      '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',
-      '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',
-      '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',
-      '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',
-    ];
-    return Array.from(new Set(keys.filter((k): k is string => Boolean(k && k.trim()))));
+    return getAIConfig().apiKeys;
   }
 
   private getRandomKey(): string {
@@ -61,11 +40,12 @@ export class NvidiaNIMProvider implements AIProvider {
 
   async generateText(options: AIRequestOptions): Promise<AICompletionResult> {
     const startTime = Date.now();
+    const cfg = getAIConfig();
     const candidateModels = [
       options.model,
-      'meta/llama-3.2-11b-vision-instruct',
-      'mistralai/mistral-large-2-instruct',
-      'meta/llama-3.1-70b-instruct',
+      cfg.primaryModel,
+      cfg.fastModel,
+      cfg.secondFallbackModel,
     ].filter(Boolean) as string[];
 
     const keys = this.getKeyPool();

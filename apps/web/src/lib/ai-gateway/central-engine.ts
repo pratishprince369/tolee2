@@ -144,7 +144,8 @@ class ProviderHealthRegistry {
       healthy: true,
       lastChecked: Date.now(),
       models: [
-        'meta/llama-3.2-11b-vision-instruct',
+        process.env.AI_MODEL_PRIMARY || 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+        process.env.AI_MODEL_FALLBACK || 'nvidia/nemotron-3.5-lightning-30b-a3b',
         'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
         'nvidia/nemotron-3-super-120b-a12b'
       ]

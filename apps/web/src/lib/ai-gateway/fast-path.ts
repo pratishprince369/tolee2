@@ -13,20 +13,9 @@
 import { searchAndGroundQuery, requiresLiveWebSearch, isPersonQuery } from '@/lib/web-search';
 import { AgentReachConnector } from './agent-reach';
 import { ToleeRealityValidator } from './reality-validator';
+import { getAIConfig } from './muse-config';
 
-const FAST_NVIDIA_KEYS = [
-  process.env.NVIDIA_API_KEY,
-  process.env.NVIDIA_LLM_KEY,
-  process.env.NVIDIA_API_KEY_2,
-  process.env.NVIDIA_API_KEY_3,
-  process.env.NVIDIA_API_KEY_4,
-  process.env.NVIDIA_API_KEY_5,
-  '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',
-  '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',
-  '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',
-  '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',
-  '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',
-].filter((k): k is string => Boolean(k && k.trim()));
+const FAST_NVIDIA_KEYS = getAIConfig().apiKeys;
 
 export interface FastPathResult {
   success: boolean;
@@ -166,7 +155,8 @@ Respond directly, accurately, and concisely in natural Hindi, Hinglish, or Engli
     }
 
     // 1. Primary: NVIDIA NIM (Rotates across active keys with 12s timeout)
-    const candidateKeys = FAST_NVIDIA_KEYS.length > 0 ? FAST_NVIDIA_KEYS.slice(0, 3) : ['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'];
+    const candidateKeys = FAST_NVIDIA_KEYS.slice(0, 3);
+    if (candidateKeys.length === 0) return null;
     for (const apiKey of candidateKeys) {
       try {
         const controller = new AbortController();
@@ -180,7 +170,7 @@ Respond directly, accurately, and concisely in natural Hindi, Hinglish, or Engli
             Accept: 'application/json',
           },
           body: JSON.stringify({
-            model: 'meta/llama-3.2-11b-vision-instruct',
+            model: getAIConfig().fastModel,
             messages: apiMessages,
             temperature: groundingContext ? 0.1 : 0.4,
             max_tokens: 600,
@@ -203,7 +193,7 @@ Respond directly, accurately, and concisely in natural Hindi, Hinglish, or Engli
               success: true,
               text: validated.sanitizedContent,
               provider: 'nvidia-nim',
-              model: 'meta/llama-3.2-11b-vision-instruct',
+              model: getAIConfig().fastModel,
               latencyMs: Date.now() - startTime,
             };
           }

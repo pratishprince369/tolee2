@@ -642,46 +642,129 @@ export function AIDashboard() {
         content: m.text
       }));
 
-      const result = await processAIPersonalMessage(text, recentHistory, clientISO, timeZone);
-      const aiText = (result as any).response || (result as any).reply || 'Task processed successfully.';
+      const streamRes = await fetch('/api/ai-manager/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          history: recentHistory,
+          clientLocalISO: clientISO,
+          timeZone,
+        }),
+      });
 
-      // Check if browsing or backlink query
-      const isSearchOrBrowse = /search|browse|jobs|check|price|competitor/i.test(text);
-      const sessionData = (result as any).browserSession || ((result as any).interactiveAction?.type === 'BROWSER_SESSION' ? (result as any).interactiveAction.payload : undefined);
-      const taskData = (result as any).taskRecord || ((result as any).interactiveAction?.type === 'OPENMUSE_TASK' ? (result as any).interactiveAction.payload : undefined);
-      if (taskData) {
-        getAgentTasks().catch(() => {});
+      let aiText = '';
+      let doneMeta: any = {};
+
+      if (streamRes.ok && streamRes.body && streamRes.headers.get('content-type')?.includes('text/event-stream')) {
+        const aiMsgId = `ai_${Date.now()}`;
+        const initialAiMsg: Message = {
+          id: aiMsgId,
+          sender: 'Tolee AI Manager',
+          text: '',
+          isAI: true,
+          time: formatTime(),
+        };
+        setMessages([...updatedMessages, initialAiMsg]);
+        setIsLoading(false);
+
+        const reader = streamRes.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuf = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuf += decoder.decode(value, { stream: true });
+          const lines = sseBuf.split('\n');
+          sseBuf = lines.pop() || '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            try {
+              const ev = JSON.parse(trimmed.slice(5).trim());
+              if (ev.type === 'TOKEN' && typeof ev.text === 'string') {
+                aiText += ev.text;
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === aiMsgId ? { ...m, text: aiText } : m))
+                );
+              } else if (ev.type === 'DONE') {
+                doneMeta = ev;
+              }
+            } catch {}
+          }
+        }
+
+        const sessionData =
+          doneMeta.browserSession ||
+          (doneMeta.interactiveAction?.type === 'BROWSER_SESSION' ? doneMeta.interactiveAction.payload : undefined);
+        if (doneMeta.taskRecord || doneMeta.interactiveAction?.type === 'OPENMUSE_TASK') {
+          getAgentTasks().catch(() => {});
+        }
+        if (sessionData) {
+          setBrowserSession(sessionData);
+          setIsRightPanelOpen(true);
+          setRightPanelTab('browser');
+        }
+
+        const finalAiMsg: Message = {
+          ...initialAiMsg,
+          text: aiText || 'Task processed successfully.',
+          approvalPayload: doneMeta.approvalPayload || doneMeta.interactiveAction?.approval,
+          interactiveAction: doneMeta.interactiveAction,
+          browserSession: sessionData,
+        };
+        const finalMessages = [...updatedMessages, finalAiMsg];
+        setMessages(finalMessages);
+        saveCurrentThreadMessages(activeThreadId, finalMessages);
+
+        if (finalAiMsg.interactiveAction?.type === 'WHATSAPP_MUSE_START') {
+          startWhatsappMuseFlow();
+        }
+      } else {
+        const errJson = await streamRes.json().catch(() => null);
+        if (errJson?.error) {
+          aiText = errJson.error;
+          const errAiMsg: Message = {
+            id: `ai_${Date.now()}`,
+            sender: 'Tolee AI Manager',
+            text: aiText,
+            isAI: true,
+            time: formatTime(),
+          };
+          const finalMessages = [...updatedMessages, errAiMsg];
+          setMessages(finalMessages);
+          saveCurrentThreadMessages(activeThreadId, finalMessages);
+        } else {
+          const result = await processAIPersonalMessage(text, recentHistory, clientISO, timeZone);
+          aiText = (result as any).response || (result as any).reply || 'Task processed successfully.';
+          const sessionData = (result as any).browserSession || ((result as any).interactiveAction?.type === 'BROWSER_SESSION' ? (result as any).interactiveAction.payload : undefined);
+          if ((result as any).taskRecord || ((result as any).interactiveAction?.type === 'OPENMUSE_TASK')) {
+            getAgentTasks().catch(() => {});
+          }
+          if (sessionData) {
+            setBrowserSession(sessionData);
+            setIsRightPanelOpen(true);
+            setRightPanelTab('browser');
+          }
+          const aiMsg: Message = {
+            id: `ai_${Date.now()}`,
+            sender: 'Tolee AI Manager',
+            text: aiText,
+            isAI: true,
+            time: formatTime(),
+            approvalPayload: (result as any).approvalPayload || (result as any).interactiveAction?.approval,
+            interactiveAction: (result as any).interactiveAction || (result as any).actionPayload,
+            browserSession: sessionData,
+          };
+          if (aiMsg.interactiveAction?.type === 'WHATSAPP_MUSE_START') {
+            startWhatsappMuseFlow();
+          }
+          const finalMessages = [...updatedMessages, aiMsg];
+          setMessages(finalMessages);
+          saveCurrentThreadMessages(activeThreadId, finalMessages);
+        }
       }
-
-      if (sessionData) {
-        setBrowserSession(sessionData);
-        setIsRightPanelOpen(true);
-        setRightPanelTab('browser');
-      }
-
-      const aiMsg: Message = {
-        id: `ai_${Date.now()}`,
-        sender: 'Tolee AI Manager',
-        text: aiText,
-        isAI: true,
-        time: formatTime(),
-        approvalPayload: (result as any).approvalPayload || (result as any).interactiveAction?.approval,
-        interactiveAction: (result as any).interactiveAction || (result as any).actionPayload,
-        browserSession: sessionData,
-        browserCard: isSearchOrBrowse ? {
-          title: `Web Research: ${text}`,
-          url: `https://tolee.in/search?q=${encodeURIComponent(text)}`,
-          snippet: 'Browsed live information and verified source data...'
-        } : undefined
-      };
-
-      if (aiMsg.interactiveAction?.type === 'WHATSAPP_MUSE_START') {
-        startWhatsappMuseFlow();
-      }
-
-      const finalMessages = [...updatedMessages, aiMsg];
-      setMessages(finalMessages);
-      saveCurrentThreadMessages(activeThreadId, finalMessages);
 
       // Mark activity as completed on right panel
       setActivities((prev) => {

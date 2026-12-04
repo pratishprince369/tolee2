@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { apiRateLimiter } from '@/lib/rate-limit';
 import { searchLiveWeb, requiresLiveWebSearch } from '@/lib/web-search';
+import { getAIConfig } from '@/lib/ai-gateway/muse-config';
 
 export async function POST(request: Request) {
   try {
@@ -24,17 +25,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Messages are required.' }, { status: 400 });
     }
 
-    const candidateKeys = [
-      process.env.NVIDIA_API_KEY,
-      process.env.NVIDIA_LLM_KEY,
-      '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',
-      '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',
-      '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'
-    ].filter((k): k is string => Boolean(k && k.trim()));
-
-    const apiKey = candidateKeys[0];
+    const cfg = getAIConfig();
+    const apiKey = cfg.apiKeys[0];
     if (!apiKey) {
-      return NextResponse.json({ success: false, error: 'NVIDIA API Key not configured on server.' }, { status: 500 });
+      return NextResponse.json({ success: false, error: 'AI abhi available nahi hai' }, { status: 503 });
     }
 
     // 3. Define Universal AI Assistant System Prompt
@@ -95,7 +89,7 @@ If the user's query does not require a post/ad draft (e.g. general question, cod
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        model: 'meta/llama-3.2-11b-vision-instruct',
+        model: cfg.primaryModel,
         messages: apiMessages,
         temperature: 0.4,
         max_tokens: 1500,

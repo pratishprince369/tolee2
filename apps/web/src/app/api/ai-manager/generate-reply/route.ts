@@ -34,7 +34,7 @@ Output ONLY the plain text reply, nothing else.`;
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({
-            model: 'meta/llama-3.1-70b-instruct',
+            model: process.env.AI_MODEL_FALLBACK || 'nvidia/nemotron-3.5-lightning-30b-a3b',
             messages: [{ role: 'user', content: prompt }],
             temperature: 0.5,
             max_tokens: 150
