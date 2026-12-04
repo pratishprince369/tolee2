@@ -8,9 +8,10 @@ import {
   Lightbulb, LayoutGrid, FileSpreadsheet, Menu, X, Plus, Mic, MicOff,
   Send, MoreHorizontal, ArrowUp, ThumbsUp, ThumbsDown, Copy,
   Check, ExternalLink, Globe, Shield, Clock, Fingerprint,
-  Pencil, ChevronRight, Share2, UserPlus, Sparkle, PanelLeft, Trash2
+  Pencil, ChevronRight, Share2, UserPlus, Sparkle, PanelLeft, Trash2, Volume2, VolumeX
 } from 'lucide-react';
 import { AIMessageRenderer } from '../Components/AIMessageRenderer';
+import { useVoiceChat } from '../Components/useVoiceChat';
 import { OpenDotsApprovalCard } from '../Components/OpenDotsApprovalCard';
 import { OpenMuseTaskCard } from '../Components/OpenMuseTaskCard';
 import { LiveBrowserOperatorCanvas } from '../Components/LiveBrowserOperatorCanvas';
@@ -97,6 +98,10 @@ export function AIDashboard() {
   }>({ step: 'IDLE', aiRewrite: true });
   const [searchThreadQuery, setSearchThreadQuery] = useState('');
   const [isListening, setIsListening] = useState(false);
+  const handleSendMessageRef = useRef<((text?: string) => void) | null>(null);
+  const voiceChat = useVoiceChat({
+    onTranscriptCommit: (transcript) => handleSendMessageRef.current?.(transcript),
+  });
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   // Chat History Management States (Delete Single & Delete All)
@@ -734,6 +739,7 @@ export function AIDashboard() {
         const finalMessages = [...updatedMessages, finalAiMsg];
         setMessages(finalMessages);
         saveCurrentThreadMessages(activeThreadId, finalMessages);
+        voiceChat.speakReply(finalAiMsg.text);
 
         let isWhatsappStart = false;
         if (finalAiMsg.interactiveAction?.type === 'WHATSAPP_MUSE_START') {
@@ -787,6 +793,7 @@ export function AIDashboard() {
           const finalMessages = [...updatedMessages, aiMsg];
           setMessages(finalMessages);
           saveCurrentThreadMessages(activeThreadId, finalMessages);
+          voiceChat.speakReply(aiMsg.text);
         }
       }
     } catch (err: any) {
@@ -803,6 +810,7 @@ export function AIDashboard() {
       setIsLoading(false);
     }
   };
+  handleSendMessageRef.current = handleSendMessage;
 
   const handleCopy = (id: string, text: string) => {
     navigator.clipboard.writeText(text);
@@ -1944,10 +1952,78 @@ export function AIDashboard() {
                 className="flex-1 bg-transparent text-xs sm:text-sm text-slate-800 dark:text-zinc-100 placeholder:text-slate-400 focus:outline-none py-1"
               />
 
+              {/* Voice Chat Status / Partial Transcript / Permission Notice (only when VOICE_CHAT_ENABLED=true) */}
+              {voiceChat.voiceEnabled && (voiceChat.isListening || voiceChat.partialTranscript || voiceChat.voiceNotice) && (
+                <div className="mb-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1 truncate text-slate-700 dark:text-zinc-200">
+                    {voiceChat.voiceNotice ? (
+                      <span className="text-amber-700 dark:text-amber-400">{voiceChat.voiceNotice}</span>
+                    ) : (
+                      <span>
+                        <span className="font-bold text-rose-500 mr-1.5">● Listening…</span>
+                        {voiceChat.partialTranscript || 'Boliye, main sun raha hoon…'}
+                      </span>
+                    )}
+                  </div>
+                  {voiceChat.voiceNotice && (
+                    <button
+                      type="button"
+                      onClick={() => voiceChat.setVoiceNotice(null)}
+                      className="text-[10px] font-bold text-slate-400 hover:text-slate-600"
+                    >
+                      Dismiss
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Speaker / Mode Controls (only when VOICE_CHAT_ENABLED=true) */}
+              {voiceChat.voiceEnabled && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => voiceChat.setVoiceMode(voiceChat.voiceMode === 'push-to-talk' ? 'hands-free' : 'push-to-talk')}
+                    title="Switch voice mode (Push-to-Talk / Hands-Free)"
+                    className="px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-slate-200 shrink-0"
+                  >
+                    {voiceChat.voiceMode === 'push-to-talk' ? 'PTT' : 'Auto'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={voiceChat.toggleMute}
+                    title={voiceChat.isMuted ? 'Unmute AI voice' : 'Mute AI voice'}
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+                      voiceChat.isMuted
+                        ? 'text-slate-400 hover:text-slate-700'
+                        : 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40'
+                    }`}
+                  >
+                    {voiceChat.isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                  </button>
+                </>
+              )}
+
               {/* Voice / Mic Button */}
               <button
                 type="button"
+                onPointerDown={() => {
+                  if (voiceChat.voiceEnabled && voiceChat.voiceMode === 'push-to-talk') {
+                    voiceChat.startListening('push-to-talk');
+                  }
+                }}
+                onPointerUp={() => {
+                  if (voiceChat.voiceEnabled && voiceChat.voiceMode === 'push-to-talk' && voiceChat.isListening) {
+                    voiceChat.stopListening();
+                  }
+                }}
                 onClick={() => {
+                  if (voiceChat.voiceEnabled) {
+                    if (voiceChat.voiceMode === 'hands-free') {
+                      if (voiceChat.isListening) voiceChat.stopListening();
+                      else voiceChat.startListening('hands-free');
+                    }
+                    return;
+                  }
                   if (!('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {
                     alert('Speech recognition is not supported in this browser.');
                     return;
@@ -1965,9 +2041,19 @@ export function AIDashboard() {
                   };
                   rec.start();
                 }}
-                title={isListening ? 'Listening...' : 'Voice input'}
+                title={
+                  voiceChat.voiceEnabled
+                    ? voiceChat.voiceMode === 'push-to-talk'
+                      ? 'Hold to speak (Push-to-Talk)'
+                      : voiceChat.isListening
+                        ? 'Tap to stop'
+                        : 'Tap for hands-free voice'
+                    : isListening
+                      ? 'Listening...'
+                      : 'Voice input'
+                }
                 className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
-                  isListening
+                  (voiceChat.voiceEnabled ? voiceChat.isListening : isListening)
                     ? 'bg-rose-500 text-white animate-pulse'
                     : 'text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-200/60 dark:hover:bg-zinc-800'
                 }`}
