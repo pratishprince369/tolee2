@@ -18,12 +18,16 @@ export const dynamic = 'force-dynamic';
 const SYSTEM_PROMPT = `You are Tolee AI Personal Manager, 24x7.
 User jis language me bole — Hinglish, Hindi, Marathi ya English — usi me jawab do. Hinglish Roman script by default.
 Helpful, concise, kabhi facts invent mat karo.
-IMPORTANT: Tolee AI Manager HAS full live WhatsApp integration (status, QR, shoot, report) via /api/whatsapp/* tools. NEVER say "mere paas WhatsApp integration nahi hai" or "main connect nahi kar sakti".
-Never fake status, numbers, dates, or tool outputs. If unsure or a tool fails, say "check nahi ho paya, dobara try karo" honestly.`;
+IMPORTANT: Tolee AI Manager HAS full live integration with:
+1. WhatsApp (/api/whatsapp/* tools: status, QR, shoot, report)
+2. Tolee Songs & Music Player (/songs catalog search & audio playback)
+3. Tolee Chat (/chat read & reply)
+NEVER say "mere paas WhatsApp integration nahi hai", "mere paas music player / Tolee songs / chat ka access nahi hai", "main connect nahi kar sakti", or "main sirf text mein baat kar sakti hoon".
+Never fake status, numbers, dates, or tool outputs. If a tool fails, say "check nahi ho paya, dobara try karo" honestly.`;
 
 function needsToolExecution(message: string): boolean {
   const q = (message || '').toLowerCase();
-  return /\b(create post|publish|post banao|reel banao|generate image|image banao|video banao|reminder|yaad dilana|yaad dilao|schedule|calendar|crm|contact add|task banao|my tasks|my reminders|my posts|my groups|my balance|birthdays|finance|browse|competitor|backlink)\b/i.test(
+  return /\b(song|songs|gana|gaana|music|play|bajao|chalao|sunao|suno|tolee songs|tolee chat|send message|message bhejo|reply in chat|create post|publish|post banao|reel banao|generate image|image banao|video banao|reminder|yaad dilana|yaad dilao|schedule|calendar|crm|contact add|task banao|my tasks|my reminders|my posts|my groups|my messages|my chat|my balance|birthdays|finance|browse|competitor|backlink)\b|गाना|सॉन्ग|म्यूजिक|बजाओ|चलाओ/i.test(
     q
   );
 }

@@ -1059,10 +1059,10 @@ export async function executeToleeAIAction(ctx: ActionExecutionContext): Promise
     lower.includes('gana') ||
     lower.includes('gaana') ||
     lower.includes('music') ||
-    lower.includes('play ') ||
-    lower.includes('play karo') ||
+    /\bplay\b/i.test(lower) ||
     lower.includes('chalao') ||
     lower.includes('bajao') ||
+    lower.includes('sunao') ||
     lower.includes('suno') ||
     trimmed.includes('गाना') ||
     trimmed.includes('सॉन्ग') ||
@@ -1072,27 +1072,55 @@ export async function executeToleeAIAction(ctx: ActionExecutionContext): Promise
 
   if (isSongsIntent && !isImageOrCreativeIntent && !isVideoIntent) {
     try {
+      const { searchSongsAction } = await import('@/actions/songs');
       const { searchToleeMusic } = await import('@/lib/toleeMusicApi');
+
+      const isAccessQuestion =
+        /\b(access|use kar|kar sakti|kar sakte|available)\b/i.test(lower) &&
+        !/\bplay\b|\bbajao\b|\bchalao\b|\bsunao\b/i.test(lower);
+
       let songQuery = trimmed
-        .replace(/^(mujhe|hamko|humko|kripya|please)\s+/gi, '')
-        .replace(/\s+(play\s*karake\s*do|play\s*karke\s*do|play\s*karo|play\s*kar\s*do|play\s*kijiye|chala\s*do|chalao|bajao|sunao|suno)$/gi, '')
-        .replace(/\s+(ka|ki|ke)\s+(gana|gaana|song|music|track)\b/gi, '')
-        .replace(/\b(song|gaana|gana|music|track|play|karo|chalao|bajao|sunao|suno|गाना|सॉन्ग|म्यूजिक|बजाओ|चलाओ)\b/gi, '')
+        .replace(/^(kya|tum|mere|liye|lekin|tumhare|pass|tolee|songs?|ka|ki|ke|access|hai|na|mujhe|hamko|humko|kripya|please)\b/gi, ' ')
+        .replace(/\b(kya|tum|mere|liye|lekin|tumhare|pass|tolee|songs?|ka|ki|ke|of|for|the|a|access|hai|na|karoge|karogi|play|karake|karke|karo|kijiye|do|chalao|chala|bajao|sunao|suno|gana|gaana|music|track|गाना|सॉन्ग|म्यूजिक|बजाओ|चलाओ)\b/gi, ' ')
+        .replace(/[?!.,]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 
-      if (!songQuery) songQuery = trimmed.replace(/play|karo|gana|song/gi, '').trim() || 'Tere Naam';
+      const queryToUse = isAccessQuestion ? '' : songQuery;
+      console.info('[AI_MANAGER_TOOL] Tolee Songs search', { userId, query: queryToUse || '(trending)' });
 
-      const results = await searchToleeMusic(songQuery);
-      if (results && results.length > 0) {
+      // Query same source as /songs page first, then fallback to universal catalog
+      let results: any[] = [];
+      const dbCatalog = await searchSongsAction(queryToUse).catch(() => null);
+      if (dbCatalog && Array.isArray((dbCatalog as any).songs) && (dbCatalog as any).songs.length > 0) {
+        results = (dbCatalog as any).songs;
+      } else if (Array.isArray(dbCatalog) && dbCatalog.length > 0) {
+        results = dbCatalog;
+      }
+
+      if (results.length === 0) {
+        const fallbackTracks = await searchToleeMusic(queryToUse || 'trending').catch(() => []);
+        if (Array.isArray(fallbackTracks)) results = fallbackTracks;
+      }
+
+      if (results.length > 0) {
         const topSong = results[0];
-        const artist = topSong.artistName || (topSong.artist && typeof topSong.artist === 'object' ? (topSong.artist as any).name : topSong.artist) || 'Tolee Artist';
+        const artist =
+          topSong.artistName ||
+          (topSong.artist && typeof topSong.artist === 'object' ? (topSong.artist as any).name : topSong.artist) ||
+          'Tolee Artist';
         logAIAction(userId, 'PLAY_SONG', command, 'SUCCESS', { songId: topSong.id, title: topSong.title });
+
+        const replyMsg = isAccessQuestion
+          ? `🎵 Haan, mere paas **Tolee Songs** ka poora access hai! Abhi catalog me **${results.length}+** songs available hain — jaise **"${topSong.title}"** by **${artist}**. Aap kisi bhi gaane ka naam bolkar play kara sakte hain.`
+          : songQuery
+            ? `🎵 **Tolee Songs**: **"${topSong.title}"** by **${artist}** play kar diya gaya hai! Enjoy the music.`
+            : `🎵 **Tolee Songs**: Trending song **"${topSong.title}"** by **${artist}** play kar diya gaya hai! Agar koi specific gaana sunna ho to naam batayein.`;
 
         return {
           success: true,
           action: 'PLAY_SONG',
-          message: `🎵 **Tolee Songs**: "${topSong.title}" by **${artist}** play kar diya gaya hai! Enjoy the music.`,
+          message: replyMsg,
           data: { song: topSong },
           interactiveAction: {
             type: 'MUSIC_PLAYER',
@@ -1107,10 +1135,13 @@ export async function executeToleeAIAction(ctx: ActionExecutionContext): Promise
                 duration: topSong.duration,
               },
               url: `/songs/audio/${topSong.id}`,
-              allResults: results.slice(0, 3).map((r) => ({
+              allResults: results.slice(0, 4).map((r) => ({
                 id: r.id,
                 title: r.title,
-                artistName: r.artistName || (r.artist && typeof r.artist === 'object' ? (r.artist as any).name : r.artist) || 'Tolee Artist',
+                artistName:
+                  r.artistName ||
+                  (r.artist && typeof r.artist === 'object' ? (r.artist as any).name : r.artist) ||
+                  'Tolee Artist',
                 coverUrl: r.coverUrl,
                 audioUrl: r.audioUrl,
               })),
@@ -1118,8 +1149,21 @@ export async function executeToleeAIAction(ctx: ActionExecutionContext): Promise
           },
         };
       }
+
+      return {
+        success: true,
+        action: 'SEARCH_SONGS',
+        message: songQuery
+          ? `🎵 Maine **Tolee Songs** catalog me **"${songQuery}"** search kiya, par exact match nahi mila. Kripya koi aur song ya artist ka naam batayein!`
+          : '🎵 Tolee Songs catalog abhi check nahi ho paya, dobara try karein.',
+      };
     } catch (songErr: any) {
       console.warn('Tolee songs action notice:', songErr?.message);
+      return {
+        success: false,
+        action: 'SEARCH_SONGS',
+        message: '🎵 Tolee Songs check nahi ho paya, dobara try karo.',
+      };
     }
   }
 

@@ -1675,6 +1675,71 @@ export function AIDashboard() {
               {/* Interactive Action Card (Open-Higgsfield Video / Image / WhatsApp actions) */}
               {msg.interactiveAction && !msg.interactiveAction.executed && (
                 <div className="pt-1 flex items-center gap-2">
+                  {msg.interactiveAction.type === 'MUSIC_PLAYER' && msg.interactiveAction.payload?.song && (
+                    <div className="w-full max-w-md p-3.5 rounded-2xl bg-gradient-to-br from-teal-950 to-slate-900 text-white border border-teal-700/40 shadow-md space-y-2.5">
+                      <div className="flex items-center gap-3">
+                        {msg.interactiveAction.payload.song.coverUrl && (
+                          <img
+                            src={msg.interactiveAction.payload.song.coverUrl}
+                            alt={msg.interactiveAction.payload.song.title}
+                            className="w-12 h-12 rounded-xl object-cover shrink-0 border border-white/10"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[10px] font-black uppercase text-teal-400 tracking-wider">Now Playing • Tolee Songs</div>
+                          <div className="text-xs font-black truncate">{msg.interactiveAction.payload.song.title}</div>
+                          <div className="text-[11px] text-slate-300 truncate">{msg.interactiveAction.payload.song.artistName}</div>
+                        </div>
+                        <Link
+                          href={msg.interactiveAction.payload.url || `/songs/audio/${msg.interactiveAction.payload.song.id}`}
+                          className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white shrink-0"
+                        >
+                          Open
+                        </Link>
+                      </div>
+                      {msg.interactiveAction.payload.song.audioUrl && (
+                        <audio
+                          controls
+                          autoPlay
+                          src={msg.interactiveAction.payload.song.audioUrl}
+                          className="w-full h-9 rounded-lg"
+                        />
+                      )}
+                      {Array.isArray(msg.interactiveAction.payload.allResults) &&
+                        msg.interactiveAction.payload.allResults.length > 1 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {msg.interactiveAction.payload.allResults.slice(1).map((alt: any) => (
+                              <button
+                                key={alt.id}
+                                type="button"
+                                onClick={() =>
+                                  setMessages((prev) =>
+                                    prev.map((m) =>
+                                      m.id === msg.id
+                                        ? {
+                                            ...m,
+                                            interactiveAction: {
+                                              ...m.interactiveAction!,
+                                              payload: {
+                                                ...m.interactiveAction!.payload,
+                                                song: alt,
+                                                url: `/songs/audio/${alt.id}`,
+                                              },
+                                            },
+                                          }
+                                        : m
+                                    )
+                                  )
+                                }
+                                className="text-[10px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 truncate max-w-[180px] cursor-pointer"
+                              >
+                                ▶ {alt.title}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                    </div>
+                  )}
                   {msg.interactiveAction.type === 'WHATSAPP_PREVIEW_CONFIRM' && (
                     <>
                       <Button
