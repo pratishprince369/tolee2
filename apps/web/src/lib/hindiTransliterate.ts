@@ -6,7 +6,10 @@
 const COMMON_PHRASE_MAP: Array<[RegExp, string]> = [
   [/तेरे\s+नाम/g, 'tere naam'],
   [/प्ले\s*करो|चलाओ|बजाओ/g, 'play karo'],
-  [/बंद\s*करो|रोको|रुको/g, 'band karo'],
+  [/बंद\s*करो/g, 'band karo'],
+  [/रोक\s*दो|रुको|रोको/g, 'rok do'],
+  [/पॉज़\s*करो|पॉज\s*करो|पॉज़|पॉज/g, 'pause karo'],
+  [/फिर\s*से\s*चलाओ|वापस\s*चलाओ|रिज़्यूम\s*करो/g, 'phir se chalao'],
   [/गाना|गीत|सॉन्ग|म्यूजिक/g, 'gana'],
   [/सुनाओ|सुनो/g, 'sunao'],
   [/कोई\s+अच्छा/g, 'koi achha'],

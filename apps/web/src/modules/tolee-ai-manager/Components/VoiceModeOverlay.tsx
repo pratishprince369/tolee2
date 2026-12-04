@@ -32,6 +32,8 @@ interface VoiceModeOverlayProps {
   onStartListening: () => void;
   onStopListening: () => void;
   onSendTypedMessage: (text: string) => void;
+  musicState?: { song: any | null; isPlaying: boolean; isPaused: boolean; currentTime: number };
+  onMusicControl?: (cmd: 'pause' | 'resume' | 'stop') => void;
 }
 
 export function VoiceModeOverlay({
@@ -49,6 +51,8 @@ export function VoiceModeOverlay({
   onStartListening,
   onStopListening,
   onSendTypedMessage,
+  musicState,
+  onMusicControl,
 }: VoiceModeOverlayProps) {
   const [isMicMuted, setIsMicMuted] = useState(false);
   const [isTypingOpen, setIsTypingOpen] = useState(false);
@@ -211,18 +215,32 @@ export function VoiceModeOverlay({
               }`}
             >
               {m.isAI ? <AIMessageRenderer content={m.text} /> : <span>{m.text}</span>}
-              {m.interactiveAction?.type === 'MUSIC_PLAYER' && m.interactiveAction.payload?.song?.audioUrl && (
-                <div className="mt-2 p-2.5 rounded-xl bg-teal-950/90 border border-teal-500/30 space-y-1.5">
-                  <div className="text-[10px] font-bold uppercase text-teal-300">
-                    {m.interactiveAction.payload.confirmRequired ? 'Suggested • Tolee Songs' : 'Now Playing • Tolee Songs'}
+              {m.interactiveAction?.type === 'MUSIC_PLAYER' && m.interactiveAction.payload?.song && (
+                <div className="mt-2 p-2.5 rounded-xl bg-teal-950/90 border border-teal-500/30 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase text-teal-300">
+                      {musicState?.isPlaying ? 'Now Playing • Tolee Songs' : musicState?.isPaused ? 'Paused • Tolee Songs' : 'Tolee Songs'}
+                    </div>
+                    <div className="text-xs font-bold truncate">{m.interactiveAction.payload.song.title}</div>
                   </div>
-                  <div className="text-xs font-bold truncate">{m.interactiveAction.payload.song.title}</div>
-                  <audio
-                    controls
-                    autoPlay={!m.interactiveAction.payload.confirmRequired}
-                    src={m.interactiveAction.payload.song.audioUrl}
-                    className="w-full h-8"
-                  />
+                  {onMusicControl && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onMusicControl(musicState?.isPlaying ? 'pause' : 'resume')}
+                        className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-bold"
+                      >
+                        {musicState?.isPlaying ? 'Pause' : 'Play'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onMusicControl('stop')}
+                        className="px-2.5 py-1 rounded-lg bg-rose-500/80 hover:bg-rose-500 text-[11px] font-bold"
+                      >
+                        Stop
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
               <div className={`text-[10px] mt-1 ${m.isAI ? 'text-zinc-500' : 'text-zinc-500'}`}>

@@ -100,6 +100,96 @@ export function AIDashboard() {
   const [searchThreadQuery, setSearchThreadQuery] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [isVoiceOverlayOpen, setIsVoiceOverlayOpen] = useState(false);
+  const sharedAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [musicState, setMusicState] = useState<{
+    song: any | null;
+    isPlaying: boolean;
+    isPaused: boolean;
+    currentTime: number;
+  }>({ song: null, isPlaying: false, isPaused: false, currentTime: 0 });
+
+  const controlSharedPlayer = async (
+    actionType: string,
+    payload: any,
+    rawTranscript: string
+  ): Promise<string | null> => {
+    const audio = sharedAudioRef.current;
+    const before = {
+      isPlaying: Boolean(audio && audio.src && !audio.paused),
+      isPaused: Boolean(audio && audio.src && audio.paused),
+      currentTime: audio ? Math.round(audio.currentTime) : 0,
+    };
+
+    if (actionType === 'MUSIC_PLAYER' && payload?.song?.audioUrl) {
+      if (payload.confirmRequired) {
+        setMusicState((prev) => ({ ...prev, song: payload.song }));
+        return null;
+      }
+      if (!audio) return null;
+      try {
+        audio.src = payload.song.audioUrl;
+        audio.currentTime = 0;
+        await audio.play();
+        const after = { isPlaying: !audio.paused, isPaused: audio.paused, currentTime: Math.round(audio.currentTime) };
+        setMusicState({ song: payload.song, ...after });
+        console.info('[PLAYER_CONTROL]', { rawTranscript, routedIntent: actionType, playerCall: 'play()', before, after });
+        return null;
+      } catch {
+        return '❌ Gana play nahi ho paya, Play button dabayein.';
+      }
+    }
+
+    if (actionType === 'STOP_MUSIC_PLAYER') {
+      const hadTrack = Boolean(audio && (audio.src || musicState.song) && (!audio.paused || audio.currentTime > 0 || musicState.isPlaying || musicState.isPaused));
+      if (!hadTrack || !audio) {
+        console.info('[PLAYER_CONTROL]', { rawTranscript, routedIntent: actionType, playerCall: 'none (idle)', before, after: before });
+        return 'Koi gana nahi chal raha hai.';
+      }
+      audio.pause();
+      audio.currentTime = 0;
+      audio.removeAttribute('src');
+      audio.load();
+      const stopped = audio.paused && audio.currentTime === 0;
+      const after = { isPlaying: !audio.paused, isPaused: false, currentTime: 0 };
+      if (stopped) setMusicState({ song: null, isPlaying: false, isPaused: false, currentTime: 0 });
+      console.info('[PLAYER_CONTROL]', { rawTranscript, routedIntent: actionType, playerCall: 'stop()', before, after });
+      return stopped ? '⏹️ Gana band kar diya gaya hai.' : '❌ Gana band nahi ho paya, phir se try karta hoon.';
+    }
+
+    if (actionType === 'PAUSE_MUSIC_PLAYER') {
+      if (!audio || !audio.src || audio.paused) {
+        console.info('[PLAYER_CONTROL]', { rawTranscript, routedIntent: actionType, playerCall: 'none (not playing)', before, after: before });
+        return 'Koi gana nahi chal raha hai.';
+      }
+      audio.pause();
+      const isPausedNow = audio.paused;
+      const after = { isPlaying: !audio.paused, isPaused: audio.paused, currentTime: Math.round(audio.currentTime) };
+      setMusicState((prev) => ({ ...prev, ...after }));
+      console.info('[PLAYER_CONTROL]', { rawTranscript, routedIntent: actionType, playerCall: 'pause()', before, after });
+      return isPausedNow
+        ? `⏸️ Gana pause kar diya (${after.currentTime}s par ruka hai).`
+        : '❌ Gana pause nahi ho paya, phir se try karta hoon.';
+    }
+
+    if (actionType === 'RESUME_MUSIC_PLAYER') {
+      if (!audio || !audio.src) {
+        console.info('[PLAYER_CONTROL]', { rawTranscript, routedIntent: actionType, playerCall: 'none (no track)', before, after: before });
+        return 'Koi paused gana nahi hai. Kaunsa gana play karun?';
+      }
+      try {
+        await audio.play();
+        const resumed = !audio.paused;
+        const after = { isPlaying: !audio.paused, isPaused: audio.paused, currentTime: Math.round(audio.currentTime) };
+        setMusicState((prev) => ({ ...prev, ...after }));
+        console.info('[PLAYER_CONTROL]', { rawTranscript, routedIntent: actionType, playerCall: 'play() [resume]', before, after });
+        return resumed ? '▶️ Gana wahin se resume kar diya gaya hai.' : '❌ Gana resume nahi ho paya, phir se try karta hoon.';
+      } catch {
+        return '❌ Gana resume nahi ho paya, Play button dabayein.';
+      }
+    }
+
+    return null;
+  };
   const handleSendMessageRef = useRef<((text?: string) => void) | null>(null);
   const voiceChat = useVoiceChat({
     onTranscriptCommit: (transcript) => handleSendMessageRef.current?.(transcript),
@@ -794,19 +884,30 @@ export function AIDashboard() {
         const finalMessages = [...updatedMessages, finalAiMsg];
         setMessages(finalMessages);
         saveCurrentThreadMessages(activeThreadId, finalMessages);
-        if (finalAiMsg.interactiveAction?.type === 'STOP_MUSIC_PLAYER' && typeof document !== 'undefined') {
-          document.querySelectorAll('audio').forEach((a) => {
-            try { a.pause(); } catch {}
-          });
+        const actionType = finalAiMsg.interactiveAction?.type;
+        if (
+          actionType === 'MUSIC_PLAYER' ||
+          actionType === 'STOP_MUSIC_PLAYER' ||
+          actionType === 'PAUSE_MUSIC_PLAYER' ||
+          actionType === 'RESUME_MUSIC_PLAYER'
+        ) {
+          const verifiedText = await controlSharedPlayer(actionType, finalAiMsg.interactiveAction?.payload, text);
+          if (verifiedText) {
+            finalAiMsg.text = verifiedText;
+            setMessages((prev) => prev.map((m) => (m.id === finalAiMsg.id ? { ...m, text: verifiedText } : m)));
+            saveCurrentThreadMessages(activeThreadId, [...updatedMessages, { ...finalAiMsg, text: verifiedText }]);
+          }
         }
         if (isVoiceOverlayOpen) {
           console.info('[VOICE_TRACE]', {
             rawTranscript: text,
-            routedAction: finalAiMsg.interactiveAction?.type || 'TEXT_REPLY',
-            playerTriggered: finalAiMsg.interactiveAction?.type === 'MUSIC_PLAYER',
+            routedAction: actionType || 'TEXT_REPLY',
+            playerTriggered: actionType === 'MUSIC_PLAYER',
           });
         }
-        voiceChat.speakManagerReply(finalAiMsg.text);
+        if (actionType !== 'MUSIC_PLAYER') {
+          voiceChat.speakManagerReply(finalAiMsg.text);
+        }
 
         let isWhatsappStart = false;
         if (finalAiMsg.interactiveAction?.type === 'WHATSAPP_MUSE_START') {
@@ -1779,12 +1880,32 @@ export function AIDashboard() {
                         </Link>
                       </div>
                       {msg.interactiveAction.payload.song.audioUrl && (
-                        <audio
-                          controls
-                          autoPlay
-                          src={msg.interactiveAction.payload.song.audioUrl}
-                          className="w-full h-9 rounded-lg"
-                        />
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (musicState.song?.id === msg.interactiveAction?.payload?.song?.id && musicState.isPlaying) {
+                                controlSharedPlayer('PAUSE_MUSIC_PLAYER', {}, 'ui_pause');
+                              } else if (musicState.song?.id === msg.interactiveAction?.payload?.song?.id && musicState.isPaused) {
+                                controlSharedPlayer('RESUME_MUSIC_PLAYER', {}, 'ui_resume');
+                              } else {
+                                controlSharedPlayer('MUSIC_PLAYER', { ...msg.interactiveAction?.payload, confirmRequired: false }, 'ui_play');
+                              }
+                            }}
+                            className="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold cursor-pointer"
+                          >
+                            {musicState.song?.id === msg.interactiveAction.payload.song.id && musicState.isPlaying ? '⏸ Pause' : '▶ Play'}
+                          </button>
+                          {musicState.song?.id === msg.interactiveAction.payload.song.id && (musicState.isPlaying || musicState.isPaused) && (
+                            <button
+                              type="button"
+                              onClick={() => controlSharedPlayer('STOP_MUSIC_PLAYER', {}, 'ui_stop')}
+                              className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                            >
+                              ⏹ Stop
+                            </button>
+                          )}
+                        </div>
                       )}
                       {Array.isArray(msg.interactiveAction.payload.allResults) &&
                         msg.interactiveAction.payload.allResults.length > 1 && (
@@ -2602,6 +2723,24 @@ export function AIDashboard() {
         title="Tolee AI Creative Studio"
       />
 
+      <audio
+        ref={sharedAudioRef}
+        className="hidden"
+        onPlay={() =>
+          setMusicState((prev) => ({ ...prev, isPlaying: true, isPaused: false }))
+        }
+        onPause={() =>
+          setMusicState((prev) => ({
+            ...prev,
+            isPlaying: false,
+            isPaused: Boolean(sharedAudioRef.current?.src && (sharedAudioRef.current?.currentTime || 0) > 0),
+          }))
+        }
+        onEnded={() =>
+          setMusicState((prev) => ({ ...prev, isPlaying: false, isPaused: false, currentTime: 0 }))
+        }
+      />
+
       {voiceChat.voiceEnabled && (
         <VoiceModeOverlay
           isOpen={isVoiceOverlayOpen}
@@ -2622,6 +2761,12 @@ export function AIDashboard() {
           onStartListening={() => voiceChat.startListening('hands-free')}
           onStopListening={voiceChat.stopListening}
           onSendTypedMessage={(t) => handleSendMessage(t)}
+          musicState={musicState}
+          onMusicControl={(cmd) => {
+            if (cmd === 'pause') controlSharedPlayer('PAUSE_MUSIC_PLAYER', {}, 'overlay_pause');
+            else if (cmd === 'resume') controlSharedPlayer('RESUME_MUSIC_PLAYER', {}, 'overlay_resume');
+            else controlSharedPlayer('STOP_MUSIC_PLAYER', {}, 'overlay_stop');
+          }}
         />
       )}
     </div>

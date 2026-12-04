@@ -28,7 +28,7 @@ Rules:
 
 function needsToolExecution(message: string): boolean {
   const q = normalizeIndicToRoman(message || '').toLowerCase();
-  return /\b(song|songs|gana|gaana|geet|music|play|bajao|chalao|sunao|suno|band\s*karo|stop\s*(?:the\s*)?song|tolee songs|tolee chat|send message|message bhejo|reply in chat|create post|publish|post banao|reel banao|generate image|image banao|video banao|reminder|yaad dilana|yaad dilao|schedule|calendar|crm|contact add|task banao|my tasks|my reminders|my posts|my groups|my messages|my chat|my balance|birthdays|finance|browse|competitor|backlink)\b|गाना|गीत|सॉन्ग|म्यूजिक|बजाओ|चलाओ|प्ले|बंद/i.test(
+  return /\b(song|songs|gana|gaana|geet|music|play|bajao|chalao|sunao|suno|band\s*karo|rok\s*do|ruko|pause|resume|phir\s*se\s*chalao|wapas\s*chalao|stop\s*(?:the\s*)?(?:song|music)|tolee songs|tolee chat|send message|message bhejo|reply in chat|create post|publish|post banao|reel banao|generate image|image banao|video banao|reminder|yaad dilana|yaad dilao|schedule|calendar|crm|contact add|task banao|my tasks|my reminders|my posts|my groups|my messages|my chat|my balance|birthdays|finance|browse|competitor|backlink)\b|गाना|गीत|सॉन्ग|म्यूजिक|बजाओ|चलाओ|प्ले|बंद|रोक|पॉज़|पॉज/i.test(
     q
   );
 }

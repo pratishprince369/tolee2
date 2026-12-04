@@ -1064,15 +1064,41 @@ export async function executeToleeAIAction(ctx: ActionExecutionContext): Promise
     romanLower.includes('gaana') ||
     romanLower.includes('geet') ||
     romanLower.includes('music') ||
-    /\bplay\b/i.test(romanLower) ||
-    romanLower.includes('chalao') ||
-    romanLower.includes('bajao') ||
-    romanLower.includes('sunao') ||
-    romanLower.includes('suno');
+    /\b(play|pause|resume|chalao|bajao|sunao|suno|band\s*karo|rok\s*do|thoda\s*ruko|ruk\s*jao|phir\s*se\s*chalao|wapas\s*chalao|stop\s*(?:the\s*)?(?:song|music))\b/i.test(romanLower);
 
   if (isSongsIntent && !isImageOrCreativeIntent && !isVideoIntent) {
-    // 11a. Stop song command ("gana band karo", "stop the song", "गाना बंद करो")
-    if (/\b(band\s*karo|stop\s*(?:the\s*)?(?:song|music|gana|gaana)|gana\s*band|music\s*band|pause\s*(?:the\s*)?(?:song|music))\b/i.test(romanLower)) {
+    // 11a. Pause song ("pause karo", "गाना रोक दो", "thoda ruko", "pause the song")
+    if (/\b(pause(?:\s*karo|\s*the\s*song|\s*music)?|rok\s*do|thoda\s*ruko)\b/i.test(romanLower)) {
+      console.info('[AI_MANAGER_TOOL] Tolee Songs pause', { userId, raw: trimmed, normalized: romanCommand });
+      return {
+        success: true,
+        action: 'PAUSE_SONG',
+        message: '⏸️ Gana pause kar diya gaya hai.',
+        interactiveAction: {
+          type: 'PAUSE_MUSIC_PLAYER',
+          label: 'Pause Music',
+          payload: {},
+        },
+      };
+    }
+
+    // 11b. Resume song ("phir se chalao", "resume karo", "wapas chalao", "resume the song")
+    if (/\b(resume(?:\s*karo|\s*the\s*song|\s*music)?|phir\s*se\s*chalao|wapas\s*chalao)\b/i.test(romanLower)) {
+      console.info('[AI_MANAGER_TOOL] Tolee Songs resume', { userId, raw: trimmed, normalized: romanCommand });
+      return {
+        success: true,
+        action: 'RESUME_SONG',
+        message: '▶️ Gana wahin se resume kar diya gaya hai.',
+        interactiveAction: {
+          type: 'RESUME_MUSIC_PLAYER',
+          label: 'Resume Music',
+          payload: {},
+        },
+      };
+    }
+
+    // 11c. Stop song command ("gana band karo", "stop the song", "ruk jao", "गाना बंद करो")
+    if (/\b(band\s*karo|stop\s*(?:the\s*)?(?:song|music|gana|gaana)|gana\s*band|music\s*band|ruk\s*jao)\b/i.test(romanLower)) {
       console.info('[AI_MANAGER_TOOL] Tolee Songs stop', { userId, raw: trimmed, normalized: romanCommand });
       return {
         success: true,
