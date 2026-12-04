@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { createSystemNotification } from '@/lib/notification-service';
 
 export interface ToleeChatSummary {
   chatId: string;
@@ -273,6 +274,31 @@ export async function sendToleeChatMessage(params: {
       },
       select: { id: true, createdAt: true },
     });
+
+    // Notify recipient (in-app notification + FCM push), matching chat.ts
+    try {
+      const sender = await prisma.user.findUnique({
+        where: { id: params.userId },
+        select: { name: true, username: true },
+      });
+      const senderName = sender?.name || sender?.username || 'Someone';
+      const previewText = `"${text.substring(0, 30)}${text.length > 30 ? '...' : ''}"`;
+      await createSystemNotification({
+        userId: peer.peerId,
+        type: 'chat',
+        message: `${senderName} sent you a message: ${previewText}`,
+        link: `/chat?chatId=${chatId}&msgId=${msg.id}`,
+        data: {
+          type: 'chat',
+          target_type: 'message',
+          target_id: msg.id,
+          chat_id: chatId,
+          message_id: msg.id,
+        },
+      });
+    } catch (notifErr: any) {
+      console.warn('[TOLEE_CHAT_NOTIFY_WARN]', notifErr?.message || notifErr);
+    }
 
     console.info('[TOLEE_CHAT_SEND_RECEIPT]', {
       userId: params.userId,
