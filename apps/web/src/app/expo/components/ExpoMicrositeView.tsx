@@ -57,7 +57,6 @@ export function ExpoMicrositeView({
   const [isFollowGuest, setIsFollowGuest] = useState(false);
   const [isIosDevice, setIsIosDevice] = useState(false);
   const [deferredPwaPrompt, setDeferredPwaPrompt] = useState<any>(null);
-  const [showIosGuide, setShowIosGuide] = useState(false);
   const [pwaStatusMsg, setPwaStatusMsg] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [enquiryForm, setEnquiryForm] = useState({
@@ -110,7 +109,6 @@ export function ExpoMicrositeView({
     const ua = navigator.userAgent || '';
     const ios = /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     setIsIosDevice(ios);
-    if (ios) setShowIosGuide(true);
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -130,13 +128,25 @@ export function ExpoMicrositeView({
         await deferredPwaPrompt.prompt();
         const choice = await deferredPwaPrompt.userChoice;
         if (choice?.outcome === 'accepted') {
-          setPwaStatusMsg('Tolee App installed! Open it from your Home Screen for daily offers & scratch cards.');
+          setPwaStatusMsg('Tolee App installed! Open it from your Home Screen.');
         }
         setDeferredPwaPrompt(null);
       } catch {}
-    } else {
-      setShowIosGuide(true);
+      return;
     }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'Tolee App',
+          text: `${listing.brandName} — Daily Offers & Scratch Cards on Tolee`,
+          url: window.location.href,
+        });
+      } catch {}
+      return;
+    }
+
+    setPwaStatusMsg('Tap Share → Add to Home Screen in Safari to add Tolee.');
   };
 
   const handleToggleFollow = async () => {
@@ -874,18 +884,11 @@ export function ExpoMicrositeView({
                   <Button
                     type="button"
                     onClick={handlePwaInstall}
-                    className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs flex items-center justify-center gap-2"
+                    className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md"
                   >
-                    <Smartphone className="w-4 h-4" />
-                    <span>Install Tolee App on iPhone (Direct PWA)</span>
+                    <Download className="w-4 h-4" />
+                    <span>Download App (Add to Home Screen)</span>
                   </Button>
-                  {showIosGuide && (
-                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-left text-[11px] text-slate-700 dark:text-zinc-200 space-y-1">
-                      <div className="font-black text-slate-900 dark:text-white">iPhone Direct Install Steps (Safari):</div>
-                      <div>1. Neeche Safari bar me <strong>Share</strong> icon (⬆️) dabayein.</div>
-                      <div>2. Scroll karke <strong>&quot;Add to Home Screen&quot;</strong> par tap karein aur <strong>Add</strong> dabayein.</div>
-                    </div>
-                  )}
                   <a
                     href="https://play.google.com/store/apps/details?id=in.tolee.app"
                     target="_blank"
@@ -916,20 +919,6 @@ export function ExpoMicrositeView({
                       <Smartphone className="w-4 h-4" />
                       <span>Install Instant Web App (PWA)</span>
                     </Button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowIosGuide((v) => !v)}
-                    className="text-[11px] font-bold text-slate-500 hover:text-slate-700 underline cursor-pointer"
-                  >
-                    {showIosGuide ? 'Hide iPhone PWA Install Steps' : 'Using iPhone? Install Direct via PWA'}
-                  </button>
-                  {showIosGuide && (
-                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-left text-[11px] text-slate-700 dark:text-zinc-200 space-y-1">
-                      <div className="font-black">iPhone Direct Install (Safari PWA):</div>
-                      <div>1. Tap <strong>Share</strong> (⬆️) in Safari.</div>
-                      <div>2. Tap <strong>&quot;Add to Home Screen&quot;</strong> → <strong>Add</strong>.</div>
-                    </div>
                   )}
                 </>
               )}
