@@ -8,6 +8,7 @@ import {
   selectModelRoute,
 } from '@/lib/ai-gateway/muse-config';
 import { handleAIManagerWhatsAppCommand } from '@/lib/aiManagerWhatsapp';
+import { handleToleeOrAmbiguousInbox } from '@/lib/aiManagerInboxRouter';
 import { requiresLiveWebSearch, searchAndGroundQuery } from '@/lib/web-search';
 import { ToleeMem0Engine } from '@/lib/ai-gateway/mem0-service';
 import { CentralAIEngine } from '@/lib/ai-gateway/central-engine';
@@ -16,15 +17,14 @@ import { normalizeIndicToRoman } from '@/lib/hindiTransliterate';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const SYSTEM_PROMPT = `You are Tolee AI Personal Manager, 24x7.
-User jis language me bole — Hinglish, Hindi, Marathi ya English — usi me jawab do. Hinglish Roman script by default.
-Helpful, concise, kabhi facts invent mat karo.
-IMPORTANT: Tolee AI Manager HAS full live integration with:
-1. WhatsApp (/api/whatsapp/* tools: status, QR, shoot, report)
-2. Tolee Songs & Music Player (/songs catalog search & audio playback)
-3. Tolee Chat (/chat read & reply)
-NEVER say "mere paas WhatsApp integration nahi hai", "mere paas music player / Tolee songs / chat ka access nahi hai", "main connect nahi kar sakti", or "main sirf text mein baat kar sakti hoon".
-Never fake status, numbers, dates, or tool outputs. If a tool fails, say "check nahi ho paya, dobara try karo" honestly.`;
+const SYSTEM_PROMPT = `You are Tolee AI Personal Manager, 24x7 — talk like a sharp, helpful human assistant, NOT a scripted bot.
+Rules:
+1. Short, natural Hinglish (1-3 crisp sentences for normal replies). Match the user's language (Hinglish, Hindi, Marathi, English).
+2. Real data first, always. If you don't know or data isn't synced, say honestly ("Mujhe ye nahi pata" / "Ye abhi sync nahi hua hai"). Never invent names, dates, numbers, or messages.
+3. NEVER use empty filler like "chat box khul chuka hai", "main ready hoon", "aap yahan kuch bhi pooch sakte hain", or "kya karna chahte hain?".
+4. Remember user corrections across turns (e.g., if user says "lekin mene tolee chat ka bola hai", stay on Tolee Chat).
+5. Know the difference: Tolee Chat (/chat DMs), WhatsApp (Evolution QR session), and this AI Manager chat are THREE separate systems.
+6. Tolee AI Manager HAS live integration with WhatsApp (/api/whatsapp/*), Tolee Chat (/api/tolee/chat/inbox), and Tolee Songs (/songs). NEVER say you lack access to them.`;
 
 function needsToolExecution(message: string): boolean {
   const q = normalizeIndicToRoman(message || '').toLowerCase();
@@ -85,6 +85,38 @@ export async function POST(req: NextRequest) {
       normalizedPreview: normalizedMessage.slice(0, 60),
     });
 
+    // 0. Tolee Chat inbox & ambiguous "chat" clarification (NEVER route Tolee Chat to WhatsApp)
+    const toleeInboxResult = await handleToleeOrAmbiguousInbox({ userId: user.id, text: normalizedMessage || message, history });
+    if (toleeInboxResult?.handled) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify({ type: 'TOKEN', text: toleeInboxResult.response })}\n\n`)
+          );
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({
+                type: 'DONE',
+                verified: toleeInboxResult.verified,
+                failed: toleeInboxResult.failed,
+                failReason: toleeInboxResult.failReason,
+                interactiveAction: toleeInboxResult.interactiveAction,
+              })}\n\n`
+            )
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        },
+      });
+    }
+
     // 1. WhatsApp Muse flow handoff
     const waResult = await handleAIManagerWhatsAppCommand({ userId: user.id, text: normalizedMessage || message, history });
     if (waResult?.handled) {
@@ -98,6 +130,9 @@ export async function POST(req: NextRequest) {
             encoder.encode(
               `data: ${JSON.stringify({
                 type: 'DONE',
+                verified: waResult.verified,
+                failed: waResult.failed,
+                failReason: waResult.failReason,
                 interactiveAction: waResult.interactiveAction,
               })}\n\n`
             )
@@ -140,6 +175,7 @@ export async function POST(req: NextRequest) {
             encoder.encode(
               `data: ${JSON.stringify({
                 type: 'DONE',
+                verified: Boolean(result.interactiveAction && (result as any).success !== false),
                 interactiveAction: result.interactiveAction,
                 approvalPayload:
                   result.interactiveAction?.type === 'APPROVAL_REQUEST'

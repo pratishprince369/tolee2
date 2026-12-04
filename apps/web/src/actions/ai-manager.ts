@@ -538,6 +538,17 @@ export async function processAIPersonalMessage(
       };
     }
 
+    const { handleToleeOrAmbiguousInbox } = await import('@/lib/aiManagerInboxRouter');
+    const toleeInboxResult = await handleToleeOrAmbiguousInbox({ userId, text: trimmed, history });
+    if (toleeInboxResult?.handled) {
+      return {
+        success: !toleeInboxResult.failed,
+        response: toleeInboxResult.response,
+        action: toleeInboxResult.interactiveAction?.type || 'TOLEE_CHAT_INBOX',
+        interactiveAction: toleeInboxResult.interactiveAction,
+      };
+    }
+
     const waResult = await handleAIManagerWhatsAppCommand({ userId, text: trimmed, history });
     if (waResult?.handled) {
       return {

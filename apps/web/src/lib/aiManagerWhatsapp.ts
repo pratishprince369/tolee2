@@ -11,6 +11,9 @@ import {
 export interface WhatsAppChatResult {
   handled: boolean;
   response: string;
+  verified?: boolean;
+  failed?: boolean;
+  failReason?: string;
   interactiveAction?: {
     type: string;
     label: string;
@@ -25,7 +28,7 @@ function isWhatsAppConnectOrShootIntent(
 ): boolean {
   const t = (text || '').trim();
   if (!t) return false;
-  if (/\b(cancel|chhodo|mat\s*bhejo|band\s*karo)\b/i.test(t)) return false;
+  if (/\b(cancel|chhodo|mat\s*bhejo|band\s*karo|tolee\s*chat|mere\s*profile)\b/i.test(t)) return false;
 
   const hasChannel = /\b(whats\s*app|wa)\b/i.test(t);
   const hasConnectOrShoot = /\b(shoot|campaign|offer|status|connect(?:ed|ing|ion)?|link|qr)\b/i.test(t);
@@ -35,13 +38,11 @@ function isWhatsAppConnectOrShootIntent(
     return true;
   }
 
-  const recentContext = history
-    .slice(-4)
-    .map((h) => String(h?.content || ''))
-    .join(' ');
-  const recentWasWhatsapp = /\b(whats\s*app|qr\s*code|linked devices|connect(?:ed)?)\b/i.test(recentContext);
-  const isConnectFollowUp = /\b(connect|qr|link|scan|status|check)\b/i.test(t);
-  if (recentWasWhatsapp && isConnectFollowUp) {
+  // Only treat short connect/QR follow-ups as WhatsApp if the immediately preceding assistant message asked about WhatsApp/QR
+  const lastAssistant = [...history].reverse().find((h) => h?.role === 'assistant')?.content || '';
+  const prevWasWhatsappPrompt = /\b(qr\s*code|linked devices|whatsapp\s*connect|whatsapp\s*status)\b/i.test(lastAssistant);
+  const isStrictConnectFollowUp = /^(connect|qr|link|scan|status|check|haan|yes)$/i.test(t);
+  if (prevWasWhatsappPrompt && isStrictConnectFollowUp) {
     return true;
   }
 
@@ -203,7 +204,8 @@ export async function handleAIManagerWhatsAppCommand(params: {
     if (chats.length === 0) {
       return {
         handled: true,
-        response: `✅ WhatsApp (${syncRes.phoneNumber}) connected hai, lekin abhi koi synced chat history nahi mili. Naye messages real-time me aate hi yahan dikhenge.`,
+        verified: false,
+        response: `WhatsApp connected hai (${syncRes.phoneNumber}), lekin purana chat history sync nahi hua hai — naye messages aate hi dikhenge.`,
       };
     }
 
@@ -215,6 +217,7 @@ export async function handleAIManagerWhatsAppCommand(params: {
     });
     return {
       handled: true,
+      verified: true,
       response: `💬 **WhatsApp Inbox (${syncRes.phoneNumber})**:\n\n${lines.join('\n')}\n\n_${syncRes.partialHistoryNote}_`,
     };
   }

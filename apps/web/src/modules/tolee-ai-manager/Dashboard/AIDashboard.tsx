@@ -330,7 +330,7 @@ export function AIDashboard() {
     }
   };
 
-  const startWhatsappMuseFlow = async (activityId?: string) => {
+  const startWhatsappMuseFlow = async (activityId?: string, initialText: string = '') => {
     setIsLoading(true);
     try {
       const stRes = await fetch('/api/whatsapp/status', { cache: 'no-store' });
@@ -341,10 +341,15 @@ export function AIDashboard() {
         return;
       }
       if (stData.connected && stData.phoneNumber) {
+        const wantsShoot = /\b(shoot|campaign|offer|bhejo|bhejna|send)\b/i.test(initialText);
+        updateActivityStatus(activityId, true, `Completed & verified (${stData.phoneNumber})`);
+        if (!wantsShoot) {
+          appendAiMessage(`WhatsApp connected hai (**${stData.phoneNumber}**).`);
+          return;
+        }
         const dashRes = await fetch('/api/whatsapp/dashboard', { cache: 'no-store' }).catch(() => null);
         const dashData = dashRes ? await dashRes.json().catch(() => null) : null;
         const lastRecipients = Array.isArray(dashData?.lastRecipients) ? dashData.lastRecipients : [];
-        updateActivityStatus(activityId, true, `Verified connected (${stData.phoneNumber})`);
         appendAiMessage(
           `WhatsApp connected hai, **${stData.phoneNumber}**.\n\nKya WhatsApp shoot karu? Message aur numbers batao.${
             lastRecipients.length > 0 ? `\n\n(Pichhli baar wali list me ${lastRecipients.length} numbers the — **"Pichhli baar wali list use karo"** bhi bol sakte ho.)` : ''
@@ -806,10 +811,16 @@ export function AIDashboard() {
         let isWhatsappStart = false;
         if (finalAiMsg.interactiveAction?.type === 'WHATSAPP_MUSE_START') {
           isWhatsappStart = true;
-          startWhatsappMuseFlow(newAct.id);
+          startWhatsappMuseFlow(newAct.id, finalAiMsg.interactiveAction?.payload?.initialText || text);
         }
         if (!isWhatsappStart) {
-          updateActivityStatus(newAct.id, true, 'Completed & verified');
+          if (doneMeta.failed) {
+            updateActivityStatus(newAct.id, false, doneMeta.failReason || 'Tool failed');
+          } else if (doneMeta.verified === true) {
+            updateActivityStatus(newAct.id, true, 'Completed & verified');
+          } else {
+            updateActivityStatus(newAct.id, true, 'Replied');
+          }
         }
       } else {
         const errJson = await streamRes.json().catch(() => null);
