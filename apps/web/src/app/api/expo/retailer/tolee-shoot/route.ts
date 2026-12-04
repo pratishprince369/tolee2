@@ -25,7 +25,7 @@ export async function GET(req: Request) {
 
     const isDemo = Boolean(resolved.listing.isDemo || actor.isDemoActor);
 
-    const [shoots, eligibleCustomers] = await Promise.all([
+    const [shoots, crmCustomers, followers] = await Promise.all([
       prisma.toleeShoot.findMany({
         where: { senderId: userId },
         orderBy: { createdAt: 'desc' },
@@ -40,7 +40,44 @@ export async function GET(req: Request) {
         },
         select: { id: true, name: true, linkedUserId: true, source: true, tags: true },
       }),
+      isDemo
+        ? Promise.resolve([])
+        : prisma.follow.findMany({
+            where: { followingId: userId, status: 'approved' },
+            select: {
+              follower: {
+                select: {
+                  id: true,
+                  name: true,
+                  username: true,
+                  receivePromotions: true,
+                  isSuspended: true,
+                  isBanned: true,
+                },
+              },
+            },
+          }),
     ]);
+
+    const eligibleMap = new Map<string, { id: string; name: string; linkedUserId: string | null; source: string; tags: string[] }>();
+    for (const c of crmCustomers) {
+      const key = c.linkedUserId || c.id;
+      eligibleMap.set(key, c);
+    }
+    for (const f of followers) {
+      const u = f.follower;
+      if (!u || u.id === userId || u.isSuspended || u.isBanned || !u.receivePromotions) continue;
+      if (!eligibleMap.has(u.id)) {
+        eligibleMap.set(u.id, {
+          id: `follow:${u.id}`,
+          name: u.name || u.username || 'Tolee Follower',
+          linkedUserId: u.id,
+          source: 'MICROSITE_FOLLOW',
+          tags: ['Follower'],
+        });
+      }
+    }
+    const eligibleCustomers = Array.from(eligibleMap.values());
 
     return NextResponse.json({
       success: true,
@@ -135,20 +172,44 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Your promotional sending access is currently restricted.' }, { status: 403 });
     }
 
-    // Strictly query RetailerCustomer owned by THIS retailer who opted in and have linked Tolee accounts
-    const targetedCustomers = await prisma.retailerCustomer.findMany({
-      where: {
-        listingId: resolved.listing.id,
-        ownerUserId: userId,
-        toleeShootOptIn: true,
-        linkedUserId: { not: null },
-        ...(customerIds.length > 0 ? { id: { in: customerIds } } : {}),
-      },
-      select: { linkedUserId: true },
-    });
+    const followSelectedIds = customerIds
+      .filter((id: string) => id.startsWith('follow:'))
+      .map((id: string) => id.slice(7));
+    const crmSelectedIds = customerIds.filter((id: string) => !id.startsWith('follow:'));
+
+    // Query RetailerCustomer opted-in + all approved Tolee Followers of this shop/microsite
+    const [targetedCustomers, targetedFollowers] = await Promise.all([
+      customerIds.length > 0 && crmSelectedIds.length === 0
+        ? Promise.resolve([])
+        : prisma.retailerCustomer.findMany({
+            where: {
+              listingId: resolved.listing.id,
+              ownerUserId: userId,
+              toleeShootOptIn: true,
+              linkedUserId: { not: null },
+              ...(crmSelectedIds.length > 0 ? { id: { in: crmSelectedIds } } : {}),
+            },
+            select: { linkedUserId: true },
+          }),
+      customerIds.length > 0 && followSelectedIds.length === 0
+        ? Promise.resolve([])
+        : prisma.follow.findMany({
+            where: {
+              followingId: userId,
+              status: 'approved',
+              ...(followSelectedIds.length > 0 ? { followerId: { in: followSelectedIds } } : {}),
+            },
+            select: { followerId: true },
+          }),
+    ]);
 
     const rawRecipientIds = Array.from(
-      new Set(targetedCustomers.map((c) => c.linkedUserId).filter((id): id is string => Boolean(id && id !== userId)))
+      new Set(
+        [
+          ...targetedCustomers.map((c) => c.linkedUserId),
+          ...targetedFollowers.map((f) => f.followerId),
+        ].filter((id): id is string => Boolean(id && id !== userId))
+      )
     );
 
     if (rawRecipientIds.length === 0) {

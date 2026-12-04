@@ -276,12 +276,29 @@ export function RetailerCustomersAndShootsTab({
           <form onSubmit={sendToleeCampaign} className="space-y-3 text-xs">
             <input type="text" placeholder="Offer / Update Title" value={toleeForm.title} onChange={(e) => setToleeForm({ ...toleeForm, title: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
             <textarea required rows={3} placeholder="Write offer message for opted-in Tolee customers..." value={toleeForm.content} onChange={(e) => setToleeForm({ ...toleeForm, content: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
-            <div className="text-[11px] text-slate-500">
-              Select specific customers (or leave unchecked to reach all {toleeEligible.length} opted-in Tolee customers):
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span>
+                Select specific followers/customers (or leave unchecked to reach all {toleeEligible.length} followers &amp; opted-in customers):
+              </span>
+              {toleeEligible.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setToleeForm((prev) => ({
+                      ...prev,
+                      selectedIds: prev.selectedIds.length === toleeEligible.length ? [] : toleeEligible.map((c) => c.id),
+                    }))
+                  }
+                  className="font-bold text-teal-700 hover:underline shrink-0 cursor-pointer"
+                >
+                  {toleeForm.selectedIds.length === toleeEligible.length ? 'Clear' : `Select All (${toleeEligible.length})`}
+                </button>
+              )}
             </div>
             <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto">
               {toleeEligible.map((c) => {
                 const checked = toleeForm.selectedIds.includes(c.id);
+                const isFollower = c.source === 'MICROSITE_FOLLOW' || c.source === 'QR_FOLLOW';
                 return (
                   <label key={c.id} className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 cursor-pointer flex items-center gap-1.5">
                     <input
@@ -295,6 +312,11 @@ export function RetailerCustomersAndShootsTab({
                       }
                     />
                     <span>{c.name}</span>
+                    {isFollower && (
+                      <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">
+                        Follower
+                      </span>
+                    )}
                   </label>
                 );
               })}
