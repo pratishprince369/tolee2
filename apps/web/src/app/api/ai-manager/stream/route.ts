@@ -196,10 +196,15 @@ export async function POST(req: NextRequest) {
       { role: 'user', content: userContent },
     ];
 
+    const { getKeyForModel } = await import('@/lib/ai-gateway/muse-config');
     const modelsToTry = hasImage ? [cfg.primaryModel] : [route.model, cfg.fastModel, cfg.secondFallbackModel];
     let upstreamRes: Response | null = null;
     for (const model of Array.from(new Set(modelsToTry))) {
-      for (const apiKey of cfg.apiKeys.slice(0, 2)) {
+      const resolved = getKeyForModel(model, cfg);
+      if (!resolved) continue;
+      const { apiKey, keyName } = resolved;
+      console.info(`[AI_MANAGER_MODEL] model=${model} keyName=${keyName}`);
+      for (let attempt = 0; attempt < 2; attempt++) {
         try {
           const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
             method: 'POST',
@@ -217,7 +222,11 @@ export async function POST(req: NextRequest) {
             }),
             signal: AbortSignal.timeout(30000),
           });
-          if (res.status === 429) {
+          if (res.status === 401) {
+            console.error(`[AI_MANAGER_MODEL] key invalid for ${model} (${keyName})`);
+            break;
+          }
+          if (res.status === 429 && attempt === 0) {
             await new Promise((r) => setTimeout(r, 1000));
             continue;
           }
@@ -225,8 +234,9 @@ export async function POST(req: NextRequest) {
             upstreamRes = res;
             break;
           }
+          break;
         } catch {
-          continue;
+          break;
         }
       }
       if (upstreamRes) break;

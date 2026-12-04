@@ -13,6 +13,9 @@ export interface AIConfig {
   primaryModel: string;
   fastModel: string;
   secondFallbackModel: string;
+  primaryKey?: string;
+  fastKey?: string;
+  secondFallbackKey?: string;
   dailyUserCap: number;
   isPaidProvider: boolean;
 }
@@ -29,15 +32,43 @@ export function getAIConfig(): AIConfig {
     process.env.MUSE_API_KEY,
   ].filter((k): k is string => Boolean(k && k.trim()));
 
+  const primaryKey = process.env.AI_MODEL_PRIMARY_KEY?.trim() || undefined;
+  const fastKey = process.env.AI_MODEL_FALLBACK_KEY?.trim() || undefined;
+  const secondFallbackKey = process.env.AI_MODEL_SECOND_FALLBACK_KEY?.trim() || undefined;
+  const allKeys = Array.from(new Set([...keys, ...(primaryKey ? [primaryKey] : []), ...(fastKey ? [fastKey] : []), ...(secondFallbackKey ? [secondFallbackKey] : [])]));
+
   return {
     baseUrl: (process.env.AI_API_BASE_URL || 'https://integrate.api.nvidia.com/v1').replace(/\/+$/, ''),
-    apiKeys: Array.from(new Set(keys)),
+    apiKeys: allKeys,
     primaryModel: (process.env.AI_MODEL_PRIMARY || 'nvidia/nemotron-3.5-super-vl-120b-a12b').trim(),
     fastModel: (process.env.AI_MODEL_FALLBACK || 'nvidia/nemotron-3.5-lightning-30b-a3b').trim(),
     secondFallbackModel: (process.env.AI_MODEL_SECOND_FALLBACK || 'moonshotai/kimi-k3.1-pro').trim(),
+    primaryKey,
+    fastKey,
+    secondFallbackKey,
     dailyUserCap: Math.max(1, Number(process.env.AI_DAILY_USER_CAP || 50)),
     isPaidProvider: process.env.AI_PAID_PROVIDER_ENABLED === 'true',
   };
+}
+
+export function getKeyForModel(model: string, cfg = getAIConfig()): { apiKey: string; keyName: string } | null {
+  if (model === cfg.primaryModel && cfg.primaryKey) {
+    return { apiKey: cfg.primaryKey, keyName: 'AI_MODEL_PRIMARY_KEY' };
+  }
+  if (model === cfg.fastModel && cfg.fastKey) {
+    return { apiKey: cfg.fastKey, keyName: 'AI_MODEL_FALLBACK_KEY' };
+  }
+  if (model === cfg.secondFallbackModel && cfg.secondFallbackKey) {
+    return { apiKey: cfg.secondFallbackKey, keyName: 'AI_MODEL_SECOND_FALLBACK_KEY' };
+  }
+  const defaultKey = process.env.NVIDIA_NIM_API_KEY?.trim() || process.env.NVIDIA_API_KEY?.trim() || cfg.apiKeys[0];
+  if (!defaultKey) return null;
+  const keyName = process.env.NVIDIA_NIM_API_KEY?.trim()
+    ? 'NVIDIA_NIM_API_KEY'
+    : process.env.NVIDIA_API_KEY?.trim()
+      ? 'NVIDIA_API_KEY'
+      : 'DEFAULT_AI_KEY';
+  return { apiKey: defaultKey, keyName };
 }
 
 // Per-user daily cap tracker (in-memory per server instance, resets at UTC midnight)
@@ -108,48 +139,53 @@ export async function callChatCompletionsWithFallback(params: {
 
   let lastError = 'AI request failed';
   for (const model of models) {
-    for (let keyIdx = 0; keyIdx < Math.min(cfg.apiKeys.length, 3); keyIdx++) {
-      const apiKey = cfg.apiKeys[keyIdx];
-      let attempt = 0;
-      while (attempt < 2) {
-        attempt++;
-        try {
-          const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${apiKey}`,
-            },
-            body: JSON.stringify({
-              model,
-              messages: params.messages,
-              temperature: params.temperature ?? 0.4,
-              max_tokens: params.maxTokens ?? 1024,
-              ...(params.jsonMode ? { response_format: { type: 'json_object' } } : {}),
-              chat_template_kwargs: { enable_thinking: false },
-            }),
-            signal: AbortSignal.timeout(30000),
-          });
+    const resolved = getKeyForModel(model, cfg);
+    if (!resolved) continue;
+    const { apiKey, keyName } = resolved;
+    let attempt = 0;
+    while (attempt < 2) {
+      attempt++;
+      try {
+        const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages: params.messages,
+            temperature: params.temperature ?? 0.4,
+            max_tokens: params.maxTokens ?? 1024,
+            ...(params.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+            chat_template_kwargs: { enable_thinking: false },
+          }),
+          signal: AbortSignal.timeout(30000),
+        });
 
-          if (res.status === 429 && attempt < 2) {
-            await new Promise((r) => setTimeout(r, 1200));
-            continue;
-          }
-          if (!res.ok) {
-            lastError = `HTTP ${res.status}`;
-            break;
-          }
-          const data = await res.json().catch(() => null);
-          const content = data?.choices?.[0]?.message?.content;
-          if (typeof content === 'string' && content.trim()) {
-            return { ok: true, content: content.trim(), model };
-          }
-          lastError = 'Empty response';
-          break;
-        } catch (err: any) {
-          lastError = err?.message || 'Timeout';
+        if (res.status === 401) {
+          console.error(`[AI_GATEWAY] key invalid for ${model} (${keyName})`);
+          lastError = `key invalid for ${model}`;
           break;
         }
+        if (res.status === 429 && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+        if (!res.ok) {
+          lastError = `HTTP ${res.status}`;
+          break;
+        }
+        const data = await res.json().catch(() => null);
+        const content = data?.choices?.[0]?.message?.content;
+        if (typeof content === 'string' && content.trim()) {
+          return { ok: true, content: content.trim(), model };
+        }
+        lastError = 'Empty response';
+        break;
+      } catch (err: any) {
+        lastError = err?.message || 'Timeout';
+        break;
       }
     }
   }
