@@ -52,6 +52,12 @@ export async function GET() {
       },
     });
 
+    if (connected && dbSession?.status !== 'CONNECTED') {
+      import('@/lib/whatsappInboxService')
+        .then(({ syncWhatsAppInboxForUser }) => syncWhatsAppInboxForUser(userId, { syncMessagesForTopChats: 10 }))
+        .catch(() => {});
+    }
+
     return NextResponse.json(
       {
         success: true,

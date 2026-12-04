@@ -2507,6 +2507,50 @@ model WhatsAppShootMessage {
   @@index([recipient])
 }
 
+model WhatsAppChat {
+  id                String            @id @default(cuid())
+  userId            String
+  remoteJid         String
+  phoneNumber       String?
+  name              String?
+  isGroup           Boolean           @default(false)
+  unreadCount       Int               @default(0)
+  lastMessageText   String?
+  lastMessageAt     DateTime?
+  lastMessageFromMe Boolean           @default(false)
+  autoDraftEnabled  Boolean           @default(false)
+  autoHandleEnabled Boolean           @default(false)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  messages          WhatsAppMessage[]
+
+  @@unique([userId, remoteJid])
+  @@index([userId, lastMessageAt])
+  @@index([userId, unreadCount])
+}
+
+model WhatsAppMessage {
+  id          String       @id @default(cuid())
+  chatId      String
+  userId      String
+  remoteJid   String
+  waMessageId String
+  fromMe      Boolean      @default(false)
+  senderName  String?
+  senderPhone String?
+  text        String       @db.Text
+  mediaType   String       @default("text")
+  timestamp   DateTime     @default(now())
+  isRead      Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+  chat        WhatsAppChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, waMessageId])
+  @@index([chatId, timestamp])
+  @@index([userId, timestamp])
+  @@index([userId, isRead])
+}
+
 model RadarPost {
   id                  String                  @id @default(cuid())
   category            String                  // "alert" | "food" | "news" | "deal" | "event"

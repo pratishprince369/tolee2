@@ -1740,6 +1740,36 @@ export function AIDashboard() {
                         )}
                     </div>
                   )}
+                  {msg.interactiveAction.type === 'WHATSAPP_SEND_CONFIRM' && (
+                    <>
+                      <Button
+                        size="sm"
+                        onClick={() => handleSendMessage('Haan bhejo')}
+                        disabled={isLoading}
+                        className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold gap-1.5 h-8 shadow-xs"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{msg.interactiveAction.label || 'Confirm & Send'}</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setMessages((prev) =>
+                            prev.map((m) =>
+                              m.id === msg.id
+                                ? { ...m, interactiveAction: { ...m.interactiveAction!, executed: true }, text: `${m.text}\n\n❌ Cancelled.` }
+                                : m
+                            )
+                          )
+                        }
+                        disabled={isLoading}
+                        className="rounded-xl text-xs font-bold h-8"
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  )}
                   {msg.interactiveAction.type === 'WHATSAPP_PREVIEW_CONFIRM' && (
                     <>
                       <Button
