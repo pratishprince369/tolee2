@@ -156,6 +156,10 @@ export function BottomNav() {
                   <User className={getDropdownIconClass('/u/me')} />
                   <span>My Profile</span>
                 </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => { setClickedPath('/whatsapp-dashboard'); router.push('/whatsapp-dashboard'); }} className={getDropdownItemClass('/whatsapp-dashboard')}>
+                  <MessageCircle className={getDropdownIconClass('/whatsapp-dashboard')} />
+                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">Connect WhatsApp</span>
+                </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => { setClickedPath('/news/create'); router.push('/news/create'); }} className={getDropdownItemClass('/news/create')}>
                   <PenLine className={getDropdownIconClass('/news/create')} />
                   <span className="font-semibold text-teal-600 dark:text-teal-400">Post News Article</span>

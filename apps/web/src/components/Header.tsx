@@ -508,6 +508,15 @@ export function Header({ initialBranding }: { initialBranding?: BrandingData }) 
                     <User className="mr-2 h-4 w-4" />
                     <span>Profile</span>
                   </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => router.push('/whatsapp-dashboard')} className="cursor-pointer flex w-full items-center justify-between font-medium text-emerald-700 dark:text-emerald-300">
+                    <div className="flex items-center">
+                      <MessageSquare className="mr-2 h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>Connect WhatsApp</span>
+                    </div>
+                    <span className="text-[9px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded-full">
+                      SHOOT
+                    </span>
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => router.push('/news/create')} className="cursor-pointer flex w-full items-center font-medium text-teal-700 dark:text-teal-300">
                     <PenLine className="mr-2 h-4 w-4 text-teal-600 dark:text-teal-400" />
                     <span>Post News Article</span>
