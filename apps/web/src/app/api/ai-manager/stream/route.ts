@@ -196,6 +196,23 @@ export async function POST(req: NextRequest) {
       { role: 'user', content: userContent },
     ];
 
+    const { isAISDKEnabled, streamWithVercelAISDK } = await import('@/lib/ai-gateway/vercel-ai-sdk');
+    if (isAISDKEnabled()) {
+      const sdkStream = await streamWithVercelAISDK({
+        userId: user.id,
+        message,
+        systemPrompt: `${SYSTEM_PROMPT}${memoryContext}${webContext}${docContext}`,
+        history,
+        userContent,
+        hasImage,
+        route,
+        remainingToday: cap.remaining,
+      });
+      if (sdkStream) {
+        return sdkStream.response;
+      }
+    }
+
     const { getKeyForModel } = await import('@/lib/ai-gateway/muse-config');
     const modelsToTry = hasImage ? [cfg.primaryModel] : [route.model, cfg.fastModel, cfg.secondFallbackModel];
     let upstreamRes: Response | null = null;
