@@ -361,10 +361,11 @@ export class EvolutionApiService {
   async sendTextMessage(
     instanceName: string,
     phoneNumber: string,
-    messageText: string
+    messageText: string,
+    customToken?: string
   ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     const cleanNumber = phoneNumber.replace(/[^\d]/g, '');
-    const instToken = this.getInstanceToken(instanceName);
+    const instToken = customToken || this.getInstanceToken(instanceName);
 
     const attempts: Array<{ url: string; headers: Record<string, string> }> = [
       { url: `${this.baseUrl}/send/text`, headers: this.getHeaders(instToken) },

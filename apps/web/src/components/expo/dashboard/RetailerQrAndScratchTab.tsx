@@ -2,19 +2,22 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { QrCode, Gift, Inbox, Download, Plus, CheckCircle2, Lock, MessageSquare, ExternalLink } from 'lucide-react';
+import { QrCode, Gift, Inbox, Download, Plus, CheckCircle2, Lock, MessageSquare, ExternalLink, Loader2, RefreshCw, AlertCircle, Wifi, WifiOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { normalizeIndianMobileInput } from '@/lib/standeeLeadValidation';
 
 export function RetailerQrAndScratchTab({
   section,
   listing,
   entitlementState,
   onReload,
+  onNavigateSection,
 }: {
   section: string;
   listing: any;
   entitlementState: any;
   onReload: () => void;
+  onNavigateSection?: (sec: string) => void;
 }) {
   const [qrData, setQrData] = useState<any>(null);
   const [scratchData, setScratchData] = useState<any>({ campaigns: [], cards: [], summary: {} });
@@ -29,7 +32,20 @@ export function RetailerQrAndScratchTab({
     rulesText: 'Valid on minimum purchase at store counter.',
   });
   const [issueForm, setIssueForm] = useState({ campaignId: '', customerPhone: '', customerName: '' });
-  const [issuedResult, setIssuedResult] = useState<{ shareUrl: string; whatsappShareHref: string | null } | null>(null);
+  const [issueError, setIssueError] = useState<string | null>(null);
+  const [issuedResult, setIssuedResult] = useState<{
+    cardId: string;
+    shareUrl: string;
+    customerPhone: string;
+    claimCode: string;
+  } | null>(null);
+  const [waSendState, setWaSendState] = useState<{
+    sending: boolean;
+    sentMessageId?: string;
+    sentAt?: string;
+    error?: string;
+    confirmResend?: boolean;
+  }>({ sending: false });
   const [redeemCode, setRedeemCode] = useState('');
 
   const isDemo = Boolean(listing?.isDemo);
@@ -160,18 +176,79 @@ export function RetailerQrAndScratchTab({
 
     const issueCard = async (e: React.FormEvent) => {
       e.preventDefault();
+      setIssueError(null);
       setIssuedResult(null);
+      setWaSendState({ sending: false });
+
+      const phoneCheck = normalizeIndianMobileInput(issueForm.customerPhone);
+      if (!phoneCheck.valid || !phoneCheck.fullPlus91) {
+        setIssueError(phoneCheck.error || 'Sahi 10-digit mobile number daalein.');
+        return;
+      }
+
       const res = await fetch('/api/expo/retailer/scratch-cards', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'ISSUE_CARD', listingId: listing.id, ...issueForm }),
+        body: JSON.stringify({
+          action: 'ISSUE_CARD',
+          listingId: listing.id,
+          ...issueForm,
+          customerPhone: phoneCheck.fullPlus91,
+        }),
       });
       const data = await res.json();
-      if (!data.success) alert(data.error);
+      if (!data.success) setIssueError(data.error || 'Card generate nahi ho paya.');
       else {
-        setIssuedResult({ shareUrl: data.shareUrl, whatsappShareHref: data.whatsappShareHref });
+        setIssuedResult({
+          cardId: data.card?.id,
+          shareUrl: data.shareUrl,
+          customerPhone: data.card?.customerPhone || phoneCheck.fullPlus91,
+          claimCode: data.card?.claimCode || '',
+        });
         setIssueForm((prev) => ({ ...prev, customerPhone: '', customerName: '' }));
         loadScratch();
+      }
+    };
+
+    const sendCardViaWhatsApp = async (cardId: string, confirmResend = false) => {
+      setWaSendState({ sending: true });
+      try {
+        const res = await fetch('/api/expo/retailer/scratch-cards', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'SEND_WHATSAPP',
+            listingId: listing.id,
+            cardId,
+            confirmResend,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (data?.alreadySent) {
+          setWaSendState({
+            sending: false,
+            confirmResend: true,
+            sentMessageId: data.whatsappMessageId,
+            sentAt: data.whatsappSentAt,
+            error: data.error,
+          });
+          return;
+        }
+        if (!res.ok || !data?.success || !data?.messageId) {
+          setWaSendState({
+            sending: false,
+            error: data?.error || 'WhatsApp message deliver nahi ho paya.',
+          });
+          return;
+        }
+        setWaSendState({
+          sending: false,
+          sentMessageId: data.messageId,
+          sentAt: data.sentAt,
+        });
+        loadScratch();
+      } catch {
+        setWaSendState({ sending: false, error: 'Network error — dobara try karein.' });
       }
     };
 
@@ -200,6 +277,23 @@ export function RetailerQrAndScratchTab({
               <span>Scratch Card Loyalty &amp; Rewards</span>
             </h2>
             <div className="flex flex-wrap items-center gap-2">
+              {!isDemo && (
+                scratchData.whatsappStatus?.connected ? (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <Wifi className="w-3 h-3" />
+                    Connected as {scratchData.whatsappStatus.phoneNumber}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateSection?.('whatsapp-shoot')}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
+                  >
+                    <WifiOff className="w-3 h-3" />
+                    Not connected — Connect karo
+                  </button>
+                )
+              )}
               {isDemo && (
                 <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
                   DEMO REWARD — NOT VALID FOR REAL PURCHASES
@@ -253,29 +347,95 @@ export function RetailerQrAndScratchTab({
                     </option>
                   ))}
                 </select>
-                <input type="tel" required placeholder="Customer Mobile Number *" value={issueForm.customerPhone} onChange={(e) => setIssueForm({ ...issueForm, customerPhone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
+                <input type="tel" inputMode="tel" required placeholder="Customer Mobile Number *" value={issueForm.customerPhone} onChange={(e) => setIssueForm({ ...issueForm, customerPhone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
                 <input type="text" placeholder="Customer Name (optional)" value={issueForm.customerName} onChange={(e) => setIssueForm({ ...issueForm, customerName: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900" />
-                <Button type="submit" className="bg-teal-600 text-white font-black rounded-xl text-xs">
-                  Generate &amp; Send Scratch Card
+                {issueError && (
+                  <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{issueError}</span>
+                  </div>
+                )}
+                <Button type="submit" className="bg-teal-600 text-white font-black rounded-xl text-xs w-full sm:w-auto">
+                  Generate Scratch Card
                 </Button>
                 {issuedResult && (
-                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] space-y-1.5">
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] space-y-2">
                     <div className="font-bold text-emerald-800 break-all">Scratch Link: {issuedResult.shareUrl}</div>
+                    <div className="text-slate-600 font-semibold">
+                      Customer: {issuedResult.customerPhone} {issuedResult.claimCode ? `• Code: ${issuedResult.claimCode}` : ''}
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       <a
                         href={issuedResult.shareUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-400 text-slate-950 font-black"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-black"
                       >
                         <ExternalLink className="w-3 h-3" /> Open &amp; Scratch Card Preview
                       </a>
-                      {!isDemo && issuedResult.whatsappShareHref && (
-                        <a href={issuedResult.whatsappShareHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-black text-emerald-700 underline">
-                          <MessageSquare className="w-3 h-3" /> Send Link via WhatsApp
-                        </a>
+                      {!isDemo && (
+                        scratchData.whatsappStatus?.connected ? (
+                          <button
+                            type="button"
+                            disabled={waSendState.sending}
+                            onClick={() => sendCardViaWhatsApp(issuedResult.cardId, false)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1fb857] text-white font-black disabled:opacity-60"
+                          >
+                            {waSendState.sending ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin" /> Sending…
+                              </>
+                            ) : (
+                              <>
+                                <MessageSquare className="w-3 h-3" /> Send Link via WhatsApp
+                              </>
+                            )}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateSection?.('whatsapp-shoot')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 text-white font-black"
+                          >
+                            <WifiOff className="w-3 h-3" /> WhatsApp connect karo pehle
+                          </button>
+                        )
                       )}
                     </div>
+
+                    {waSendState.sentMessageId && !waSendState.confirmResend && (
+                      <div className="p-2 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-bold">
+                        ✓ Sent via WhatsApp to {issuedResult.customerPhone} • ID: <span className="font-mono">{waSendState.sentMessageId}</span>
+                      </div>
+                    )}
+
+                    {waSendState.confirmResend && (
+                      <div className="p-2 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 space-y-1.5">
+                        <div className="font-bold">
+                          Yeh card pehle hi bheja ja chuka hai (ID: {waSendState.sentMessageId}). Dobara bheju?
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => sendCardViaWhatsApp(issuedResult.cardId, true)}
+                          className="px-2.5 py-1 rounded-md bg-amber-500 text-slate-950 font-black text-[11px]"
+                        >
+                          Yes, Resend
+                        </button>
+                      </div>
+                    )}
+
+                    {waSendState.error && !waSendState.confirmResend && (
+                      <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-between gap-2">
+                        <span className="font-semibold">{waSendState.error}</span>
+                        <button
+                          type="button"
+                          onClick={() => sendCardViaWhatsApp(issuedResult.cardId, false)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600 text-white font-bold shrink-0"
+                        >
+                          <RefreshCw className="w-3 h-3" /> Retry
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </form>
@@ -318,9 +478,23 @@ export function RetailerQrAndScratchTab({
             {(scratchData.cards || []).slice(0, 20).map((c: any) => (
               <div key={c.id} className="py-2.5 flex flex-wrap justify-between items-center gap-2">
                 <div>
-                  <strong>{c.customerName}</strong> ({c.customerPhone}) • {c.campaign?.name}
+                  <div><strong>{c.customerName}</strong> ({c.customerPhone}) • {c.campaign?.name}</div>
+                  {c.whatsappMessageId && c.whatsappSentAt && (
+                    <div className="text-[10px] text-emerald-700 font-semibold">
+                      Sent via WhatsApp ✓ • {new Date(c.whatsappSentAt).toLocaleString('en-IN')} • ID: <span className="font-mono">{c.whatsappMessageId}</span>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isDemo && scratchData.whatsappStatus?.connected && (
+                    <button
+                      type="button"
+                      onClick={() => sendCardViaWhatsApp(c.id, Boolean(c.whatsappMessageId))}
+                      className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-500"
+                    >
+                      {c.whatsappMessageId ? 'Resend WA' : 'Send WA'}
+                    </button>
+                  )}
                   {c.cardToken && (
                     <a
                       href={`/scratch/${c.cardToken}`}
@@ -365,7 +539,14 @@ export function RetailerQrAndScratchTab({
         {enquiries.map((enq: any) => (
           <div key={enq.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="font-bold">{enq.customerName} • {enq.mobileNumber}</div>
+              <div className="font-bold flex flex-wrap items-center gap-1.5">
+                <span>{enq.customerName} • {enq.mobileNumber}</span>
+                {enq.source && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200 font-bold">
+                    {enq.source}
+                  </span>
+                )}
+              </div>
               <div className="text-slate-500">{enq.productInterest || 'General Enquiry'} — {enq.message}</div>
               <div className="text-[10px] text-slate-400">{new Date(enq.createdAt).toLocaleString('en-IN')}</div>
             </div>

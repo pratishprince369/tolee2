@@ -5,6 +5,9 @@ import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 import { createSystemNotification } from '@/lib/notification-service';
 import { getExpoRetailerActor } from '@/lib/expoListingAuth';
 import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
+import { normalizeIndianMobileInput } from '@/lib/standeeLeadValidation';
+import { EvolutionEngine } from '@/lib/evolutionApiService';
+import { getRetailerWhatsAppLiveStatus } from '@/lib/retailerWhatsappInstance';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,7 +42,7 @@ export async function GET(req: Request) {
       data: { status: 'EXPIRED' },
     }).catch(() => {});
 
-    const [campaigns, cards] = await Promise.all([
+    const [campaigns, cards, whatsappStatus] = await Promise.all([
       prisma.scratchCardCampaign.findMany({
         where: { listingId: resolved.listing.id, ownerUserId: userId },
         orderBy: { createdAt: 'desc' },
@@ -52,6 +55,9 @@ export async function GET(req: Request) {
         },
         take: 100,
       }),
+      resolved.listing.isDemo
+        ? Promise.resolve({ connected: false, phoneNumber: null })
+        : getRetailerWhatsAppLiveStatus(resolved.listing.id).catch(() => ({ connected: false, phoneNumber: null })),
     ]);
 
     const summary = {
@@ -68,6 +74,7 @@ export async function GET(req: Request) {
       campaigns,
       cards,
       summary,
+      whatsappStatus: { connected: whatsappStatus.connected, phoneNumber: whatsappStatus.phoneNumber },
       monthlyLimit: resolved.entitlements.monthlyScratchCardLimit,
       usedThisMonth: resolved.usage.scratchCardsThisMonth,
     });
@@ -147,11 +154,15 @@ export async function POST(req: Request) {
       const campaignId = String(body.campaignId || '').trim();
       const rawPhone = String(body.customerPhone || '').trim();
       const customerName = body.customerName ? String(body.customerName).trim() : 'Valued Customer';
-      const cleanPhone = rawPhone.replace(/[^0-9+]/g, '');
+      const phoneCheck = normalizeIndianMobileInput(rawPhone);
 
-      if (!campaignId || cleanPhone.length < 8) {
-        return NextResponse.json({ success: false, error: 'Campaign and valid customer mobile number are required.' }, { status: 400 });
+      if (!campaignId || !phoneCheck.valid || !phoneCheck.fullPlus91) {
+        return NextResponse.json(
+          { success: false, error: phoneCheck.error || 'Campaign and valid 10-digit customer mobile number are required.' },
+          { status: 400 }
+        );
       }
+      const cleanPhone = phoneCheck.fullPlus91;
 
       if (resolved.usage.scratchCardsThisMonth >= resolved.entitlements.monthlyScratchCardLimit) {
         return NextResponse.json({ success: false, error: 'Monthly scratch card quota reached.' }, { status: 429 });
@@ -273,6 +284,109 @@ export async function POST(req: Request) {
               `Thank you for shopping at ${resolved.listing.brandName}! Scratch your Tolee reward card here: ${shareUrl}`
             )}`,
       }, { status: 201 });
+    }
+
+    if (action === 'SEND_WHATSAPP') {
+      if (resolved.listing.isDemo || actor.isDemoActor) {
+        return NextResponse.json(
+          { success: false, error: 'Demo mode me real WhatsApp messages disabled hain.' },
+          { status: 400 }
+        );
+      }
+
+      const cardId = String(body.cardId || '').trim();
+      const confirmResend = Boolean(body.confirmResend);
+      if (!cardId) {
+        return NextResponse.json({ success: false, error: 'Scratch card ID is required.' }, { status: 400 });
+      }
+
+      // Strict per-shop isolation
+      const card = await prisma.scratchCard.findFirst({
+        where: { id: cardId, listingId: resolved.listing.id, ownerUserId: userId },
+        include: { campaign: { select: { name: true, rewardTitle: true } } },
+      });
+      if (!card) {
+        return NextResponse.json({ success: false, error: 'Scratch card not found for this shop.' }, { status: 404 });
+      }
+
+      if (card.whatsappMessageId && card.whatsappSentAt && !confirmResend) {
+        return NextResponse.json(
+          {
+            success: false,
+            alreadySent: true,
+            whatsappMessageId: card.whatsappMessageId,
+            whatsappSentAt: card.whatsappSentAt.toISOString(),
+            error: 'Yeh scratch card pehle hi WhatsApp par bheja ja chuka hai. Dobara bheju?',
+          },
+          { status: 409 }
+        );
+      }
+
+      const phoneCheck = normalizeIndianMobileInput(card.customerPhone);
+      if (!phoneCheck.valid || !phoneCheck.digits10 || !phoneCheck.fullPlus91) {
+        return NextResponse.json(
+          { success: false, error: phoneCheck.error || 'Invalid customer mobile number on card.' },
+          { status: 400 }
+        );
+      }
+
+      // Check shop's OWN Evolution Go instance (tolee_retailer_<listingId>)
+      const wa = await getRetailerWhatsAppLiveStatus(resolved.listing.id);
+      if (!wa.connected) {
+        return NextResponse.json(
+          {
+            success: false,
+            notConnected: true,
+            error: 'Shop WhatsApp connected nahi hai. Pehle Section 8 me QR scan karke connect karein.',
+          },
+          { status: 400 }
+        );
+      }
+
+      const shareUrl = `${getBaseSiteUrl()}/scratch/${card.cardToken}`;
+      const messageText = `🎁 *${resolved.listing.brandName}* se aapko ek Scratch Card mila hai!\nOffer: *${card.campaign.name} (${card.campaign.rewardTitle})*\nScratch Link: ${shareUrl}\nReward Code: *${card.claimCode}*\n(Agar link na khule to shop counter par yeh code dikhayein)`;
+
+      const sendRes = await EvolutionEngine.sendTextMessage(
+        wa.instanceName,
+        `91${phoneCheck.digits10}`,
+        messageText,
+        wa.instanceToken
+      );
+
+      if (!sendRes.success || !sendRes.messageId) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: sendRes.error || 'WhatsApp message deliver nahi ho paya (Evolution API error).',
+          },
+          { status: 502 }
+        );
+      }
+
+      const sentAt = new Date();
+      await prisma.scratchCard.update({
+        where: { id: card.id },
+        data: {
+          whatsappSentAt: sentAt,
+          whatsappMessageId: sendRes.messageId,
+          deliveryChannel: 'WHATSAPP_EVOLUTION',
+        },
+      });
+
+      console.info('[SCRATCH_WA_SENT]', {
+        listingId: resolved.listing.id,
+        cardId: card.id,
+        messageId: sendRes.messageId,
+        at: sentAt.toISOString(),
+      });
+
+      return NextResponse.json({
+        success: true,
+        messageId: sendRes.messageId,
+        sentAt: sentAt.toISOString(),
+        phone: phoneCheck.fullPlus91,
+        fromNumber: wa.phoneNumber,
+      });
     }
 
     if (action === 'REDEEM_BY_CODE') {

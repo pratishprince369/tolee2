@@ -486,6 +486,7 @@ export function RetailerDashboardClient() {
                 listing={listing}
                 entitlementState={entitlementState}
                 onReload={() => loadOverview(listing.id)}
+                onNavigateSection={(sec) => setActiveSection(sec)}
               />
             )}
 

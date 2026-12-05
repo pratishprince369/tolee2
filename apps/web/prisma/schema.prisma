@@ -3846,6 +3846,8 @@ model ScratchCard {
   expiresAt            DateTime
   redeemedByActor      String?
   deliveryChannel      String?             @default("IN_APP_AND_LINK")
+  whatsappSentAt       DateTime?
+  whatsappMessageId    String?
 
   campaign             ScratchCardCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   listing              ExpoListing         @relation(fields: [listingId], references: [id], onDelete: Cascade)
