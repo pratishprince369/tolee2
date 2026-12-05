@@ -3550,6 +3550,7 @@ model ExpoListing {
   externalServices  ExternalServiceTask[]
   whatsappConfig    RetailerWhatsappConfig?
   gstInvoices       GstInvoice[]
+  aiMessages        RetailerAiMessage[]
 
   @@index([userId])
   @@index([status])
@@ -3735,6 +3736,23 @@ model GstInvoiceItem {
   invoice       GstInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
   @@index([invoiceId])
+}
+
+model RetailerAiMessage {
+  id              String      @id @default(cuid())
+  listingId       String
+  userId          String
+  role            String
+  content         String      @db.Text
+  imageUrl        String?
+  toolCalls       Json?
+  pendingAction   Json?
+  actionConfirmed Boolean     @default(false)
+  createdAt       DateTime    @default(now())
+
+  listing         ExpoListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, createdAt])
 }
 
 model ExpoActivityLog {

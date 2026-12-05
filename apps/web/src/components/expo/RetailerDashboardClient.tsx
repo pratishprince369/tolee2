@@ -37,6 +37,7 @@ import { RetailerCustomersAndShootsTab } from './dashboard/RetailerCustomersAndS
 import { RetailerQrAndScratchTab } from './dashboard/RetailerQrAndScratchTab';
 import { RetailerAnalyticsAndPackageTab } from './dashboard/RetailerAnalyticsAndPackageTab';
 import { RetailerGstBillingTab } from './dashboard/RetailerGstBillingTab';
+import { RetailerAiManagerDrawer } from './dashboard/RetailerAiManagerDrawer';
 import { EXPO_GUIDED_TOUR_STEPS, ExpoGuidedDemoTour } from './dashboard/ExpoGuidedDemoTour';
 
 const SECTIONS: Array<{
@@ -81,6 +82,7 @@ export function RetailerDashboardClient() {
   const [tourStep, setTourStep] = useState(0);
   const [switchingPkg, setSwitchingPkg] = useState(false);
   const [showLeadModal, setShowLeadModal] = useState(false);
+  const [retailAiOpen, setRetailAiOpen] = useState(false);
   const [leadSaving, setLeadSaving] = useState(false);
   const [leadSuccess, setLeadSuccess] = useState<string | null>(null);
   const [leadForm, setLeadForm] = useState({
@@ -363,6 +365,13 @@ export function RetailerDashboardClient() {
                 <Bot className="w-3.5 h-3.5" /> Tolee AI Manager
               </Link>
             )}
+            <button
+              type="button"
+              onClick={() => setRetailAiOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> Retail AI Manager
+            </button>
             <Link
               href={`/expo/${listing.slug}`}
               target="_blank"
@@ -512,6 +521,15 @@ export function RetailerDashboardClient() {
           </main>
         </div>
       </div>
+
+      {/* Retail AI Manager In-Dashboard Drawer */}
+      <RetailerAiManagerDrawer
+        open={retailAiOpen}
+        onClose={() => setRetailAiOpen(false)}
+        listing={listing}
+        onDataChanged={() => loadOverview(listing.id)}
+        onNavigateSection={(sec) => selectSection(sec)}
+      />
 
       {/* Optional Guided Tour */}
       {isDemoMode && tourOpen && (
