@@ -40,6 +40,7 @@
     "firebase-admin": "^13.10.0",
     "hls.js": "^1.6.16",
     "jsonwebtoken": "^9.0.3",
+    "jspdf": "^4.2.1",
     "livekit-client": "^2.19.2",
     "livekit-server-sdk": "^2.15.5",
     "lucide-react": "^1.11.0",

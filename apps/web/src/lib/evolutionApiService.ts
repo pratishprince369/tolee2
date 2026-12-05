@@ -415,21 +415,23 @@ export class EvolutionApiService {
     phoneNumber: string,
     mediaUrl: string,
     mediaType: 'image' | 'video' | 'document',
-    caption?: string
+    caption?: string,
+    customToken?: string,
+    customFileName?: string
   ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     const cleanNumber = phoneNumber.replace(/[^\d]/g, '');
 
     try {
       const url = `${this.baseUrl}/message/sendMedia/${encodeURIComponent(instanceName)}`;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
+      const timeout = setTimeout(() => controller.abort(), 12000);
 
       const mimetype = mediaType === 'image' ? 'image/jpeg' : mediaType === 'video' ? 'video/mp4' : 'application/pdf';
-      const fileName = mediaType === 'document' ? 'document.pdf' : mediaType === 'video' ? 'video.mp4' : 'image.jpg';
+      const fileName = customFileName || (mediaType === 'document' ? 'document.pdf' : mediaType === 'video' ? 'video.mp4' : 'image.jpg');
 
       const res = await fetch(url, {
         method: 'POST',
-        headers: this.getHeaders(),
+        headers: this.getHeaders(customToken),
         signal: controller.signal,
         body: JSON.stringify({
           number: cleanNumber,

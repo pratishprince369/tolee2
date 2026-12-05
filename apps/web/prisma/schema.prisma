@@ -3490,6 +3490,9 @@ model ExpoListing {
   state             String
   country           String            @default("India")
   googleMapsUrl     String?
+  gstin             String?
+  upiId             String?
+  gstInvoiceTerms   String?           @db.Text
 
   // Branding Visual Assets
   logoUrl           String?
@@ -3546,6 +3549,7 @@ model ExpoListing {
   scratchCards      ScratchCard[]
   externalServices  ExternalServiceTask[]
   whatsappConfig    RetailerWhatsappConfig?
+  gstInvoices       GstInvoice[]
 
   @@index([userId])
   @@index([status])
@@ -3648,6 +3652,89 @@ model ExpoEnquiry {
   @@index([listingId])
   @@index([ownerUserId])
   @@index([status])
+}
+
+model GstInvoice {
+  id                String           @id @default(cuid())
+  listingId         String
+  ownerUserId       String
+  enquiryId         String?
+  invoiceNumber     String
+  invoiceDate       DateTime         @default(now())
+  invoiceType       String           @default("tax-invoice")
+  isB2B             Boolean          @default(false)
+
+  sellerName        String
+  sellerGstin       String
+  sellerState       String
+  sellerStateCode   String
+  sellerAddress     String?
+  sellerPhone       String?
+  sellerLogoUrl     String?
+  sellerUpiId       String?
+
+  customerName      String
+  customerPhone     String
+  customerGstin     String?
+  customerState     String
+  customerStateCode String
+  placeOfSupply     String
+
+  isInterstate      Boolean          @default(false)
+  isIntraUT         Boolean          @default(false)
+  subtotal          Float            @default(0)
+  totalDiscount     Float            @default(0)
+  taxableAmount     Float            @default(0)
+  cgstTotal         Float            @default(0)
+  sgstTotal         Float            @default(0)
+  utgstTotal        Float            @default(0)
+  igstTotal         Float            @default(0)
+  taxTotal          Float            @default(0)
+  roundOff          Float            @default(0)
+  grandTotal        Float            @default(0)
+  amountInWords     String
+  terms             String?          @db.Text
+
+  pdfToken          String           @unique @default(cuid())
+  whatsappStatus    String           @default("CREATED")
+  whatsappSentAt    DateTime?
+  whatsappMessageId String?
+  whatsappError     String?
+
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  listing           ExpoListing      @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  items             GstInvoiceItem[]
+
+  @@unique([listingId, invoiceNumber])
+  @@index([listingId, invoiceDate])
+  @@index([ownerUserId])
+  @@index([enquiryId])
+}
+
+model GstInvoiceItem {
+  id            String     @id @default(cuid())
+  invoiceId     String
+  productId     String?
+  sortOrder     Int        @default(0)
+  name          String
+  hsnSac        String     @default("")
+  quantity      Float      @default(1)
+  unit          String     @default("PCS")
+  rate          Float      @default(0)
+  discount      Float      @default(0)
+  taxPercent    Float      @default(18)
+  taxableValue  Float      @default(0)
+  cgstAmount    Float      @default(0)
+  sgstAmount    Float      @default(0)
+  utgstAmount   Float      @default(0)
+  igstAmount    Float      @default(0)
+  lineTotal     Float      @default(0)
+
+  invoice       GstInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
 }
 
 model ExpoActivityLog {

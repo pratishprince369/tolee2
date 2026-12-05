@@ -1,0 +1,429 @@
+import { NextResponse } from 'next/server';
+import { prisma } from '@/lib/prisma';
+import { verifyExpoListingAccess } from '@/lib/expoListingAuth';
+import { EvolutionEngine } from '@/lib/evolutionApiService';
+import { getRetailerWhatsAppLiveStatus } from '@/lib/retailerWhatsappInstance';
+import {
+  buildGstr1Json,
+  buildGstr3bSummary,
+  buildNextInvoiceNumber,
+  calculateGstInvoice,
+  cleanGstin,
+  generateGstInvoicePdfBase64,
+  getStateCode,
+  gstinChecksumOk,
+  stateNameForCode,
+} from '@/lib/gstBillingEngine';
+
+export const dynamic = 'force-dynamic';
+
+function normalizeIndian10(raw: string): string | null {
+  let d = String(raw || '').replace(/[^\d]/g, '');
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  return /^[6-9]\d{9}$/.test(d) ? d : null;
+}
+
+export async function GET(req: Request) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const listingId = String(searchParams.get('listingId') || '').trim();
+    if (!listingId) {
+      return NextResponse.json({ success: false, error: 'listingId required' }, { status: 400 });
+    }
+
+    const access = await verifyExpoListingAccess(listingId);
+    if (!access.allowed) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
+    }
+
+    const now = new Date();
+    const monthParam = searchParams.get('month') || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [yrStr, moStr] = monthParam.split('-');
+    const yr = Number(yrStr) || now.getFullYear();
+    const mo = Number(moStr) || now.getMonth() + 1;
+    const monthStart = new Date(yr, mo - 1, 1);
+    const monthEnd = new Date(yr, mo, 1);
+    const fp = `${String(mo).padStart(2, '0')}${yr}`;
+
+    const [listing, leads, products, invoices, waStatus] = await Promise.all([
+      prisma.expoListing.findUnique({
+        where: { id: listingId },
+        select: {
+          id: true,
+          brandName: true,
+          gstin: true,
+          upiId: true,
+          gstInvoiceTerms: true,
+          state: true,
+          address: true,
+          city: true,
+          contactNumber: true,
+          whatsappNumber: true,
+          logoUrl: true,
+        },
+      }),
+      prisma.expoEnquiry.findMany({
+        where: { listingId },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+        select: {
+          id: true,
+          customerName: true,
+          mobileNumber: true,
+          source: true,
+          status: true,
+          internalNotes: true,
+          createdAt: true,
+        },
+      }),
+      prisma.expoMicrositeProduct.findMany({
+        where: { microsite: { listingId } },
+        orderBy: { sortOrder: 'asc' },
+        select: { id: true, name: true, price: true, category: true },
+      }),
+      prisma.gstInvoice.findMany({
+        where: { listingId },
+        include: { items: { orderBy: { sortOrder: 'asc' } } },
+        orderBy: { invoiceDate: 'desc' },
+        take: 150,
+      }),
+      getRetailerWhatsAppLiveStatus(listingId).catch(() => ({ connected: false, phoneNumber: null })),
+    ]);
+
+    if (!listing) {
+      return NextResponse.json({ success: false, error: 'Listing not found' }, { status: 404 });
+    }
+
+    const monthInvoices = invoices.filter((inv) => {
+      const d = new Date(inv.invoiceDate);
+      return d >= monthStart && d < monthEnd;
+    });
+
+    const gstr1 = listing.gstin
+      ? buildGstr1Json({ gstin: listing.gstin, fp, invoices: monthInvoices })
+      : null;
+    const gstr3b = buildGstr3bSummary(monthInvoices);
+
+    return NextResponse.json(
+      {
+        success: true,
+        shop: listing,
+        leads,
+        products,
+        invoices,
+        month: `${yr}-${String(mo).padStart(2, '0')}`,
+        fp,
+        gstr1,
+        gstr3b,
+        whatsapp: { connected: Boolean(waStatus.connected), phoneNumber: waStatus.phoneNumber || null },
+      },
+      { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+    );
+  } catch (err: any) {
+    console.error('[GET /api/expo/retailer/gst-billing]:', err?.message || err);
+    return NextResponse.json({ success: false, error: err?.message || 'Failed to load GST billing' }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    const action = String(body.action || '').trim();
+    const listingId = String(body.listingId || '').trim();
+    if (!listingId) {
+      return NextResponse.json({ success: false, error: 'listingId required' }, { status: 400 });
+    }
+
+    const access = await verifyExpoListingAccess(listingId);
+    if (!access.allowed || !access.listing) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
+    }
+
+    if (action === 'SAVE_GST_SETTINGS') {
+      const gstin = cleanGstin(body.gstin);
+      if (!gstin || !gstinChecksumOk(gstin)) {
+        return NextResponse.json(
+          { success: false, error: 'Valid 15-character Indian GSTIN required (e.g. 27ABCDE1234F1Z5).' },
+          { status: 400 }
+        );
+      }
+      const upiId = body.upiId ? String(body.upiId).trim() : null;
+      const gstInvoiceTerms = body.gstInvoiceTerms ? String(body.gstInvoiceTerms).trim() : null;
+      const state = body.state ? String(body.state).trim() : stateNameForCode(getStateCode(gstin)) || access.listing.state;
+
+      const updated = await prisma.expoListing.update({
+        where: { id: listingId },
+        data: { gstin, upiId, gstInvoiceTerms, state },
+        select: { id: true, gstin: true, upiId: true, gstInvoiceTerms: true, state: true },
+      });
+      return NextResponse.json({ success: true, shop: updated });
+    }
+
+    if (action === 'ADD_MANUAL_CUSTOMER') {
+      const customerName = String(body.customerName || '').trim();
+      const digits10 = normalizeIndian10(String(body.mobileNumber || ''));
+      if (customerName.length < 2) {
+        return NextResponse.json({ success: false, error: 'Customer name (min 2 chars) required.' }, { status: 400 });
+      }
+      if (!digits10) {
+        return NextResponse.json({ success: false, error: 'Valid 10-digit Indian mobile number required.' }, { status: 400 });
+      }
+      const fullPhone = `+91${digits10}`;
+      const customerGstin = body.customerGstin ? cleanGstin(body.customerGstin) : null;
+      const customerState = body.customerState ? String(body.customerState).trim() : null;
+      if (customerGstin && !gstinChecksumOk(customerGstin)) {
+        return NextResponse.json({ success: false, error: 'Customer GSTIN format/checksum is invalid.' }, { status: 400 });
+      }
+
+      const notesMeta = [customerGstin ? `GSTIN:${customerGstin}` : '', customerState ? `STATE:${customerState}` : '']
+        .filter(Boolean)
+        .join('|');
+
+      const existing = await prisma.expoEnquiry.findFirst({
+        where: {
+          listingId,
+          OR: [{ mobileNumber: fullPhone }, { mobileNumber: digits10 }, { mobileNumber: `91${digits10}` }],
+        },
+      });
+
+      const lead = existing
+        ? await prisma.expoEnquiry.update({
+            where: { id: existing.id },
+            data: {
+              customerName,
+              mobileNumber: fullPhone,
+              ...(notesMeta ? { internalNotes: notesMeta } : {}),
+            },
+          })
+        : await prisma.expoEnquiry.create({
+            data: {
+              listingId,
+              ownerUserId: access.listing.userId,
+              customerName,
+              mobileNumber: fullPhone,
+              message: 'Added in GST Billing',
+              source: 'MANUAL_BILLING',
+              internalNotes: notesMeta || null,
+            },
+          });
+
+      await prisma.retailerCustomer.upsert({
+        where: { listingId_phoneNumber: { listingId, phoneNumber: fullPhone } },
+        create: {
+          listingId,
+          customerName,
+          phoneNumber: fullPhone,
+          source: 'MANUAL_BILLING',
+          whatsappOptIn: true,
+        },
+        update: { customerName },
+      });
+
+      return NextResponse.json({ success: true, lead });
+    }
+
+    if (action === 'CREATE_INVOICE') {
+      const shop = await prisma.expoListing.findUnique({
+        where: { id: listingId },
+        select: {
+          id: true,
+          userId: true,
+          brandName: true,
+          gstin: true,
+          upiId: true,
+          gstInvoiceTerms: true,
+          state: true,
+          address: true,
+          city: true,
+          contactNumber: true,
+          logoUrl: true,
+        },
+      });
+      if (!shop) {
+        return NextResponse.json({ success: false, error: 'Shop not found' }, { status: 404 });
+      }
+      if (!shop.gstin || !gstinChecksumOk(shop.gstin)) {
+        return NextResponse.json(
+          { success: false, missingGstin: true, error: 'Pehle apna GSTIN settings me bhariye (fake GSTIN allowed nahi hai).' },
+          { status: 400 }
+        );
+      }
+
+      const customerName = String(body.customerName || '').trim();
+      const digits10 = normalizeIndian10(String(body.customerPhone || ''));
+      if (customerName.length < 2 || !digits10) {
+        return NextResponse.json({ success: false, error: 'Valid customer name and 10-digit mobile number required.' }, { status: 400 });
+      }
+      const customerPhone = `+91${digits10}`;
+      const customerGstin = body.customerGstin ? cleanGstin(body.customerGstin) : null;
+      if (customerGstin && !gstinChecksumOk(customerGstin)) {
+        return NextResponse.json({ success: false, error: 'Invalid customer GSTIN.' }, { status: 400 });
+      }
+
+      const rawItems = Array.isArray(body.items) ? body.items : [];
+      const validItems = rawItems.filter((it: any) => String(it?.name || '').trim() && Number(it?.quantity) > 0);
+      if (validItems.length === 0) {
+        return NextResponse.json({ success: false, error: 'Add at least 1 item with quantity > 0.' }, { status: 400 });
+      }
+
+      const customerState = String(body.customerState || '').trim() ||
+        (customerGstin ? stateNameForCode(getStateCode(customerGstin)) : '') ||
+        shop.state;
+
+      const calc = calculateGstInvoice({
+        sellerGstin: shop.gstin,
+        sellerState: shop.state,
+        customerGstin,
+        customerState,
+        items: validItems,
+      });
+
+      const invDate = body.invoiceDate ? new Date(body.invoiceDate) : new Date();
+      const existingNums = await prisma.gstInvoice.findMany({
+        where: { listingId },
+        select: { invoiceNumber: true },
+      });
+      const invoiceNumber = buildNextInvoiceNumber(
+        existingNums.map((x) => x.invoiceNumber),
+        invDate
+      );
+
+      const sellerAddress = [shop.address, shop.city].filter(Boolean).join(', ') || null;
+      const created = await prisma.gstInvoice.create({
+        data: {
+          listingId,
+          ownerUserId: shop.userId,
+          enquiryId: body.enquiryId ? String(body.enquiryId) : null,
+          invoiceNumber,
+          invoiceDate: invDate,
+          invoiceType: 'tax-invoice',
+          isB2B: Boolean(customerGstin),
+          sellerName: shop.brandName,
+          sellerGstin: shop.gstin,
+          sellerState: shop.state,
+          sellerStateCode: calc.sellerStateCode,
+          sellerAddress,
+          sellerPhone: shop.contactNumber,
+          sellerLogoUrl: shop.logoUrl,
+          sellerUpiId: shop.upiId,
+          customerName,
+          customerPhone,
+          customerGstin,
+          customerState,
+          customerStateCode: calc.customerStateCode,
+          placeOfSupply: customerState,
+          isInterstate: calc.isInterstate,
+          isIntraUT: calc.isIntraUT,
+          subtotal: calc.subtotal,
+          totalDiscount: calc.totalDiscount,
+          taxableAmount: calc.taxableAmount,
+          cgstTotal: calc.cgstTotal,
+          sgstTotal: calc.sgstTotal,
+          utgstTotal: calc.utgstTotal,
+          igstTotal: calc.igstTotal,
+          taxTotal: calc.taxTotal,
+          roundOff: calc.roundOff,
+          grandTotal: calc.grandTotal,
+          amountInWords: calc.amountInWords,
+          terms: shop.gstInvoiceTerms || 'Thank you for your business!',
+          items: {
+            create: calc.items.map((it, idx) => ({
+              productId: it.productId || null,
+              sortOrder: idx,
+              name: it.name,
+              hsnSac: it.hsnSac,
+              quantity: it.quantity,
+              unit: it.unit,
+              rate: it.rate,
+              discount: it.discount,
+              taxPercent: it.taxPercent,
+              taxableValue: it.taxableValue,
+              cgstAmount: it.cgstAmount,
+              sgstAmount: it.sgstAmount,
+              utgstAmount: it.utgstAmount,
+              igstAmount: it.igstAmount,
+              lineTotal: it.lineTotal,
+            })),
+          },
+        },
+        include: { items: { orderBy: { sortOrder: 'asc' } } },
+      });
+
+      return NextResponse.json({ success: true, invoice: created });
+    }
+
+    if (action === 'SEND_WHATSAPP_BILL') {
+      const invoiceId = String(body.invoiceId || '').trim();
+      const invoice = await prisma.gstInvoice.findFirst({
+        where: { id: invoiceId, listingId },
+        include: { items: { orderBy: { sortOrder: 'asc' } } },
+      });
+      if (!invoice) {
+        return NextResponse.json({ success: false, error: 'Invoice not found for this shop.' }, { status: 404 });
+      }
+
+      if (invoice.whatsappStatus === 'SENT' && !body.confirmResend) {
+        return NextResponse.json(
+          { success: false, needsConfirm: true, error: 'Yeh bill pehle hi WhatsApp par bheja ja chuka hai. Dobara bheju?' },
+          { status: 409 }
+        );
+      }
+
+      const wa = await getRetailerWhatsAppLiveStatus(listingId);
+      if (!wa.connected) {
+        return NextResponse.json(
+          { success: false, notConnected: true, error: 'WhatsApp connect karo pehle — Section 8 me QR scan karein.' },
+          { status: 400 }
+        );
+      }
+
+      const digits10 = normalizeIndian10(invoice.customerPhone);
+      if (!digits10) {
+        return NextResponse.json({ success: false, error: 'Invalid customer mobile number.' }, { status: 400 });
+      }
+
+      const pdfBase64 = await generateGstInvoicePdfBase64(invoice);
+      const safeFileName = `${invoice.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
+      const upiNote = invoice.sellerUpiId ? `\nUPI Payment ID: ${invoice.sellerUpiId}` : '';
+      const caption = `🧾 *${invoice.sellerName}*\nBill No: *${invoice.invoiceNumber}*\nAmount: *₹${invoice.grandTotal.toFixed(2)}*\nAapka GST bill PDF attached hai.${upiNote}`;
+
+      const sendRes = await EvolutionEngine.sendMediaMessage(
+        wa.instanceName,
+        `91${digits10}`,
+        pdfBase64,
+        'document',
+        caption,
+        wa.instanceToken,
+        safeFileName
+      );
+
+      if (!sendRes.success || !sendRes.messageId) {
+        const errText = sendRes.error || 'Evolution API PDF send error (document not delivered).';
+        await prisma.gstInvoice.update({
+          where: { id: invoice.id },
+          data: { whatsappStatus: 'FAILED', whatsappError: errText },
+        });
+        return NextResponse.json({ success: false, error: errText }, { status: 502 });
+      }
+
+      const updated = await prisma.gstInvoice.update({
+        where: { id: invoice.id },
+        data: {
+          whatsappStatus: 'SENT',
+          whatsappSentAt: new Date(),
+          whatsappMessageId: sendRes.messageId,
+          whatsappError: null,
+        },
+        include: { items: { orderBy: { sortOrder: 'asc' } } },
+      });
+
+      return NextResponse.json({ success: true, invoice: updated, messageId: sendRes.messageId });
+    }
+
+    return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
+  } catch (err: any) {
+    console.error('[POST /api/expo/retailer/gst-billing]:', err?.message || err);
+    return NextResponse.json({ success: false, error: err?.message || 'GST Billing error' }, { status: 500 });
+  }
+}

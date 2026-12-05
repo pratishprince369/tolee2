@@ -30,11 +30,13 @@ import {
   LogOut,
   X,
   CheckCircle2,
+  Receipt,
 } from 'lucide-react';
 import { RetailerWebsiteAndCatalogTab } from './dashboard/RetailerWebsiteAndCatalogTab';
 import { RetailerCustomersAndShootsTab } from './dashboard/RetailerCustomersAndShootsTab';
 import { RetailerQrAndScratchTab } from './dashboard/RetailerQrAndScratchTab';
 import { RetailerAnalyticsAndPackageTab } from './dashboard/RetailerAnalyticsAndPackageTab';
+import { RetailerGstBillingTab } from './dashboard/RetailerGstBillingTab';
 import { EXPO_GUIDED_TOUR_STEPS, ExpoGuidedDemoTour } from './dashboard/ExpoGuidedDemoTour';
 
 const SECTIONS: Array<{
@@ -53,7 +55,8 @@ const SECTIONS: Array<{
   { id: 'whatsapp-shoot', label: '8. WhatsApp Shoot', icon: MessageSquare, entitlementKey: 'whatsappShoot' },
   { id: 'qr-standee', label: '9. QR Code Standee', icon: QrCode, entitlementKey: 'qrStandee' },
   { id: 'scratch-cards', label: '10. Scratch Card Mgmt', icon: Gift, entitlementKey: 'scratchCard' },
-  { id: 'enquiries', label: '11. Enquiries & Leads', icon: Inbox },
+  { id: 'gst-billing', label: '11. GST Billing', icon: Receipt },
+  { id: 'enquiries', label: '12. Enquiries & Leads', icon: Inbox },
   { id: 'website-analytics', label: '12. Website Analytics', icon: BarChart3 },
   { id: 'qr-analytics', label: '13. QR Scan Analytics', icon: QrCode, entitlementKey: 'qrStandee' },
   { id: 'campaign-reports', label: '14. Campaign Reports', icon: FileText, entitlementKey: 'monthlyReport' },
@@ -486,6 +489,13 @@ export function RetailerDashboardClient() {
                 listing={listing}
                 entitlementState={entitlementState}
                 onReload={() => loadOverview(listing.id)}
+                onNavigateSection={(sec) => setActiveSection(sec)}
+              />
+            )}
+
+            {activeSection === 'gst-billing' && (
+              <RetailerGstBillingTab
+                listing={listing}
                 onNavigateSection={(sec) => setActiveSection(sec)}
               />
             )}
