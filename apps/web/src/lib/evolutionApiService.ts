@@ -61,9 +61,14 @@ export class EvolutionApiService {
       return { success: false, error: 'EVOLUTION_GO_URL is not configured on the server.' };
     }
     try {
+      const existing = await this.findInstanceByName(instanceName).catch(() => null);
+      if (existing) {
+        return { success: true, instance: existing };
+      }
+
       const url = `${this.baseUrl}/instance/create`;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
+      const timeout = setTimeout(() => controller.abort(), 8000);
 
       const res = await fetch(url, {
         method: 'POST',
@@ -99,14 +104,18 @@ export class EvolutionApiService {
 
       return { success: false, error: errText || `Instance creation failed (HTTP ${res.status})` };
     } catch (err: any) {
-      return { success: false, error: err?.message || 'Unable to reach Evolution Go server' };
+      const msg = String(err?.message || '');
+      if (err?.name === 'AbortError' || /abort|timeout/i.test(msg)) {
+        return { success: false, error: 'Evolution Go server timed out while creating WhatsApp instance. Please retry.' };
+      }
+      return { success: false, error: msg || 'Unable to reach Evolution Go server' };
     }
   }
 
   /**
    * 2. Connect / Fetch Live Real QR Code from Evolution Go (/instance/connect + /instance/qr) or Evolution v2
    */
-  async connectInstance(instanceName: string): Promise<{
+  async connectInstance(instanceName: string, customToken?: string): Promise<{
     success: boolean;
     qrCodeDataUrl?: string;
     code?: string;
@@ -122,7 +131,7 @@ export class EvolutionApiService {
         return { success: false, error: created.error || 'Failed to initialize WhatsApp instance.' };
       }
 
-      const instToken = this.getInstanceToken(instanceName);
+      const instToken = customToken || this.getInstanceToken(instanceName);
 
       // Evolution Go: POST /instance/connect with instance token, then poll GET /instance/qr
       let connectStatus = 0;
@@ -131,7 +140,7 @@ export class EvolutionApiService {
           method: 'POST',
           headers: this.getHeaders(instToken),
           body: JSON.stringify({}),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(7000),
         });
         connectStatus = connRes.status;
       } catch {}
@@ -155,14 +164,14 @@ export class EvolutionApiService {
         };
       };
 
-      // Poll Evolution Go /instance/qr (fast, up to ~4s total)
+      // Poll Evolution Go /instance/qr (fast, up to ~3.5s total so Vercel serverless never times out)
       if (connectStatus !== 404) {
-        for (let attempt = 0; attempt < 5; attempt++) {
-          if (attempt > 0) await new Promise((r) => setTimeout(r, 900));
+        for (let attempt = 0; attempt < 4; attempt++) {
+          if (attempt > 0) await new Promise((r) => setTimeout(r, 600));
           try {
             const res = await fetch(`${this.baseUrl}/instance/qr`, {
               headers: this.getHeaders(instToken),
-              signal: AbortSignal.timeout(10000),
+              signal: AbortSignal.timeout(4000),
             });
             const data = await res.json().catch(() => ({}));
             const extracted = res.ok ? await extractQr(data) : null;
@@ -181,7 +190,7 @@ export class EvolutionApiService {
         try {
           const res = await fetch(url, {
             headers: this.getHeaders(),
-            signal: AbortSignal.timeout(8000),
+            signal: AbortSignal.timeout(4000),
           });
           const data = await res.json().catch(() => ({}));
           const extracted = res.ok ? await extractQr(data) : null;
@@ -194,9 +203,13 @@ export class EvolutionApiService {
         error: 'Evolution Go did not return a QR code yet. Please click Generate WhatsApp QR Code again.',
       };
     } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (err?.name === 'AbortError' || /abort|timeout/i.test(msg)) {
+        return { success: false, error: 'Evolution Go timed out while generating QR. Please click Generate WhatsApp QR Code again.' };
+      }
       return {
         success: false,
-        error: err?.message || 'Evolution Go server unreachable.',
+        error: msg || 'Evolution Go server unreachable.',
       };
     }
   }

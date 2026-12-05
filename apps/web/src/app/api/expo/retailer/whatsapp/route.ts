@@ -8,6 +8,7 @@ import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate
 import { generateRewriteSamples, rewriteWhatsAppTemplate } from '@/lib/whatsappAiRewrite';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function isBlockOrAuthError(errText: string | null | undefined): boolean {
   if (!errText) return false;
@@ -431,15 +432,18 @@ export async function POST(req: Request) {
     if (action === 'CHECK_EVOLUTION_QR' || action === 'CHECK_QR_STATUS') {
       const existingConfig = await prisma.retailerWhatsappConfig.findUnique({
         where: { listingId: resolved.listing.id },
-        select: { phoneNumberId: true, accessTokenEncrypted: true },
+        select: { phoneNumberId: true, accessTokenEncrypted: true, connectionStatus: true },
       });
       const { instanceName, instanceToken } = await resolveRetailerInstance(resolved.listing.id, existingConfig);
-      const connState = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => ({
-        state: 'close' as const,
-        instanceName,
-        phoneNumber: null,
-        profileName: null,
-      }));
+      const skipPreCheck = action === 'CHECK_EVOLUTION_QR' && existingConfig?.connectionStatus !== 'CONNECTED';
+      const connState = skipPreCheck
+        ? { state: 'close' as const, instanceName, phoneNumber: null, profileName: null }
+        : await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => ({
+            state: 'close' as const,
+            instanceName,
+            phoneNumber: null,
+            profileName: null,
+          }));
 
       let isConnected = connState.state === 'open';
       let qrBase64: string | null = null;
@@ -458,7 +462,7 @@ export async function POST(req: Request) {
             qrExpired = true;
           }
         } else {
-          const evo = await EvolutionEngine.connectInstance(instanceName);
+          const evo = await EvolutionEngine.connectInstance(instanceName, instanceToken);
           if (evo.success && evo.qrCodeDataUrl) {
             qrBase64 = evo.qrCodeDataUrl;
           } else if (isExternalEvolutionConfigured()) {
