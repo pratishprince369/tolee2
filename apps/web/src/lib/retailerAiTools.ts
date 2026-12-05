@@ -703,17 +703,30 @@ export async function executeRetailerAiTool(
       include: { items: { orderBy: { sortOrder: 'asc' } } },
     });
 
-    const pdfBase64 = await generateGstInvoicePdfBase64(created);
+    const safeFileName = `${created.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
+    const signedPdfUrl = `${getBaseSiteUrl()}/api/expo/gst-invoices/${created.id}/pdf?token=${created.pdfToken}`;
     const caption = `🧾 *${created.sellerName}*\nBill No: *${created.invoiceNumber}*\nAmount: *₹${created.grandTotal.toFixed(2)}*\nAapka GST bill PDF attached hai.`;
-    const sendRes = await EvolutionEngine.sendMediaMessage(
+    let sendRes = await EvolutionEngine.sendMediaMessage(
       wa.instanceName,
       `91${d10}`,
-      pdfBase64,
+      signedPdfUrl,
       'document',
       caption,
       wa.instanceToken,
-      `${created.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`
+      safeFileName
     );
+    if (!sendRes.success) {
+      const pdfBase64 = await generateGstInvoicePdfBase64(created);
+      sendRes = await EvolutionEngine.sendMediaMessage(
+        wa.instanceName,
+        `91${d10}`,
+        pdfBase64,
+        'document',
+        caption,
+        wa.instanceToken,
+        safeFileName
+      );
+    }
 
     if (!sendRes.success || !sendRes.messageId) {
       await prisma.gstInvoice.update({

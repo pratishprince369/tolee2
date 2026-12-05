@@ -383,20 +383,34 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'Invalid customer mobile number.' }, { status: 400 });
       }
 
-      const pdfBase64 = await generateGstInvoicePdfBase64(invoice);
       const safeFileName = `${invoice.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
       const upiNote = invoice.sellerUpiId ? `\nUPI Payment ID: ${invoice.sellerUpiId}` : '';
       const caption = `🧾 *${invoice.sellerName}*\nBill No: *${invoice.invoiceNumber}*\nAmount: *₹${invoice.grandTotal.toFixed(2)}*\nAapka GST bill PDF attached hai.${upiNote}`;
+      const baseSite = (process.env.NEXT_PUBLIC_APP_URL || 'https://www.tolee.in').replace(/\/+$/, '');
+      const signedPdfUrl = `${baseSite}/api/expo/gst-invoices/${invoice.id}/pdf?token=${invoice.pdfToken}`;
 
-      const sendRes = await EvolutionEngine.sendMediaMessage(
+      let sendRes = await EvolutionEngine.sendMediaMessage(
         wa.instanceName,
         `91${digits10}`,
-        pdfBase64,
+        signedPdfUrl,
         'document',
         caption,
         wa.instanceToken,
         safeFileName
       );
+
+      if (!sendRes.success) {
+        const pdfBase64 = await generateGstInvoicePdfBase64(invoice);
+        sendRes = await EvolutionEngine.sendMediaMessage(
+          wa.instanceName,
+          `91${digits10}`,
+          pdfBase64,
+          'document',
+          caption,
+          wa.instanceToken,
+          safeFileName
+        );
+      }
 
       if (!sendRes.success || !sendRes.messageId) {
         const errText = sendRes.error || 'Evolution API PDF send error (document not delivered).';

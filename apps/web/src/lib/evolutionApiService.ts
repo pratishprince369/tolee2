@@ -420,39 +420,61 @@ export class EvolutionApiService {
     customFileName?: string
   ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     const cleanNumber = phoneNumber.replace(/[^\d]/g, '');
+    const instToken = customToken || this.getInstanceToken(instanceName);
+    const mimetype = mediaType === 'image' ? 'image/jpeg' : mediaType === 'video' ? 'video/mp4' : 'application/pdf';
+    const fileName = customFileName || (mediaType === 'document' ? 'document.pdf' : mediaType === 'video' ? 'video.mp4' : 'image.jpg');
 
-    try {
-      const url = `${this.baseUrl}/message/sendMedia/${encodeURIComponent(instanceName)}`;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000);
+    const attempts: Array<{ url: string; headers: Record<string, string> }> = [
+      { url: `${this.baseUrl}/send/media`, headers: this.getHeaders(instToken) },
+      { url: `${this.baseUrl}/message/sendMedia/${encodeURIComponent(instanceName)}`, headers: this.getHeaders() },
+      { url: `${this.baseUrl}/message/sendMedia`, headers: { ...this.getHeaders(), instanceName } },
+    ];
 
-      const mimetype = mediaType === 'image' ? 'image/jpeg' : mediaType === 'video' ? 'video/mp4' : 'application/pdf';
-      const fileName = customFileName || (mediaType === 'document' ? 'document.pdf' : mediaType === 'video' ? 'video.mp4' : 'image.jpg');
+    let lastError = 'Evolution API media send error';
 
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: this.getHeaders(customToken),
-        signal: controller.signal,
-        body: JSON.stringify({
-          number: cleanNumber,
-          mediatype: mediaType,
-          mimetype,
-          caption: caption || '',
-          media: mediaUrl,
-          fileName,
-        }),
-      });
-      clearTimeout(timeout);
+    for (const attempt of attempts) {
+      try {
+        const res = await fetch(attempt.url, {
+          method: 'POST',
+          headers: attempt.headers,
+          signal: AbortSignal.timeout(15000),
+          body: JSON.stringify({
+            number: cleanNumber,
+            mediatype: mediaType,
+            mimetype,
+            caption: caption || '',
+            media: mediaUrl,
+            fileName,
+          }),
+        });
 
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.key?.id) {
-        return { success: true, messageId: data.key.id };
+        const rawText = await res.text().catch(() => '');
+        let data: any = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          data = {};
+        }
+        const payload = data?.data || data;
+        const msgId = payload?.key?.id || payload?.ID || payload?.id || payload?.messageId;
+
+        if (res.ok && (msgId || data?.message === 'success')) {
+          return { success: true, messageId: msgId || 'sent' };
+        }
+
+        const errMsg =
+          data?.response?.message ||
+          data?.error ||
+          data?.message ||
+          rawText.slice(0, 180) ||
+          res.statusText;
+        lastError = `Evolution ${res.status}: ${typeof errMsg === 'string' ? errMsg : JSON.stringify(errMsg)}`;
+      } catch (err: any) {
+        lastError = err?.message || lastError;
       }
-
-      return { success: false, error: data?.response?.message || 'Evolution API media send error' };
-    } catch (err: any) {
-      return { success: false, error: err.message };
     }
+
+    return { success: false, error: lastError };
   }
 
   /**

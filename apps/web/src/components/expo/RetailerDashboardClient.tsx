@@ -58,12 +58,12 @@ const SECTIONS: Array<{
   { id: 'scratch-cards', label: '10. Scratch Card Mgmt', icon: Gift, entitlementKey: 'scratchCard' },
   { id: 'gst-billing', label: '11. GST Billing', icon: Receipt },
   { id: 'enquiries', label: '12. Enquiries & Leads', icon: Inbox },
-  { id: 'website-analytics', label: '12. Website Analytics', icon: BarChart3 },
-  { id: 'qr-analytics', label: '13. QR Scan Analytics', icon: QrCode, entitlementKey: 'qrStandee' },
-  { id: 'campaign-reports', label: '14. Campaign Reports', icon: FileText, entitlementKey: 'monthlyReport' },
-  { id: 'package-details', label: '15. Package Details', icon: Package },
-  { id: 'package-expiry', label: '16. Package Expiry', icon: Clock },
-  { id: 'support', label: '17. Support & Help', icon: LifeBuoy },
+  { id: 'website-analytics', label: '13. Website Analytics', icon: BarChart3 },
+  { id: 'qr-analytics', label: '14. QR Scan Analytics', icon: QrCode, entitlementKey: 'qrStandee' },
+  { id: 'campaign-reports', label: '15. Campaign Reports', icon: FileText, entitlementKey: 'monthlyReport' },
+  { id: 'package-details', label: '16. Package Details', icon: Package },
+  { id: 'package-expiry', label: '17. Package Expiry', icon: Clock },
+  { id: 'support', label: '18. Support & Help', icon: LifeBuoy },
 ];
 
 export function RetailerDashboardClient() {
@@ -129,6 +129,9 @@ export function RetailerDashboardClient() {
 
   const selectSection = (sectionId: string) => {
     setActiveSection(sectionId);
+    const params = new URLSearchParams(searchParams?.toString() || '');
+    params.set('section', sectionId);
+    router.replace(`/expo/dashboard?${params.toString()}`, { scroll: false });
     trackDemoAction({ section: sectionId });
   };
 
@@ -498,14 +501,14 @@ export function RetailerDashboardClient() {
                 listing={listing}
                 entitlementState={entitlementState}
                 onReload={() => loadOverview(listing.id)}
-                onNavigateSection={(sec) => setActiveSection(sec)}
+                onNavigateSection={selectSection}
               />
             )}
 
             {activeSection === 'gst-billing' && (
               <RetailerGstBillingTab
                 listing={listing}
-                onNavigateSection={(sec) => setActiveSection(sec)}
+                onNavigateSection={selectSection}
               />
             )}
 
