@@ -6,6 +6,32 @@
 
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
+import fs from 'fs';
+import path from 'path';
+
+const TOLEE_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=in.tolee.app';
+let cachedToleeLogoDataUrl: string | null | undefined;
+
+function getToleeLogoDataUrl(): string | null {
+  if (cachedToleeLogoDataUrl !== undefined) return cachedToleeLogoDataUrl;
+  const candidates = [
+    path.join(process.cwd(), 'public', 'icons', 'icon-192.png'),
+    path.join(process.cwd(), 'apps', 'web', 'public', 'icons', 'icon-192.png'),
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        const b64 = fs.readFileSync(p).toString('base64');
+        cachedToleeLogoDataUrl = `data:image/png;base64,${b64}`;
+        return cachedToleeLogoDataUrl;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  cachedToleeLogoDataUrl = null;
+  return null;
+}
 
 export const INDIAN_STATES = [
   'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
@@ -611,88 +637,99 @@ export async function generateGstInvoicePdfBase64(invoice: {
     lineTotal: number;
   }>;
 }): Promise<string> {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const W = 210;
-  let y = 14;
+  // Mobile-friendly narrow vertical portrait layout (105mm wide)
+  const W = 105;
+  const M = 6;
+  const innerW = W - M * 2;
+
+  // Pre-calculate dynamic page height so there is no wasted whitespace at bottom
+  const rowsCount =
+    3 + // Subtotal, Discount, Taxable Value
+    (invoice.isInterstate ? 1 : 2) +
+    (invoice.roundOff !== 0 ? 1 : 0);
+  const itemsHeight = Math.max(1, invoice.items.length) * 14.5;
+  const upiHeight = invoice.sellerUpiId ? 32 : 0;
+  const termsHeight = invoice.terms ? 10 : 0;
+  const footerHeight = 42;
+  const pageH = Math.max(165, 62 + itemsHeight + rowsCount * 5 + 24 + upiHeight + termsHeight + footerHeight);
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [W, pageH] });
+  let y = 6;
 
   // Header band
+  const addrText = `${invoice.sellerAddress || ''} ${invoice.sellerPhone ? `| Ph: ${invoice.sellerPhone}` : ''}`.trim();
+  const addrLines = addrText ? doc.splitTextToSize(addrText, innerW - 6).slice(0, 2) : [];
+  const headerH = 26 + addrLines.length * 3.8;
   doc.setFillColor(13, 148, 136);
-  doc.rect(12, y, W - 24, 22, 'F');
+  doc.roundedRect(M, y, innerW, headerH, 2.5, 2.5, 'F');
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(15);
+  doc.setFontSize(12.5);
   doc.setFont('helvetica', 'bold');
-  doc.text(invoice.sellerName.slice(0, 42), 16, y + 8);
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`GSTIN: ${invoice.sellerGstin}  |  State: ${invoice.sellerState} (${invoice.sellerStateCode})`, 16, y + 14);
-  if (invoice.sellerAddress || invoice.sellerPhone) {
-    doc.text(`${invoice.sellerAddress || ''} ${invoice.sellerPhone ? `| Ph: ${invoice.sellerPhone}` : ''}`.trim().slice(0, 80), 16, y + 19);
-  }
-  doc.setFontSize(11);
-  doc.setFont('helvetica', 'bold');
-  doc.text('TAX INVOICE', W - 16, y + 9, { align: 'right' });
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`No: ${invoice.invoiceNumber}`, W - 16, y + 14.5, { align: 'right' });
-  doc.text(`Date: ${formatDateGST(invoice.invoiceDate)}`, W - 16, y + 19.5, { align: 'right' });
+  doc.text(invoice.sellerName.slice(0, 28), M + 3.5, y + 6.5);
+  doc.setFontSize(8.5);
+  doc.text('TAX INVOICE', W - M - 3.5, y + 6.5, { align: 'right' });
 
-  y += 28;
+  doc.setFontSize(7.8);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`GSTIN: ${invoice.sellerGstin}  |  State: ${invoice.sellerState} (${invoice.sellerStateCode})`, M + 3.5, y + 12);
+  doc.text(`Bill No: ${invoice.invoiceNumber}   |   Date: ${formatDateGST(invoice.invoiceDate)}`, M + 3.5, y + 16.5);
+  if (addrLines.length > 0) {
+    doc.setFontSize(7.2);
+    doc.text(addrLines, M + 3.5, y + 21.5);
+  }
+
+  y += headerH + 4;
+
+  // Bill To card
   doc.setTextColor(15, 23, 42);
   doc.setDrawColor(203, 213, 225);
-  doc.rect(12, y, W - 24, 20);
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Bill To:', 15, y + 5.5);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`${invoice.customerName}  (${invoice.customerPhone})`, 15, y + 10.5);
-  doc.text(
-    `Place of Supply: ${invoice.placeOfSupply} (${invoice.customerStateCode})${invoice.customerGstin ? `  |  GSTIN: ${invoice.customerGstin}` : '  |  Unregistered (B2C)'}`,
-    15,
-    y + 16
-  );
-
-  y += 26;
-
-  // Table header
-  doc.setFillColor(241, 245, 249);
-  doc.rect(12, y, W - 24, 8, 'FD');
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(M, y, innerW, 18, 2, 2, 'FD');
   doc.setFontSize(8);
   doc.setFont('helvetica', 'bold');
-  doc.text('#', 14, y + 5.3);
-  doc.text('Item / Description', 20, y + 5.3);
-  doc.text('HSN/SAC', 84, y + 5.3);
-  doc.text('Qty', 105, y + 5.3, { align: 'right' });
-  doc.text('Rate', 124, y + 5.3, { align: 'right' });
-  doc.text('Taxable', 147, y + 5.3, { align: 'right' });
-  doc.text('GST%', 161, y + 5.3, { align: 'right' });
-  doc.text('Tax', 177, y + 5.3, { align: 'right' });
-  doc.text('Total', 196, y + 5.3, { align: 'right' });
-  y += 8;
-
+  doc.text('Bill To:', M + 3, y + 5);
   doc.setFont('helvetica', 'normal');
+  doc.text(`${invoice.customerName} (${invoice.customerPhone})`, M + 16, y + 5);
+  doc.setFontSize(7.5);
+  doc.text(`Place of Supply: ${invoice.placeOfSupply} (${invoice.customerStateCode})`, M + 3, y + 10);
+  doc.text(invoice.customerGstin ? `Customer GSTIN: ${invoice.customerGstin}` : 'Buyer Type: Unregistered (B2C)', M + 3, y + 14.5);
+
+  y += 22;
+
+  // Items header
+  doc.setFillColor(241, 245, 249);
+  doc.rect(M, y, innerW, 6.5, 'FD');
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text('ITEMS & TAX BREAKUP', M + 2.5, y + 4.4);
+  doc.text('TOTAL', W - M - 2.5, y + 4.4, { align: 'right' });
+  y += 6.5;
+
+  // Compact 2-line mobile rows per item
   for (let idx = 0; idx < invoice.items.length; idx++) {
     const it = invoice.items[idx];
-    if (y > 240) {
-      doc.addPage();
-      y = 16;
-    }
     const lineTax = r2(it.cgstAmount + it.sgstAmount + it.utgstAmount + it.igstAmount);
-    doc.rect(12, y, W - 24, 7.5);
-    doc.text(String(idx + 1), 14, y + 5);
-    doc.text(it.name.slice(0, 34), 20, y + 5);
-    doc.text(it.hsnSac || '-', 84, y + 5);
-    doc.text(`${it.quantity} ${it.unit}`, 105, y + 5, { align: 'right' });
-    doc.text(it.rate.toFixed(2), 124, y + 5, { align: 'right' });
-    doc.text(it.taxableValue.toFixed(2), 147, y + 5, { align: 'right' });
-    doc.text(`${it.taxPercent}%`, 161, y + 5, { align: 'right' });
-    doc.text(lineTax.toFixed(2), 177, y + 5, { align: 'right' });
-    doc.text(it.lineTotal.toFixed(2), 196, y + 5, { align: 'right' });
-    y += 7.5;
+    doc.setDrawColor(226, 232, 240);
+    doc.rect(M, y, innerW, 13.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`${idx + 1}. ${it.name.slice(0, 32)}`, M + 2.5, y + 5);
+    doc.text(`INR ${it.lineTotal.toFixed(2)}`, W - M - 2.5, y + 5, { align: 'right' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(71, 85, 105);
+    const meta = `HSN: ${it.hsnSac || '-'} | ${it.quantity} ${it.unit} x ${it.rate.toFixed(2)} | Taxbl: ${it.taxableValue.toFixed(2)} | GST ${it.taxPercent}%: ${lineTax.toFixed(2)}`;
+    doc.text(meta.slice(0, 68), M + 2.5, y + 10.2);
+    y += 13.5;
   }
 
-  y += 5;
-  const totalsX = 128;
-  doc.setFontSize(8.5);
+  y += 4;
+
+  // Totals block
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(8);
   const rows: Array<[string, string]> = [
     ['Subtotal', `INR ${invoice.subtotal.toFixed(2)}`],
     ['Discount', `- INR ${invoice.totalDiscount.toFixed(2)}`],
@@ -712,52 +749,95 @@ export async function generateGstInvoicePdfBase64(invoice: {
   }
 
   for (const [label, val] of rows) {
-    doc.text(label, totalsX, y);
-    doc.text(val, 196, y, { align: 'right' });
-    y += 5;
+    doc.setFont('helvetica', 'normal');
+    doc.text(label, M + 2, y);
+    doc.text(val, W - M - 2, y, { align: 'right' });
+    y += 4.8;
   }
 
   doc.setFillColor(240, 253, 250);
-  doc.rect(totalsX - 2, y - 1, 72, 8, 'F');
+  doc.setDrawColor(13, 148, 136);
+  doc.roundedRect(M, y - 0.5, innerW, 8.5, 1.5, 1.5, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  doc.text('Grand Total', totalsX, y + 4.5);
-  doc.text(`INR ${invoice.grandTotal.toFixed(2)}`, 196, y + 4.5, { align: 'right' });
+  doc.setTextColor(13, 148, 136);
+  doc.text('Grand Total', M + 3, y + 5.2);
+  doc.text(`INR ${invoice.grandTotal.toFixed(2)}`, W - M - 3, y + 5.2, { align: 'right' });
+  y += 11;
 
-  // Amount in words & UPI QR on left
-  let leftY = y - rows.length * 5;
-  doc.setFontSize(8.5);
+  // Amount in words
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(7.6);
   doc.setFont('helvetica', 'bold');
-  doc.text('Amount in Words:', 12, leftY);
+  doc.text('Amount in Words:', M + 1, y);
   doc.setFont('helvetica', 'normal');
-  const wordLines = doc.splitTextToSize(invoice.amountInWords, 105);
-  doc.text(wordLines, 12, leftY + 4.5);
+  const wordLines = doc.splitTextToSize(invoice.amountInWords, innerW - 2);
+  doc.text(wordLines, M + 1, y + 4);
+  y += 4 + wordLines.length * 3.8 + 2;
 
+  // Scannable UPI QR block
   if (invoice.sellerUpiId) {
     try {
       const upiUrl = `upi://pay?pa=${encodeURIComponent(invoice.sellerUpiId)}&pn=${encodeURIComponent(invoice.sellerName)}&am=${invoice.grandTotal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(invoice.invoiceNumber)}`;
-      const qrDataUrl = await QRCode.toDataURL(upiUrl, { width: 160, margin: 1 });
-      const qrY = Math.max(leftY + 14, y + 12);
-      doc.addImage(qrDataUrl, 'PNG', 12, qrY, 26, 26);
-      doc.setFontSize(8);
+      const qrDataUrl = await QRCode.toDataURL(upiUrl, { width: 180, margin: 1 });
+      doc.setDrawColor(203, 213, 225);
+      doc.roundedRect(M, y, innerW, 28, 2, 2);
+      doc.addImage(qrDataUrl, 'PNG', M + 2.5, y + 1.5, 25, 25);
+      doc.setFontSize(8.5);
       doc.setFont('helvetica', 'bold');
-      doc.text('Scan to Pay via UPI', 41, qrY + 8);
+      doc.text('Scan to Pay via UPI', M + 30, y + 8);
+      doc.setFontSize(7.6);
       doc.setFont('helvetica', 'normal');
-      doc.text(`UPI ID: ${invoice.sellerUpiId}`, 41, qrY + 13);
-      doc.text(`Amount: INR ${invoice.grandTotal.toFixed(2)}`, 41, qrY + 18);
+      doc.text(`UPI ID: ${invoice.sellerUpiId}`, M + 30, y + 14);
+      doc.text(`Amount: INR ${invoice.grandTotal.toFixed(2)}`, M + 30, y + 19.5);
+      y += 31;
     } catch {
       // Skip QR if malformed UPI ID
     }
   }
 
   if (invoice.terms) {
-    doc.setFontSize(7.5);
+    doc.setFontSize(7);
     doc.setTextColor(100, 116, 139);
-    doc.text(`Terms: ${invoice.terms}`.slice(0, 140), 12, 282);
+    const termLines = doc.splitTextToSize(`Terms: ${invoice.terms}`, innerW - 2).slice(0, 2);
+    doc.text(termLines, M + 1, y);
+    y += termLines.length * 3.5 + 2;
   }
-  doc.setFontSize(7);
-  doc.setTextColor(148, 163, 184);
-  doc.text('Generated on Tolee GST Billing (MIT GST engine ported from Free-GST-Billing-Software)', 12, 288);
+
+  // Tolee Branded Footer (real Tolee logo + dynamic shop message + Play Store CTA)
+  doc.setFillColor(240, 253, 250);
+  doc.setDrawColor(153, 246, 228);
+  doc.roundedRect(M, y, innerW, 34, 2, 2, 'FD');
+
+  const logoDataUrl = getToleeLogoDataUrl();
+  if (logoDataUrl) {
+    doc.addImage(logoDataUrl, 'PNG', M + 2.5, y + 3, 9, 9);
+  }
+  const msgX = logoDataUrl ? M + 13.5 : M + 3;
+  const msgW = innerW - (logoDataUrl ? 31 : 21);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.1);
+  const footerText = `Stay connected with ${invoice.sellerName} — download the Tolee app and stay connected with the shop to keep receiving future discounts, offer cards, and new product updates.`;
+  const footerLines = doc.splitTextToSize(footerText, msgW);
+  doc.text(footerLines, msgX, y + 5.5);
+
+  // Play Store clickable CTA + QR
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.3);
+  doc.setTextColor(13, 148, 136);
+  doc.textWithLink('Get it on Google Play ->', msgX, y + 29, { url: TOLEE_PLAY_STORE_URL });
+
+  try {
+    const playQr = await QRCode.toDataURL(TOLEE_PLAY_STORE_URL, { width: 120, margin: 1 });
+    doc.addImage(playQr, 'PNG', W - M - 17.5, y + 3.5, 15, 15);
+    doc.setFontSize(5.8);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Scan App', W - M - 10, y + 21.5, { align: 'center' });
+  } catch {
+    // ignore
+  }
 
   const dataUri = doc.output('datauristring');
   const base64 = dataUri.split(',')[1] || '';
