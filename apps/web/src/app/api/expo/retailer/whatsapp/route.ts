@@ -258,7 +258,7 @@ export async function GET(req: Request) {
 
     if (!isDemo && isExternalEvolutionConfigured() && config?.mode === 'EVOLUTION_QR') {
       const { instanceName, instanceToken } = await resolveRetailerInstance(resolved.listing.id, config);
-      const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
+      const live = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
       if (live) {
         const liveStatus = live.state === 'open' ? 'CONNECTED' : 'DISCONNECTED';
         const nextPhone = live.phoneNumber || config.displayPhone || null;

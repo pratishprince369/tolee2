@@ -190,7 +190,7 @@ export async function GET() {
     let connectedAt: Date | null = null;
 
     if (isExternalEvolutionConfigured()) {
-      const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
+      const live = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
       const isTrulyConnected = Boolean(live && live.state === 'open' && live.phoneNumber);
       status = isTrulyConnected ? 'CONNECTED' : 'DISCONNECTED';
       phoneNumber = isTrulyConnected ? live!.phoneNumber || null : null;
@@ -508,7 +508,7 @@ export async function POST(req: Request) {
 
       if (broadcastId) {
         if (isExternalEvolutionConfigured()) {
-          const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
+          const live = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
           if (!live || live.state !== 'open' || !live.phoneNumber) {
             return NextResponse.json(
               { success: false, error: translate(lang, 'common.connectWhatsappFirst') },

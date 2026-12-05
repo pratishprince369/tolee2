@@ -55,11 +55,24 @@ export async function getRetailerWhatsAppLiveStatus(listingId: string): Promise<
   if (!isExternalEvolutionConfigured()) {
     return { connected: false, phoneNumber: null, instanceName, instanceToken };
   }
-  const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
+  const live = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
   const connected = Boolean(live && live.state === 'open' && live.phoneNumber);
+  const phoneNumber = connected ? live!.phoneNumber || null : null;
+
+  await prisma.retailerWhatsappConfig
+    .updateMany({
+      where: { listingId, mode: 'EVOLUTION_QR' },
+      data: {
+        connectionStatus: connected ? 'CONNECTED' : 'DISCONNECTED',
+        ...(phoneNumber ? { displayPhone: phoneNumber } : {}),
+        lastVerifiedAt: new Date(),
+      },
+    })
+    .catch(() => {});
+
   return {
     connected,
-    phoneNumber: connected ? live!.phoneNumber || null : null,
+    phoneNumber,
     instanceName,
     instanceToken,
   };

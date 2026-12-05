@@ -356,29 +356,76 @@ export class EvolutionApiService {
   }
 
   /**
+   * 3b. Auto-Reconnect / Heal sleeping or transiently dropped Evolution Go / v2 instance
+   * using persisted server-side WhatsApp credentials (no QR re-scan unless logged out on phone).
+   */
+  async ensureInstanceConnected(
+    instanceName: string,
+    customToken?: string
+  ): Promise<EvolutionConnectionState & { reconnected?: boolean }> {
+    const instToken = customToken || this.getInstanceToken(instanceName);
+    const current = await this.getConnectionState(instanceName, instToken).catch(() => null);
+    if (current && current.state === 'open' && current.phoneNumber) {
+      return current;
+    }
+
+    // Wake / reconnect persisted session on Evolution Go & v2
+    await Promise.allSettled([
+      fetch(`${this.baseUrl}/instance/connect`, {
+        method: 'POST',
+        headers: this.getHeaders(instToken),
+        body: JSON.stringify({}),
+        signal: AbortSignal.timeout(8000),
+      }),
+      fetch(`${this.baseUrl}/instance/connect/${encodeURIComponent(instanceName)}`, {
+        method: 'GET',
+        headers: this.getHeaders(),
+        signal: AbortSignal.timeout(6000),
+      }),
+    ]);
+
+    for (const waitMs of [900, 1400, 1400]) {
+      await new Promise((r) => setTimeout(r, waitMs));
+      const next = await this.getConnectionState(instanceName, instToken).catch(() => null);
+      if (next && next.state === 'open' && next.phoneNumber) {
+        return { ...next, reconnected: true };
+      }
+    }
+
+    return {
+      instanceName,
+      state: 'close',
+      phoneNumber: null,
+    };
+  }
+
+  /**
    * 4. Send Real Text Message over Evolution Go (/send/text) or Evolution v2 (/message/sendText/{instance})
    */
   async sendTextMessage(
     instanceName: string,
     phoneNumber: string,
     messageText: string,
-    customToken?: string
+    customToken?: string,
+    _retriedAfterReconnect = false
   ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     const cleanNumber = phoneNumber.replace(/[^\d]/g, '');
     const instToken = customToken || this.getInstanceToken(instanceName);
 
-    const attempts: Array<{ url: string; headers: Record<string, string> }> = [
-      { url: `${this.baseUrl}/send/text`, headers: this.getHeaders(instToken) },
-      { url: `${this.baseUrl}/message/sendText/${encodeURIComponent(instanceName)}`, headers: this.getHeaders() },
-      { url: `${this.baseUrl}/message/sendText`, headers: { ...this.getHeaders(), instanceName } },
+    const attempts: Array<{ label: string; url: string; headers: Record<string, string> }> = [
+      { label: 'POST /send/text', url: `${this.baseUrl}/send/text`, headers: this.getHeaders(instToken) },
+      { label: `POST /message/sendText/${instanceName}`, url: `${this.baseUrl}/message/sendText/${encodeURIComponent(instanceName)}`, headers: this.getHeaders() },
+      { label: 'POST /message/sendText', url: `${this.baseUrl}/message/sendText`, headers: { ...this.getHeaders(), instanceName } },
     ];
+
+    const attemptErrors: string[] = [];
 
     for (const attempt of attempts) {
       try {
         const res = await fetch(attempt.url, {
           method: 'POST',
           headers: attempt.headers,
-          signal: AbortSignal.timeout(6000),
+          signal: AbortSignal.timeout(8000),
           body: JSON.stringify({
             number: cleanNumber,
             text: messageText,
@@ -390,17 +437,31 @@ export class EvolutionApiService {
           }),
         });
 
-        const data = await res.json().catch(() => ({}));
+        const rawText = await res.text().catch(() => '');
+        let data: any = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          data = {};
+        }
         const payload = data?.data || data;
         if (res.ok && (payload?.key?.id || payload?.id || payload?.ID || payload?.messageId || data?.message === 'success')) {
           return { success: true, messageId: payload?.key?.id || payload?.ID || payload?.id || payload?.messageId };
         }
-      } catch {
-        // Try next endpoint format
+        attemptErrors.push(`${attempt.label} (${res.status}): ${data?.error || data?.message || rawText.slice(0, 120) || res.statusText}`);
+      } catch (err: any) {
+        attemptErrors.push(`${attempt.label} (err): ${err?.message || 'failed'}`);
       }
     }
 
-    return { success: false, error: 'Evolution Go / API send error' };
+    if (!_retriedAfterReconnect) {
+      const healed = await this.ensureInstanceConnected(instanceName, instToken).catch(() => null);
+      if (healed?.state === 'open') {
+        return this.sendTextMessage(instanceName, phoneNumber, messageText, customToken, true);
+      }
+    }
+
+    return { success: false, error: attemptErrors.join(' | ') || 'Evolution Go / API send error' };
   }
 
   async sendMessage(instanceName: string, phoneNumber: string, messageText: string) {
@@ -417,7 +478,8 @@ export class EvolutionApiService {
     mediaType: 'image' | 'video' | 'document',
     caption?: string,
     customToken?: string,
-    customFileName?: string
+    customFileName?: string,
+    _retriedAfterReconnect = false
   ): Promise<{ success: boolean; messageId?: string; error?: string }> {
     const cleanNumber = phoneNumber.replace(/[^\d]/g, '');
     const instToken = customToken || this.getInstanceToken(instanceName);
@@ -508,6 +570,13 @@ export class EvolutionApiService {
       } catch (err: any) {
         console.warn(`[EvolutionEngine.sendMediaMessage] ${attempt.label} threw:`, err?.message || err);
         attemptErrors.push(`${attempt.label} (err): ${err?.message || 'request failed'}`);
+      }
+    }
+
+    if (!_retriedAfterReconnect) {
+      const healed = await this.ensureInstanceConnected(instanceName, instToken).catch(() => null);
+      if (healed?.state === 'open') {
+        return this.sendMediaMessage(instanceName, phoneNumber, mediaUrl, mediaType, caption, customToken, customFileName, true);
       }
     }
 

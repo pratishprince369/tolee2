@@ -23,7 +23,7 @@ export async function GET() {
     let profileName: string | null = null;
 
     if (isExternalEvolutionConfigured()) {
-      const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
+      const live = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
       if (live && live.state === 'open' && Boolean(live.phoneNumber)) {
         connected = true;
         phoneNumber = live.phoneNumber || null;
