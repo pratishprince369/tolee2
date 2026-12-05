@@ -361,6 +361,9 @@ export async function POST(req: Request) {
       if (!shoot || !msg) {
         return NextResponse.json({ success: false, error: 'Campaign message not found.' }, { status: 404 });
       }
+      if (shoot.status === 'CANCELLED') {
+        return NextResponse.json({ success: true, cancelled: true, delivered: false });
+      }
 
       let variantText = shoot.templateMessage;
       let rewriteMode: 'ai-rewritten' | 'fallback' | 'original' = 'original';
@@ -428,11 +431,42 @@ export async function POST(req: Request) {
         where: { id: shoot.id },
         data: {
           pendingCount: 0,
-          status: stoppedReason ? 'FAILED' : shoot.sentCount > 0 ? 'COMPLETED' : 'FAILED',
-          completedAt: new Date(),
+          status:
+            shoot.status === 'CANCELLED'
+              ? 'CANCELLED'
+              : stoppedReason
+                ? 'FAILED'
+                : shoot.sentCount > 0
+                  ? 'COMPLETED'
+                  : 'FAILED',
+          completedAt: shoot.completedAt || new Date(),
         },
       });
       return NextResponse.json({ success: true, shoot: finalShoot });
+    }
+
+    if (action === 'CANCEL_CAMPAIGN') {
+      const shootId = String(body.shootId || '').trim();
+      const shoot = await prisma.whatsAppShoot.findFirst({ where: { id: shootId, userId } });
+      if (!shoot) {
+        return NextResponse.json({ success: false, error: 'Campaign not found.' }, { status: 404 });
+      }
+      if (shoot.status === 'CANCELLED' || shoot.status === 'COMPLETED' || shoot.status === 'FAILED') {
+        return NextResponse.json({ success: true, alreadyStopped: true, shoot });
+      }
+      await prisma.whatsAppShootMessage.updateMany({
+        where: { shootId: shoot.id, status: 'PENDING' },
+        data: { status: 'CANCELLED', errorMessage: 'Stopped by user' },
+      });
+      const cancelledShoot = await prisma.whatsAppShoot.update({
+        where: { id: shoot.id },
+        data: {
+          pendingCount: 0,
+          status: 'CANCELLED',
+          completedAt: new Date(),
+        },
+      });
+      return NextResponse.json({ success: true, shoot: cancelledShoot });
     }
 
     return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });

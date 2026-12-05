@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import Link from 'next/link';
 import {
@@ -14,6 +14,7 @@ import {
   Sparkles,
   Smartphone,
   AlertTriangle,
+  Square,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -45,11 +46,18 @@ export default function WhatsAppDashboardClient() {
   const [aiSamplesBusy, setAiSamplesBusy] = useState(false);
   const [aiSamplesError, setAiSamplesError] = useState<string | null>(null);
   const [shootProgress, setShootProgress] = useState<{
+    shootId?: string;
     current: number;
     total: number;
+    sentCount: number;
+    failedCount: number;
+    status: 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'FAILED';
     nextDelaySec: number | null;
-    items: Array<{ recipient: string; name: string; status: 'SENT' | 'FAILED'; mode: string; error?: string | null }>;
+    items: Array<{ recipient: string; name: string; status: 'SENT' | 'FAILED' | 'CANCELLED'; mode: string; error?: string | null }>;
   } | null>(null);
+  const cancelRequestedRef = useRef(false);
+  const [stopConfirmOpen, setStopConfirmOpen] = useState(false);
+  const [stoppingBusy, setStoppingBusy] = useState(false);
 
   // Quick 1-to-1 message
   const [quickPhone, setQuickPhone] = useState('');
@@ -78,7 +86,50 @@ export default function WhatsAppDashboardClient() {
         setConnection(liveConn);
         if (liveConn?.status === 'CONNECTED' && liveConn?.phoneNumber) setQrBase64(null);
         setStats(data.stats || { totalShoots: 0, totalSent: 0, totalFailed: 0 });
-        setShoots(data.shoots || []);
+        const loadedShoots = data.shoots || [];
+        setShoots(loadedShoots);
+
+        const runningShoot = loadedShoots.find((s: any) => s.status === 'RUNNING');
+        if (runningShoot && !busy) {
+          const msgs = Array.isArray(runningShoot.messages) ? runningShoot.messages : [];
+          const sentCount = Number(runningShoot.sentCount || 0);
+          const failedCount = Number(runningShoot.failedCount || 0);
+          const total = Number(runningShoot.totalRecipients || msgs.length || 0);
+          const doneItems = msgs
+            .filter((m: any) => m.status === 'SENT' || m.status === 'FAILED')
+            .map((m: any) => ({
+              recipient: m.recipient,
+              name: m.recipientName || 'Friend',
+              status: m.status as 'SENT' | 'FAILED',
+              mode: String(m.customVar || '').split('|')[0] || 'original',
+              error: m.errorMessage,
+            }));
+          setShootProgress({
+            shootId: runningShoot.id,
+            current: sentCount + failedCount,
+            total,
+            sentCount,
+            failedCount,
+            status: 'RUNNING',
+            nextDelaySec: null,
+            items: doneItems,
+          });
+        } else if (!busy && shootProgress?.shootId && shootProgress.status === 'RUNNING') {
+          const matched = loadedShoots.find((s: any) => s.id === shootProgress.shootId);
+          if (matched && matched.status !== 'RUNNING') {
+            setShootProgress((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    sentCount: Number(matched.sentCount ?? prev.sentCount),
+                    failedCount: Number(matched.failedCount ?? prev.failedCount),
+                    status: matched.status === 'CANCELLED' ? 'CANCELLED' : matched.status === 'FAILED' ? 'FAILED' : 'COMPLETED',
+                    nextDelaySec: null,
+                  }
+                : prev
+            );
+          }
+        }
       }
     } finally {
       setLoading(false);
@@ -201,12 +252,59 @@ export default function WhatsAppDashboardClient() {
     }
   };
 
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || busy || shootProgress?.status !== 'RUNNING') return;
+    const timer = setInterval(() => {
+      loadDashboard();
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [authStatus, busy, shootProgress?.status]);
+
+  const handleConfirmStop = async () => {
+    if (!shootProgress?.shootId || stoppingBusy) return;
+    cancelRequestedRef.current = true;
+    setStoppingBusy(true);
+    try {
+      const res = await fetch('/api/whatsapp/dashboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'CANCEL_CAMPAIGN', shootId: shootProgress.shootId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        const finalSent = Number(data.shoot?.sentCount ?? shootProgress.sentCount);
+        const finalFailed = Number(data.shoot?.failedCount ?? shootProgress.failedCount);
+        const notSent = Math.max(0, shootProgress.total - finalSent - finalFailed);
+        setShootProgress((prev) =>
+          prev
+            ? {
+                ...prev,
+                sentCount: finalSent,
+                failedCount: finalFailed,
+                status: 'CANCELLED',
+                nextDelaySec: null,
+              }
+            : prev
+        );
+        setStopConfirmOpen(false);
+        setStatusMsg(`Stopped by you. Sent ${finalSent} • Failed ${finalFailed} • Not sent ${notSent}`);
+        await loadDashboard();
+      } else {
+        setErrorMsg(data?.error || 'Could not stop shoot.');
+      }
+    } finally {
+      setStoppingBusy(false);
+    }
+  };
+
   const handleStartShoot = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isConnected) {
       setErrorMsg('Please connect your WhatsApp via QR code above before launching a shoot.');
       return;
     }
+    cancelRequestedRef.current = false;
+    setStopConfirmOpen(false);
     setBusy(true);
     setStatusMsg(null);
     setErrorMsg(null);
@@ -228,9 +326,20 @@ export default function WhatsAppDashboardClient() {
       let failedCount = 0;
       let stoppedError: string | null = null;
 
-      setShootProgress({ current: 0, total: recipients.length, nextDelaySec: null, items: [] });
+      setShootProgress({
+        shootId: initData.shootId,
+        current: 0,
+        total: recipients.length,
+        sentCount: 0,
+        failedCount: 0,
+        status: 'RUNNING',
+        nextDelaySec: null,
+        items: [],
+      });
 
       for (let idx = 0; idx < recipients.length; idx++) {
+        if (cancelRequestedRef.current) break;
+
         const item = recipients[idx];
         const hasNext = idx < recipients.length - 1;
         const baseDelay = 8 + Math.floor(Math.random() * 13);
@@ -254,6 +363,11 @@ export default function WhatsAppDashboardClient() {
         });
         const stepData = await stepRes.json().catch(() => null);
 
+        if (stepData?.cancelled) {
+          cancelRequestedRef.current = true;
+          break;
+        }
+
         if (stepData?.variantText && stepData.rewriteMode === 'ai-rewritten') {
           usedVariants.push(stepData.variantText);
         }
@@ -264,6 +378,8 @@ export default function WhatsAppDashboardClient() {
           prev
             ? {
                 ...prev,
+                sentCount,
+                failedCount,
                 items: [
                   ...prev.items,
                   {
@@ -284,21 +400,52 @@ export default function WhatsAppDashboardClient() {
           break;
         }
 
+        if (cancelRequestedRef.current) break;
+
         if (hasNext) {
           for (let rem = nextDelaySec; rem > 0; rem--) {
+            if (cancelRequestedRef.current) break;
             setShootProgress((prev) => (prev ? { ...prev, nextDelaySec: rem } : prev));
             await new Promise((r) => setTimeout(r, 1000));
           }
         }
+        if (cancelRequestedRef.current) break;
       }
 
-      await fetch('/api/whatsapp/dashboard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'FINALIZE_CAMPAIGN', shootId: initData.shootId, stoppedReason: stoppedError }),
-      }).catch(() => {});
+      if (!cancelRequestedRef.current) {
+        await fetch('/api/whatsapp/dashboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'FINALIZE_CAMPAIGN', shootId: initData.shootId, stoppedReason: stoppedError }),
+        }).catch(() => {});
+      }
 
-      setStatusMsg(`WhatsApp Shoot finished: ${sentCount} Sent, ${failedCount} Failed.`);
+      const finalStatus = cancelRequestedRef.current
+        ? 'CANCELLED'
+        : stoppedError
+          ? 'FAILED'
+          : sentCount > 0
+            ? 'COMPLETED'
+            : 'FAILED';
+      const notSent = Math.max(0, recipients.length - sentCount - failedCount);
+
+      setShootProgress((prev) =>
+        prev
+          ? {
+              ...prev,
+              sentCount,
+              failedCount,
+              status: finalStatus,
+              nextDelaySec: null,
+            }
+          : prev
+      );
+      setStopConfirmOpen(false);
+      setStatusMsg(
+        cancelRequestedRef.current
+          ? `Stopped by you. Sent ${sentCount} • Failed ${failedCount} • Not sent ${notSent}`
+          : `WhatsApp Shoot finished: ${sentCount} Sent, ${failedCount} Failed.`
+      );
       setTitle('');
       setNumbers('');
       setMessage('');
@@ -591,26 +738,101 @@ export default function WhatsAppDashboardClient() {
               <p className="text-[11px] text-slate-500">Messages will be sent with a random 8–20s gap between each number.</p>
             </div>
 
-            {shootProgress && (
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800 border border-emerald-300 space-y-2">
-                <div className="font-black text-emerald-700">
-                  {busy
-                    ? `Sending ${shootProgress.current} of ${shootProgress.total}${shootProgress.nextDelaySec ? `… next in ~${shootProgress.nextDelaySec}s` : '…'}`
-                    : `Completed ${shootProgress.items.length} of ${shootProgress.total}`}
-                </div>
-                <div className="space-y-1 max-h-40 overflow-y-auto">
-                  {shootProgress.items.map((it, i) => (
-                    <div key={i} className="flex items-center justify-between text-[11px] py-1 border-b border-slate-200/60 last:border-0">
-                      <span>{it.name} (+{it.recipient})</span>
-                      <span className="flex items-center gap-2">
-                        <span className="px-1.5 py-0.5 rounded bg-white border text-[10px]">{it.mode}</span>
-                        <span className={`font-bold ${it.status === 'SENT' ? 'text-emerald-600' : 'text-rose-600'}`}>{it.status}</span>
-                      </span>
+            {shootProgress && (() => {
+              const isRunning = busy || shootProgress.status === 'RUNNING';
+              const total = shootProgress.total || 0;
+              const sent = shootProgress.sentCount;
+              const failed = shootProgress.failedCount;
+              const processed = sent + failed;
+              const remaining = Math.max(0, total - processed);
+              const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+
+              return (
+                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800 border border-emerald-300 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className={`font-black ${shootProgress.status === 'CANCELLED' ? 'text-amber-700' : 'text-emerald-700'}`}>
+                      {isRunning
+                        ? `Sending ${shootProgress.current} of ${total}${shootProgress.nextDelaySec ? `… next in ~${shootProgress.nextDelaySec}s` : '…'}`
+                        : shootProgress.status === 'CANCELLED'
+                          ? 'Stopped by you'
+                          : `Completed ${processed} of ${total}`}
                     </div>
-                  ))}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11px] font-black text-slate-700 dark:text-slate-200 tabular-nums">{pct}%</span>
+                      {isRunning && shootProgress.shootId && (
+                        <Button
+                          type="button"
+                          onClick={() => setStopConfirmOpen(true)}
+                          disabled={stoppingBusy}
+                          className="h-7 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] inline-flex items-center gap-1"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          Stop
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-zinc-700 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-300 ${
+                        shootProgress.status === 'CANCELLED' ? 'bg-amber-500' : 'bg-emerald-600'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+
+                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="text-emerald-700 dark:text-emerald-400">Sent {sent}</span>
+                    <span>•</span>
+                    <span className="text-rose-600 dark:text-rose-400">Failed {failed}</span>
+                    <span>•</span>
+                    <span>{shootProgress.status === 'CANCELLED' ? `Not sent ${remaining}` : `Remaining ${remaining}`}</span>
+                  </div>
+
+                  {stopConfirmOpen && isRunning && (
+                    <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 space-y-2">
+                      <p className="text-[11px] font-bold text-rose-800 dark:text-rose-200">
+                        Shoot rok du? Bache hue {remaining} numbers ko message nahi jayega.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          onClick={handleConfirmStop}
+                          disabled={stoppingBusy}
+                          className="h-7 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px]"
+                        >
+                          {stoppingBusy ? 'Stopping...' : 'Yes, Stop'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setStopConfirmOpen(false)}
+                          disabled={stoppingBusy}
+                          className="h-7 px-3 rounded-lg text-[11px] font-bold"
+                        >
+                          No, Continue
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {shootProgress.items.length > 0 && (
+                    <div className="space-y-1 max-h-40 overflow-y-auto pt-1 border-t border-slate-200/70 dark:border-zinc-700">
+                      {shootProgress.items.map((it, i) => (
+                        <div key={i} className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-slate-200/60 last:border-0">
+                          <span className="truncate">{it.name} (+{it.recipient})</span>
+                          <span className="flex items-center gap-2 shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-zinc-900 border text-[10px]">{it.mode}</span>
+                            <span className={`font-bold ${it.status === 'SENT' ? 'text-emerald-600' : 'text-rose-600'}`}>{it.status}</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </form>
         )}
 
@@ -668,7 +890,20 @@ export default function WhatsAppDashboardClient() {
                     </div>
                     <span className="font-bold">
                       Sent: <span className="text-emerald-600">{s.sentCount}</span> • Failed:{' '}
-                      <span className="text-rose-600">{s.failedCount}</span> ({s.status})
+                      <span className="text-rose-600">{s.failedCount}</span>{' '}
+                      <span
+                        className={`ml-1 px-2 py-0.5 rounded-full text-[10px] ${
+                          s.status === 'CANCELLED'
+                            ? 'bg-amber-100 text-amber-800'
+                            : s.status === 'COMPLETED'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : s.status === 'RUNNING'
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {s.status === 'CANCELLED' ? 'Stopped' : s.status}
+                      </span>
                     </span>
                   </div>
                   {Array.isArray(s.messages) && s.messages.length > 0 && (
