@@ -50,29 +50,63 @@ export async function getRetailerWhatsAppLiveStatus(listingId: string): Promise<
   phoneNumber: string | null;
   instanceName: string;
   instanceToken: string;
+  source?: 'RETAILER_QR' | 'WHATSAPP_DASHBOARD';
 }> {
   const { instanceName, instanceToken } = await resolveRetailerEvolutionInstance(listingId);
   if (!isExternalEvolutionConfigured()) {
     return { connected: false, phoneNumber: null, instanceName, instanceToken };
   }
   const live = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
-  const connected = Boolean(live && live.state === 'open' && live.phoneNumber);
-  const phoneNumber = connected ? live!.phoneNumber || null : null;
+  const retailerConnected = Boolean(live && live.state === 'open' && live.phoneNumber);
+  const retailerPhone = retailerConnected ? live!.phoneNumber || null : null;
 
   await prisma.retailerWhatsappConfig
     .updateMany({
       where: { listingId, mode: 'EVOLUTION_QR' },
       data: {
-        connectionStatus: connected ? 'CONNECTED' : 'DISCONNECTED',
-        ...(phoneNumber ? { displayPhone: phoneNumber } : {}),
+        connectionStatus: retailerConnected ? 'CONNECTED' : 'DISCONNECTED',
+        ...(retailerPhone ? { displayPhone: retailerPhone } : {}),
         lastVerifiedAt: new Date(),
       },
     })
     .catch(() => {});
 
+  if (retailerConnected) {
+    return {
+      connected: true,
+      phoneNumber: retailerPhone,
+      instanceName,
+      instanceToken,
+      source: 'RETAILER_QR',
+    };
+  }
+
+  // Fallback: connect GST Billing / Retailer tools to the shop owner's /whatsapp-dashboard session
+  const listing = await prisma.expoListing
+    .findUnique({
+      where: { id: listingId },
+      select: { userId: true },
+    })
+    .catch(() => null);
+
+  if (listing?.userId) {
+    const userInstanceName = `tolee_user_${listing.userId}`;
+    const userInstanceToken = `tolee_token_${userInstanceName}`;
+    const userLive = await EvolutionEngine.ensureInstanceConnected(userInstanceName, userInstanceToken).catch(() => null);
+    if (userLive && userLive.state === 'open' && userLive.phoneNumber) {
+      return {
+        connected: true,
+        phoneNumber: userLive.phoneNumber,
+        instanceName: userInstanceName,
+        instanceToken: userInstanceToken,
+        source: 'WHATSAPP_DASHBOARD',
+      };
+    }
+  }
+
   return {
-    connected,
-    phoneNumber,
+    connected: false,
+    phoneNumber: null,
     instanceName,
     instanceToken,
   };
