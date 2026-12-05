@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { verifyExpoListingAccess } from '@/lib/expoListingAuth';
 import { EvolutionEngine } from '@/lib/evolutionApiService';
 import { getRetailerWhatsAppLiveStatus } from '@/lib/retailerWhatsappInstance';
+import { translate } from '@/lib/i18n';
+import { getUserPreferredLanguage } from '@/lib/i18n/server';
 import {
   buildGstr1Json,
   buildGstr3bSummary,
@@ -139,6 +141,7 @@ export async function POST(req: Request) {
     if (!access.allowed || !access.listing) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
     }
+    const lang = await getUserPreferredLanguage(access.userId);
 
     if (action === 'SAVE_GST_SETTINGS') {
       const gstin = cleanGstin(body.gstin);
@@ -245,7 +248,7 @@ export async function POST(req: Request) {
       }
       if (!shop.gstin || !gstinChecksumOk(shop.gstin)) {
         return NextResponse.json(
-          { success: false, missingGstin: true, error: 'Pehle apna GSTIN settings me bhariye (fake GSTIN allowed nahi hai).' },
+          { success: false, missingGstin: true, error: translate(lang, 'gst.missingGstin') },
           { status: 400 }
         );
       }
@@ -365,7 +368,7 @@ export async function POST(req: Request) {
 
       if (invoice.whatsappStatus === 'SENT' && !body.confirmResend) {
         return NextResponse.json(
-          { success: false, needsConfirm: true, error: 'Yeh bill pehle hi WhatsApp par bheja ja chuka hai. Dobara bheju?' },
+          { success: false, needsConfirm: true, error: translate(lang, 'gst.duplicateBillConfirm') },
           { status: 409 }
         );
       }
@@ -373,7 +376,7 @@ export async function POST(req: Request) {
       const wa = await getRetailerWhatsAppLiveStatus(listingId);
       if (!wa.connected) {
         return NextResponse.json(
-          { success: false, notConnected: true, error: 'WhatsApp connect karo pehle — Section 8 me QR scan karein.' },
+          { success: false, notConnected: true, error: translate(lang, 'gst.connectWhatsappPrompt') },
           { status: 400 }
         );
       }
@@ -385,7 +388,12 @@ export async function POST(req: Request) {
 
       const safeFileName = `${invoice.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
       const upiNote = invoice.sellerUpiId ? `\nUPI Payment ID: ${invoice.sellerUpiId}` : '';
-      const caption = `🧾 *${invoice.sellerName}*\nBill No: *${invoice.invoiceNumber}*\nAmount: *₹${invoice.grandTotal.toFixed(2)}*\nAapka GST bill PDF attached hai.${upiNote}`;
+      const caption = translate(lang, 'gst.whatsappCaption', {
+        shopName: invoice.sellerName,
+        invoiceNumber: invoice.invoiceNumber,
+        amount: invoice.grandTotal.toFixed(2),
+        upiNote,
+      });
       const baseSite = (process.env.NEXT_PUBLIC_APP_URL || 'https://www.tolee.in').replace(/\/+$/, '');
       const signedPdfUrl = `${baseSite}/api/expo/gst-invoices/${invoice.id}/pdf?token=${invoice.pdfToken}`;
 

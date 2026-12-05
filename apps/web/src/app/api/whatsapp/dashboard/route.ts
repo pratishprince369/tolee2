@@ -4,6 +4,8 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { EvolutionEngine, isExternalEvolutionConfigured } from '@/lib/evolutionApiService';
 import { generateRewriteSamples, rewriteWhatsAppTemplate } from '@/lib/whatsappAiRewrite';
+import { translate } from '@/lib/i18n';
+import { getUserPreferredLanguage } from '@/lib/i18n/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -129,6 +131,7 @@ export async function GET() {
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
+    const lang = await getUserPreferredLanguage(userId);
 
     const { instanceName, instanceToken } = getUserInstanceCreds(userId);
     const [dbSession, shoots, broadcasts] = await Promise.all([
@@ -261,6 +264,7 @@ export async function POST(req: Request) {
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
+    const lang = await getUserPreferredLanguage(userId);
 
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || '');
@@ -408,7 +412,10 @@ export async function POST(req: Request) {
 
       const parsed = parseBroadcastRecipients(String(body.numbers || ''), body.recipients);
       if (parsed.error) {
-        return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
+        return NextResponse.json(
+          { success: false, error: parsed.error === BROADCAST_LIMIT_ERROR ? translate(lang, 'broadcast.limitError') : parsed.error },
+          { status: 400 }
+        );
       }
       if (parsed.recipients.length === 0) {
         return NextResponse.json({ success: false, error: 'Add at least 1 valid 10-digit Indian mobile number.' }, { status: 400 });
@@ -451,7 +458,10 @@ export async function POST(req: Request) {
 
       const parsed = parseBroadcastRecipients(String(body.numbers || ''), body.recipients);
       if (parsed.error) {
-        return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
+        return NextResponse.json(
+          { success: false, error: parsed.error === BROADCAST_LIMIT_ERROR ? translate(lang, 'broadcast.limitError') : parsed.error },
+          { status: 400 }
+        );
       }
       if (parsed.recipients.length === 0) {
         return NextResponse.json({ success: false, error: 'Broadcast must have at least 1 valid recipient.' }, { status: 400 });
@@ -501,7 +511,7 @@ export async function POST(req: Request) {
           const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
           if (!live || live.state !== 'open' || !live.phoneNumber) {
             return NextResponse.json(
-              { success: false, error: 'WhatsApp connect karo pehle — scan QR code before sending broadcast.' },
+              { success: false, error: translate(lang, 'common.connectWhatsappFirst') },
               { status: 400 }
             );
           }
@@ -609,7 +619,7 @@ export async function POST(req: Request) {
         ? null
         : sendRes.error ||
           (shoot.broadcastId
-            ? 'Delivery failed — number ne tumhara number save nahi kiya ho sakta hai.'
+            ? translate(lang, 'broadcast.deliveryFailedNotSaved')
             : 'Failed to send message.');
 
       await prisma.$transaction([

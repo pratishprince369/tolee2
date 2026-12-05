@@ -8,6 +8,8 @@ import {
   RETAILER_AI_TOOL_DEFINITIONS,
   executeRetailerAiTool,
 } from '@/lib/retailerAiTools';
+import { translate } from '@/lib/i18n';
+import { getUserPreferredLanguage } from '@/lib/i18n/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +20,7 @@ function formatPendingSummary(toolName: string, args: any): string {
     case 'update_product_price':
       return `Update Product Price: "${args.productName || args.productId}" → ₹${args.newPrice} (Microsite + Products me update hoga).`;
     case 'delete_product':
-      return `Delete Product: "${args.productName || args.productId}" (Microsite + Products se hat jayega).`;
+      return `Delete Product: "${args.productName || args.productId}" (will be removed from Microsite & Products).`;
     case 'manage_gallery':
       return args.mode === 'add'
         ? `Add Photo to Gallery${args.title ? `: "${args.title}"` : ''}.`
@@ -164,6 +166,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
     }
     const userId = access.userId;
+    const lang = await getUserPreferredLanguage(userId);
 
     // 1. Handle explicit Confirm / Cancel of a pendingAction
     if (body.cancelMessageId) {
@@ -172,7 +175,7 @@ export async function POST(req: Request) {
         data: { pendingAction: null as any },
       });
       const reply = await prisma.retailerAiMessage.create({
-        data: { listingId, userId, role: 'assistant', content: 'Theek hai, action cancel kar diya gaya.' },
+        data: { listingId, userId, role: 'assistant', content: translate(lang, 'retailAi.cancelled') },
       });
       return NextResponse.json({ success: true, message: reply });
     }
@@ -233,7 +236,7 @@ STRICT RULES:
 3. Truthfulness: NEVER guess prices, scan counts, GSTIN, customer phone numbers, or delivery status. Always call the read-only tools first to look up real numbers/customers/products/analytics.
 4. Attached Photo: ${imageUrl ? `The owner attached this uploaded photo URL: ${imageUrl}. Pass this exact URL as imageUrl/mediaUrl if adding a product or gallery photo.` : 'No photo attached in this turn.'}
 5. Irreversible actions (add_product, update_product_price, delete_product, manage_gallery, update_offer_or_pricing, send_whatsapp_message, issue_and_send_scratch_card, create_and_send_gst_bill): Call the tool with exact parameters so the system can show a Confirmation Card to the owner before executing. Do NOT claim an action is "done" before the owner confirms and a receipt is returned.
-6. If WhatsApp is disconnected (check via get_shop_overview), tell the owner "WhatsApp connect karo pehle" instead of attempting/claiming sends.
+6. If WhatsApp is disconnected (check via get_shop_overview), inform the owner clearly using "${translate(lang, 'retailAi.connectWhatsappPrompt')}" instead of claiming any send.
 7. Never invent a GSTIN or price — if missing, ask the owner.`;
 
     const llmMessages: any[] = [
@@ -286,12 +289,12 @@ STRICT RULES:
           if (['send_whatsapp_message', 'issue_and_send_scratch_card', 'create_and_send_gst_bill'].includes(fnName)) {
             const ov = await executeRetailerAiTool(listingId, 'get_shop_overview', {});
             if (!ov.whatsappConnected) {
-              finalText = 'WhatsApp connect karo pehle — Section 8 (WhatsApp Shoot) me jaakar QR scan karein, phir main bhej dunga.';
+              finalText = translate(lang, 'retailAi.connectWhatsappPrompt');
               hitMutating = true;
               break;
             }
             if (fnName === 'create_and_send_gst_bill' && !ov.gstin) {
-              finalText = 'Pehle apna shop GSTIN Section 11 (GST Billing) settings me bhariye — bina GSTIN ke bill nahi banega.';
+              finalText = translate(lang, 'retailAi.missingGstinPrompt');
               hitMutating = true;
               break;
             }
@@ -324,7 +327,7 @@ STRICT RULES:
     }
 
     if (!finalText) {
-      finalText = 'Main ready hoon — batayein aapko apni shop ke liye kya karna hai?';
+      finalText = translate(lang, 'retailAi.readyFallback');
     }
 
     const savedAssistant = await prisma.retailerAiMessage.create({

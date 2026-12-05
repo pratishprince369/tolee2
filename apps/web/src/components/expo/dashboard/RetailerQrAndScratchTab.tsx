@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { QrCode, Gift, Inbox, Download, Plus, CheckCircle2, Lock, MessageSquare, ExternalLink, Loader2, RefreshCw, AlertCircle, Wifi, WifiOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { normalizeIndianMobileInput } from '@/lib/standeeLeadValidation';
+import { useLanguage } from '@/components/LanguageProvider';
 
 export function RetailerQrAndScratchTab({
   section,
@@ -19,6 +20,7 @@ export function RetailerQrAndScratchTab({
   onReload: () => void;
   onNavigateSection?: (sec: string) => void;
 }) {
+  const { t } = useLanguage();
   const [qrData, setQrData] = useState<any>(null);
   const [scratchData, setScratchData] = useState<any>({ campaigns: [], cards: [], summary: {} });
   const [campaignForm, setCampaignForm] = useState({
@@ -197,7 +199,7 @@ export function RetailerQrAndScratchTab({
         }),
       });
       const data = await res.json();
-      if (!data.success) setIssueError(data.error || 'Card generate nahi ho paya.');
+      if (!data.success) setIssueError(data.error || t('scratch.issueError'));
       else {
         setIssuedResult({
           cardId: data.card?.id,
@@ -237,7 +239,7 @@ export function RetailerQrAndScratchTab({
         if (!res.ok || !data?.success || !data?.messageId) {
           setWaSendState({
             sending: false,
-            error: data?.error || 'WhatsApp message deliver nahi ho paya.',
+            error: data?.error || t('scratch.sendError'),
           });
           return;
         }
@@ -290,7 +292,7 @@ export function RetailerQrAndScratchTab({
                     className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
                   >
                     <WifiOff className="w-3 h-3" />
-                    Not connected — Connect karo
+                    {t('scratch.notConnected')}
                   </button>
                 )
               )}
@@ -397,7 +399,7 @@ export function RetailerQrAndScratchTab({
                             onClick={() => onNavigateSection?.('whatsapp-shoot')}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 text-white font-black"
                           >
-                            <WifiOff className="w-3 h-3" /> WhatsApp connect karo pehle
+                            <WifiOff className="w-3 h-3" /> {t('scratch.connectFirst')}
                           </button>
                         )
                       )}
@@ -412,7 +414,7 @@ export function RetailerQrAndScratchTab({
                     {waSendState.confirmResend && (
                       <div className="p-2 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 space-y-1.5">
                         <div className="font-bold">
-                          Yeh card pehle hi bheja ja chuka hai (ID: {waSendState.sentMessageId}). Dobara bheju?
+                          {t('scratch.duplicateConfirm', { messageId: waSendState.sentMessageId || '' })}
                         </div>
                         <button
                           type="button"

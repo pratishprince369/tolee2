@@ -510,7 +510,7 @@ export async function executeRetailerAiTool(
   if (toolName === 'send_whatsapp_message') {
     const wa = await getRetailerWhatsAppLiveStatus(listingId);
     if (!wa.connected) {
-      return { success: false, notConnected: true, error: 'WhatsApp connect karo pehle — Section 8 me QR code scan karein.' };
+      return { success: false, notConnected: true, error: 'Please connect WhatsApp first — scan the QR code in Section 8.' };
     }
     const msgText = String(args.message || '').trim();
     if (!msgText) return { success: false, error: 'Message text is required.' };
@@ -555,7 +555,7 @@ export async function executeRetailerAiTool(
   if (toolName === 'issue_and_send_scratch_card') {
     const wa = await getRetailerWhatsAppLiveStatus(listingId);
     if (!wa.connected) {
-      return { success: false, notConnected: true, error: 'WhatsApp connect karo pehle — Section 8 me QR code scan karein.' };
+      return { success: false, notConnected: true, error: 'Please connect WhatsApp first — scan the QR code in Section 8.' };
     }
     const campaign = args.campaignId
       ? await prisma.scratchCardCampaign.findFirst({ where: { id: String(args.campaignId), listingId } })
@@ -593,7 +593,7 @@ export async function executeRetailerAiTool(
         },
       });
       const shareUrl = `${getBaseSiteUrl()}/scratch/${card.cardToken}`;
-      const text = `🎁 *${listing.brandName}* se aapko Scratch Card mila hai!\nOffer: *${campaign.name} (${campaign.rewardTitle})*\nLink: ${shareUrl}\nCode: *${claimCode}*`;
+      const text = `🎁 You received a Scratch Card from *${listing.brandName}*!\nOffer: *${campaign.name} (${campaign.rewardTitle})*\nLink: ${shareUrl}\nCode: *${claimCode}*`;
       const sendRes = await EvolutionEngine.sendTextMessage(wa.instanceName, `91${r.d10}`, text, wa.instanceToken);
       if (sendRes.success && sendRes.messageId) {
         await prisma.scratchCard.update({
@@ -617,11 +617,11 @@ export async function executeRetailerAiTool(
 
   if (toolName === 'create_and_send_gst_bill') {
     if (!listing.gstin || !gstinChecksumOk(listing.gstin)) {
-      return { success: false, missingGstin: true, error: 'Pehle apna GSTIN Section 11 (GST Billing) settings me bhariye.' };
+      return { success: false, missingGstin: true, error: 'Please enter your GSTIN in Section 11 (GST Billing) settings first.' };
     }
     const wa = await getRetailerWhatsAppLiveStatus(listingId);
     if (!wa.connected) {
-      return { success: false, notConnected: true, error: 'WhatsApp connect karo pehle — Section 8 me QR code scan karein.' };
+      return { success: false, notConnected: true, error: 'Please connect WhatsApp first — scan the QR code in Section 8.' };
     }
     const d10 = normalizeIndian10(String(args.customerPhone || ''));
     if (!d10) return { success: false, error: 'Valid 10-digit customer mobile number required.' };
@@ -705,7 +705,7 @@ export async function executeRetailerAiTool(
 
     const safeFileName = `${created.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
     const signedPdfUrl = `${getBaseSiteUrl()}/api/expo/gst-invoices/${created.id}/pdf?token=${created.pdfToken}`;
-    const caption = `🧾 *${created.sellerName}*\nBill No: *${created.invoiceNumber}*\nAmount: *₹${created.grandTotal.toFixed(2)}*\nAapka GST bill PDF attached hai.`;
+    const caption = `🧾 *${created.sellerName}*\nBill No: *${created.invoiceNumber}*\nAmount: *₹${created.grandTotal.toFixed(2)}*\nYour GST bill PDF is attached.`;
     let sendRes = await EvolutionEngine.sendMediaMessage(
       wa.instanceName,
       `91${d10}`,

@@ -650,7 +650,7 @@ export async function generateGstInvoicePdfBase64(invoice: {
   const itemsHeight = Math.max(1, invoice.items.length) * 14.5;
   const upiHeight = invoice.sellerUpiId ? 32 : 0;
   const termsHeight = invoice.terms ? 10 : 0;
-  const footerHeight = 42;
+  const footerHeight = 46;
   const pageH = Math.max(165, 62 + itemsHeight + rowsCount * 5 + 24 + upiHeight + termsHeight + footerHeight);
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [W, pageH] });
@@ -804,10 +804,11 @@ export async function generateGstInvoicePdfBase64(invoice: {
     y += termLines.length * 3.5 + 2;
   }
 
-  // Tolee Branded Footer (real Tolee logo + dynamic shop message + Play Store CTA)
+  // Tolee Branded Footer (real Tolee logo + dynamic shop message + full clickable Play Store URL)
+  const shopName = String(invoice.sellerName || '').trim() || 'Tolee Shop';
   doc.setFillColor(240, 253, 250);
   doc.setDrawColor(153, 246, 228);
-  doc.roundedRect(M, y, innerW, 34, 2, 2, 'FD');
+  doc.roundedRect(M, y, innerW, 38, 2, 2, 'FD');
 
   const logoDataUrl = getToleeLogoDataUrl();
   if (logoDataUrl) {
@@ -817,17 +818,17 @@ export async function generateGstInvoicePdfBase64(invoice: {
   const msgW = innerW - (logoDataUrl ? 31 : 21);
 
   doc.setTextColor(15, 23, 42);
-  doc.setFont('helvetica', 'normal');
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.1);
-  const footerText = `Stay connected with ${invoice.sellerName} — download the Tolee app and stay connected with the shop to keep receiving future discounts, offer cards, and new product updates.`;
+  const footerText = `Stay connected with ${shopName}! Download the Tolee app, follow ${shopName}, and get updates on its products and offers.`;
   const footerLines = doc.splitTextToSize(footerText, msgW);
   doc.text(footerLines, msgX, y + 5.5);
 
-  // Play Store clickable CTA + QR
+  // Full visible clickable Play Store URL + QR
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.3);
+  doc.setFontSize(6.4);
   doc.setTextColor(13, 148, 136);
-  doc.textWithLink('Get it on Google Play ->', msgX, y + 29, { url: TOLEE_PLAY_STORE_URL });
+  doc.textWithLink(TOLEE_PLAY_STORE_URL, M + 3, y + 33.5, { url: TOLEE_PLAY_STORE_URL });
 
   try {
     const playQr = await QRCode.toDataURL(TOLEE_PLAY_STORE_URL, { width: 120, margin: 1 });

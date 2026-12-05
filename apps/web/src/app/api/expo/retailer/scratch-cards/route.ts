@@ -8,6 +8,8 @@ import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate
 import { normalizeIndianMobileInput } from '@/lib/standeeLeadValidation';
 import { EvolutionEngine } from '@/lib/evolutionApiService';
 import { getRetailerWhatsAppLiveStatus } from '@/lib/retailerWhatsappInstance';
+import { translate } from '@/lib/i18n';
+import { getUserPreferredLanguage } from '@/lib/i18n/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -309,6 +311,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'Scratch card not found for this shop.' }, { status: 404 });
       }
 
+      const lang = await getUserPreferredLanguage(resolved.listing.userId);
       if (card.whatsappMessageId && card.whatsappSentAt && !confirmResend) {
         return NextResponse.json(
           {
@@ -316,7 +319,7 @@ export async function POST(req: Request) {
             alreadySent: true,
             whatsappMessageId: card.whatsappMessageId,
             whatsappSentAt: card.whatsappSentAt.toISOString(),
-            error: 'Yeh scratch card pehle hi WhatsApp par bheja ja chuka hai. Dobara bheju?',
+            error: translate(lang, 'scratch.duplicateConfirmApi'),
           },
           { status: 409 }
         );
@@ -337,14 +340,20 @@ export async function POST(req: Request) {
           {
             success: false,
             notConnected: true,
-            error: 'Shop WhatsApp connected nahi hai. Pehle Section 8 me QR scan karke connect karein.',
+            error: translate(lang, 'scratch.shopNotConnectedApi'),
           },
           { status: 400 }
         );
       }
 
       const shareUrl = `${getBaseSiteUrl()}/scratch/${card.cardToken}`;
-      const messageText = `🎁 *${resolved.listing.brandName}* se aapko ek Scratch Card mila hai!\nOffer: *${card.campaign.name} (${card.campaign.rewardTitle})*\nScratch Link: ${shareUrl}\nReward Code: *${card.claimCode}*\n(Agar link na khule to shop counter par yeh code dikhayein)`;
+      const messageText = translate(lang, 'scratch.whatsappTemplate', {
+        brandName: resolved.listing.brandName,
+        campaignName: card.campaign.name,
+        rewardTitle: card.campaign.rewardTitle,
+        shareUrl,
+        claimCode: card.claimCode,
+      });
 
       const sendRes = await EvolutionEngine.sendTextMessage(
         wa.instanceName,
@@ -357,7 +366,7 @@ export async function POST(req: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: sendRes.error || 'WhatsApp message deliver nahi ho paya (Evolution API error).',
+            error: sendRes.error || translate(lang, 'scratch.sendError'),
           },
           { status: 502 }
         );

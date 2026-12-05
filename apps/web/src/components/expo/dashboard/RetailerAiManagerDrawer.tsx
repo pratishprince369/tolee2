@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Sparkles, X, Send, Paperclip, Trash2, CheckCircle2, Loader2, ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useLanguage } from '@/components/LanguageProvider';
 
 interface Props {
   open: boolean;
@@ -13,6 +14,7 @@ interface Props {
 }
 
 export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged, onNavigateSection }: Props) {
+  const { t } = useLanguage();
   const [messages, setMessages] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -171,9 +173,9 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
           {!loading && messages.length === 0 && (
             <div className="space-y-3 py-4">
               <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 space-y-1.5">
-                <div className="font-black text-teal-700 dark:text-teal-300">Namaste! Main {listing?.brandName} ka Retail AI Manager hoon.</div>
+                <div className="font-black text-teal-700 dark:text-teal-300">{t('retailAi.welcomeTitle', { brandName: listing?.brandName || 'your shop' })}</div>
                 <p className="text-[11px] text-slate-500">
-                  Photo attach karke product/gallery add karein, prices update karein, WhatsApp/Scratch Card bhejein, GST bill banayein, ya QR scans poochhein.
+                  {t('retailAi.welcomeSubtitle')}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -225,7 +227,7 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
                         onClick={() => handleConfirm(m.id, true)}
                         className="h-7 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] gap-1"
                       >
-                        <CheckCircle2 className="w-3 h-3" /> Haan, Karo
+                        <CheckCircle2 className="w-3 h-3" /> {t('retailAi.confirmApprove')}
                       </Button>
                       <Button
                         type="button"
@@ -234,7 +236,7 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
                         onClick={() => handleConfirm(m.id, false)}
                         className="h-7 px-3 rounded-lg text-[11px] font-bold"
                       >
-                        Cancel
+                        {t('common.cancel')}
                       </Button>
                     </div>
                   </div>
@@ -249,7 +251,7 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
                     }}
                     className="text-[11px] font-bold text-teal-700 dark:text-teal-300 inline-flex items-center gap-1 hover:underline"
                   >
-                    <ExternalLink className="w-3 h-3" /> Dashboard Section Kholo
+                    <ExternalLink className="w-3 h-3" /> {t('retailAi.openSection')}
                   </button>
                 )}
               </div>
@@ -257,7 +259,7 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
           })}
           {sending && (
             <div className="flex items-center gap-2 text-slate-500 text-[11px]">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Soch raha hoon...
+              <Loader2 className="w-3.5 h-3.5 animate-spin" /> {t('retailAi.thinking')}
             </div>
           )}
           <div ref={bottomRef} />
@@ -304,7 +306,7 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
             </Button>
             <input
               type="text"
-              placeholder="Bolein: e.g. Rahul ko GST bill bhejo..."
+              placeholder={t('retailAi.inputPlaceholder')}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {

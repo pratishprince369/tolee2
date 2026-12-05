@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, Sparkles, Loader2, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { normalizeIndianMobileInput, validateLeadName } from '@/lib/standeeLeadValidation';
+import { useLanguage } from '@/components/LanguageProvider';
 
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=in.tolee.app';
 
@@ -21,6 +22,7 @@ export function StandeeLeadPopup({
   qrStandeeCode,
   isOwner = false,
 }: StandeeLeadPopupProps) {
+  const { t } = useLanguage();
   const storageKey = `tolee_lead_${listingId}`;
   const [isOpen, setIsOpen] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
@@ -141,7 +143,7 @@ export function StandeeLeadPopup({
             </div>
 
             <p className="mt-3 text-xs sm:text-sm text-slate-700 dark:text-zinc-300 font-medium leading-snug">
-              Is shop ke offers aur updates paane ke liye apna naam aur number dein
+              {t('standee.subtitle')}
             </p>
 
             <form onSubmit={submitLead} className="mt-3.5 space-y-2.5" noValidate>
@@ -196,7 +198,7 @@ export function StandeeLeadPopup({
               )}
 
               <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-snug">
-                Submit karte hi aap is microsite ko follow karenge aur shop ke offers/updates WhatsApp par paayenge.
+                {t('standee.consent')}
               </p>
 
               <div className="flex items-center gap-2 pt-1">

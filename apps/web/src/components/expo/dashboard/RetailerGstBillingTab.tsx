@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { INDIAN_STATES, calculateGstInvoice, gstinChecksumOk } from '@/lib/gstBillingEngine';
+import { useLanguage } from '@/components/LanguageProvider';
 
 interface Props {
   listing: any;
@@ -35,6 +36,7 @@ interface DraftItem {
 }
 
 export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
+  const { t } = useLanguage();
   const now = new Date();
   const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
@@ -237,7 +239,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
     setStatusMsg(null);
     if (!shop?.gstin || !gstinChecksumOk(shop.gstin)) {
       setSettingsOpen(true);
-      setErrorMsg('Pehle apna GSTIN settings me bhariye (fake GSTIN allowed nahi hai).');
+      setErrorMsg(t('gst.missingGstin'));
       return;
     }
     setCreatingBill(true);
@@ -306,7 +308,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
   const handleDownloadGstr1 = () => {
     if (!gstr1) {
       setSettingsOpen(true);
-      setErrorMsg('Pehle apna GSTIN settings me bhariye.');
+      setErrorMsg(t('gst.missingGstinShort'));
       return;
     }
     const blob = new Blob([JSON.stringify(gstr1, null, 2)], { type: 'application/json' });
@@ -362,7 +364,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
           <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-              Pehle apna GSTIN settings me bhariye (bina GSTIN ke bill nahi banega).
+              {t('gst.missingGstinBanner')}
             </span>
             <Button type="button" onClick={() => setSettingsOpen(true)} className="h-7 px-3 rounded-lg bg-amber-600 text-white font-black text-[11px]">
               Add GSTIN
@@ -640,7 +642,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
 
         {!whatsapp.connected && (
           <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-[11px]">WhatsApp connect karo pehle — bill PDF bhejne ke liye Section 8 me QR scan karein.</span>
+            <span className="font-bold text-[11px]">{t('gst.connectWhatsappPrompt')}</span>
             <Button type="button" onClick={() => onNavigateSection('whatsapp-shoot')} className="h-7 px-3 rounded-lg bg-emerald-600 text-white font-black text-[11px]">
               Go to §8 WhatsApp Connect
             </Button>
@@ -673,14 +675,14 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                     className="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] gap-1"
                   >
                     <Send className="w-3 h-3" />
-                    {sendingBillId === inv.id ? 'Sending PDF...' : inv.whatsappStatus === 'SENT' ? 'Re-send on WhatsApp' : 'Send Bill on WhatsApp'}
+                    {sendingBillId === inv.id ? t('gst.sendingPdf') : inv.whatsappStatus === 'SENT' ? t('gst.resendOnWhatsapp') : t('gst.sendBillWhatsapp')}
                   </Button>
                 </div>
               </div>
 
               {inv.whatsappStatus === 'SENT' && (
                 <div className="text-[11px] font-bold text-emerald-700">
-                  Sent via WhatsApp ✓ ({inv.whatsappSentAt ? new Date(inv.whatsappSentAt).toLocaleString('en-IN') : ''}) • ID: {inv.whatsappMessageId}
+                  {t('gst.sentViaWhatsapp')} ({inv.whatsappSentAt ? new Date(inv.whatsappSentAt).toLocaleString('en-IN') : ''}) • ID: {inv.whatsappMessageId}
                 </div>
               )}
               {inv.whatsappStatus === 'FAILED' && (
@@ -691,13 +693,13 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
 
               {resendConfirmId === inv.id && (
                 <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-amber-900">Yeh bill pehle hi WhatsApp par bheja ja chuka hai. Dobara bheju?</span>
+                  <span className="font-bold text-amber-900">{t('gst.duplicateBillConfirm')}</span>
                   <div className="flex gap-2">
                     <Button type="button" onClick={() => handleSendWhatsAppBill(inv.id, true)} className="h-7 px-3 rounded-lg bg-emerald-600 text-white font-black text-[11px]">
-                      Yes, Re-send
+                      {t('gst.yesResend')}
                     </Button>
                     <Button type="button" variant="outline" onClick={() => setResendConfirmId(null)} className="h-7 px-3 rounded-lg text-[11px] font-bold">
-                      Cancel
+                      {t('common.cancel')}
                     </Button>
                   </div>
                 </div>

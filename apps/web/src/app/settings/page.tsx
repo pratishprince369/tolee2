@@ -27,6 +27,8 @@ import {
 } from 'lucide-react';
 import { getUserTimezone, setUserTimezone } from '@/lib/chatTime';
 import { useSession, signOut } from 'next-auth/react';
+import { useLanguage } from '@/components/LanguageProvider';
+import { normalizeLanguage } from '@/lib/i18n';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   getUserSettings,
@@ -43,6 +45,7 @@ import {
 
 export default function SettingsPage() {
   const { data: session, status } = useSession();
+  const { setLanguage, t } = useLanguage();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -282,6 +285,7 @@ export default function SettingsPage() {
     const res = await updateAccountSettings({ preferredLanguage });
     setIsSubmitting(false);
     if (res.success) {
+      setLanguage(normalizeLanguage(preferredLanguage));
       showToast('Account preferences updated successfully!', 'success');
     } else {
       showToast(res.error || 'Failed to update preferences.', 'error');
@@ -608,19 +612,22 @@ export default function SettingsPage() {
                     {/* Language selector */}
                     <div className="space-y-2">
                       <Label htmlFor="language" className="font-semibold text-gray-800 dark:text-zinc-200 flex items-center gap-2">
-                        <Languages className="w-4 h-4 text-zinc-500" /> Preferred Language
+                        <Languages className="w-4 h-4 text-zinc-500" /> {t('settings.languageLabel')}
                       </Label>
                       <select 
                         id="language" 
                         value={preferredLanguage}
-                        onChange={(e) => setPreferredLanguage(e.target.value)}
+                        onChange={(e) => {
+                          setPreferredLanguage(e.target.value);
+                          setLanguage(normalizeLanguage(e.target.value));
+                        }}
                         className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-sm font-medium text-gray-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-primary transition"
                       >
-                        <option value="English (US)">English (US)</option>
-                        <option value="Hindi (IN)">Hindi (IN)</option>
+                        <option value="English (US)">English (Default)</option>
+                        <option value="Hindi (IN)">Hindi (हिन्दी)</option>
                       </select>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                        Select your platform language preference. Saved preferences load automatically.
+                        {t('settings.languageDesc')}
                       </p>
                     </div>
 

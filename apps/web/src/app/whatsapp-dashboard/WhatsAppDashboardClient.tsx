@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useLanguage } from '@/components/LanguageProvider';
 
 const MAX_BROADCAST_RECIPIENTS = 256;
 const BROADCAST_LIMIT_ERROR =
@@ -36,6 +37,7 @@ function normalizeStrictIndian10(raw: string): string | null {
 }
 
 export default function WhatsAppDashboardClient() {
+  const { t } = useLanguage();
   const { status: authStatus } = useSession();
   const [activeTab, setActiveTab] = useState<'shoot' | 'broadcasts' | 'quick' | 'history'>('shoot');
   const [loading, setLoading] = useState(true);
@@ -332,7 +334,7 @@ export default function WhatsAppDashboardClient() {
             : prev
         );
         setStopConfirmOpen(false);
-        setStatusMsg(`Stopped by you. Sent ${finalSent} • Failed ${finalFailed} • Not sent ${notSent}`);
+        setStatusMsg(t('shoot.stoppedSummary', { sent: finalSent, failed: finalFailed, notSent }));
         await loadDashboard();
       } else {
         setErrorMsg(data?.error || 'Could not stop shoot.');
@@ -403,7 +405,7 @@ export default function WhatsAppDashboardClient() {
         return `Invalid mobile number "${phoneRaw.trim()}". Enter 10 digits starting with 6-9 (+91/91/0 prefix allowed).`;
       }
       if (!seen.has(norm)) {
-        if (combined.length >= MAX_BROADCAST_RECIPIENTS) return BROADCAST_LIMIT_ERROR;
+        if (combined.length >= MAX_BROADCAST_RECIPIENTS) return t('broadcast.limitError');
         seen.add(norm);
         combined.push({ name: name.trim() || 'Friend', phone: norm });
       }
@@ -530,7 +532,7 @@ export default function WhatsAppDashboardClient() {
     onSuccessReset?: () => void
   ) => {
     if (!isConnected) {
-      setErrorMsg('WhatsApp connect karo pehle — scan QR code above before sending.');
+      setErrorMsg(t('common.connectWhatsappAbove'));
       return;
     }
     cancelRequestedRef.current = false;
@@ -673,7 +675,7 @@ export default function WhatsAppDashboardClient() {
       setStopConfirmOpen(false);
       setStatusMsg(
         cancelRequestedRef.current
-          ? `Stopped by you. Sent ${sentCount} • Failed ${failedCount} • Not sent ${notSent}`
+          ? t('shoot.stoppedSummary', { sent: sentCount, failed: failedCount, notSent })
           : `WhatsApp Shoot finished: ${sentCount} Sent, ${failedCount} Failed.`
       );
       onSuccessReset?.();
@@ -747,7 +749,7 @@ export default function WhatsAppDashboardClient() {
             {isRunning
               ? `Sending ${shootProgress.current} of ${total}${shootProgress.nextDelaySec ? `… next in ~${shootProgress.nextDelaySec}s` : '…'}`
               : shootProgress.status === 'CANCELLED'
-                ? 'Stopped by you'
+                ? t('shoot.stoppedByYou')
                 : `Completed ${processed} of ${total}`}
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -786,7 +788,7 @@ export default function WhatsAppDashboardClient() {
         {stopConfirmOpen && isRunning && (
           <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 space-y-2">
             <p className="text-[11px] font-bold text-rose-800 dark:text-rose-200">
-              Shoot rok du? Bache hue {remaining} numbers ko message nahi jayega.
+              {t('shoot.stopConfirm', { remaining })}
             </p>
             <div className="flex flex-wrap gap-2">
               <Button
@@ -1114,8 +1116,7 @@ export default function WhatsAppDashboardClient() {
               <div>
                 <div className="font-black">WhatsApp Broadcast Rule</div>
                 <p className="text-[11px]">
-                  Broadcast message sirf un logo tak pahunchega jinhone tumhara number apne phone me save kiya hua hai.
-                  Max {MAX_BROADCAST_RECIPIENTS} recipients per broadcast list.
+                  {t('broadcast.honestRule')} Max {MAX_BROADCAST_RECIPIENTS} recipients per broadcast list.
                 </p>
               </div>
             </div>
@@ -1360,7 +1361,7 @@ export default function WhatsAppDashboardClient() {
                         {bcDeleteConfirmId === b.id && (
                           <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 space-y-2">
                             <p className="text-[11px] font-bold text-rose-800 dark:text-rose-200">
-                              Delete &quot;{b.name}&quot;? Saved list remove ho jayegi; past delivery logs Campaign History me rahenge.
+                              {t('broadcast.deleteConfirm', { name: b.name })}
                             </p>
                             <div className="flex flex-wrap gap-2">
                               <Button
@@ -1390,7 +1391,7 @@ export default function WhatsAppDashboardClient() {
 
                             {!isConnected ? (
                               <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 space-y-2">
-                                <div className="font-bold text-[11px]">WhatsApp connect karo pehle — scan QR code above to send this broadcast.</div>
+                                <div className="font-bold text-[11px]">{t('common.connectWhatsappAbove')}</div>
                                 <Button
                                   type="button"
                                   onClick={handleGenerateQr}
