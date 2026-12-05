@@ -2480,11 +2480,41 @@ model WhatsAppShoot {
   completedAt          DateTime?
   createdAt            DateTime               @default(now())
   updatedAt            DateTime               @updatedAt
+  broadcastId          String?
+  broadcast            WhatsAppBroadcast?     @relation(fields: [broadcastId], references: [id], onDelete: SetNull)
   messages             WhatsAppShootMessage[]
 
   @@index([userId])
   @@index([status])
   @@index([createdAt])
+  @@index([broadcastId])
+}
+
+model WhatsAppBroadcast {
+  id          String                       @id @default(cuid())
+  userId      String
+  name        String
+  description String?
+  lastSentAt  DateTime?
+  createdAt   DateTime                     @default(now())
+  updatedAt   DateTime                     @updatedAt
+  recipients  WhatsAppBroadcastRecipient[]
+  shoots      WhatsAppShoot[]
+
+  @@unique([userId, name])
+  @@index([userId, updatedAt])
+}
+
+model WhatsAppBroadcastRecipient {
+  id          String            @id @default(cuid())
+  broadcastId String
+  phone       String
+  name        String            @default("Friend")
+  createdAt   DateTime          @default(now())
+  broadcast   WhatsAppBroadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+
+  @@unique([broadcastId, phone])
+  @@index([broadcastId])
 }
 
 model WhatsAppShootMessage {
