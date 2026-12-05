@@ -894,6 +894,7 @@ export async function POST(req: Request) {
         const directShoot = await prisma.whatsAppShoot.create({
           data: {
             userId,
+            sessionId: `retail:${resolved.listing.id}`,
             title: `[Direct Shoot] ${title}`,
             templateMessage: messageText || `[Template: ${templateName}]`,
             totalMessages: customers.length,
@@ -946,6 +947,7 @@ export async function POST(req: Request) {
       const shoot = await prisma.whatsAppShoot.create({
         data: {
           userId,
+          sessionId: `retail:${resolved.listing.id}`,
           title,
           templateMessage: messageText || `[Template: ${templateName}]`,
           totalMessages: customers.length,
