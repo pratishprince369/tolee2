@@ -3607,6 +3607,7 @@ model ExpoEnquiry {
   productInterest String?
   message         String         @db.Text
   preferredMethod String?        @default("whatsapp")
+  source          String?        @default("ENQUIRY")
   status          ExpoLeadStatus @default(NEW)
   internalNotes   String?        @db.Text
   createdAt       DateTime       @default(now())
