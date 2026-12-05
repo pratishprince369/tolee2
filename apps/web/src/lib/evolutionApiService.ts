@@ -424,13 +424,48 @@ export class EvolutionApiService {
     const mimetype = mediaType === 'image' ? 'image/jpeg' : mediaType === 'video' ? 'video/mp4' : 'application/pdf';
     const fileName = customFileName || (mediaType === 'document' ? 'document.pdf' : mediaType === 'video' ? 'video.mp4' : 'image.jpg');
 
-    const attempts: Array<{ url: string; headers: Record<string, string> }> = [
-      { url: `${this.baseUrl}/send/media`, headers: this.getHeaders(instToken) },
-      { url: `${this.baseUrl}/message/sendMedia/${encodeURIComponent(instanceName)}`, headers: this.getHeaders() },
-      { url: `${this.baseUrl}/message/sendMedia`, headers: { ...this.getHeaders(), instanceName } },
+    const attempts: Array<{ label: string; url: string; headers: Record<string, string>; body: Record<string, any> }> = [
+      {
+        label: 'POST /send/media',
+        url: `${this.baseUrl}/send/media`,
+        headers: this.getHeaders(instToken),
+        body: {
+          number: cleanNumber,
+          type: mediaType,
+          url: mediaUrl,
+          filename: fileName,
+          caption: caption || '',
+        },
+      },
+      {
+        label: `POST /message/sendMedia/${instanceName}`,
+        url: `${this.baseUrl}/message/sendMedia/${encodeURIComponent(instanceName)}`,
+        headers: this.getHeaders(),
+        body: {
+          number: cleanNumber,
+          mediatype: mediaType,
+          mimetype,
+          caption: caption || '',
+          media: mediaUrl,
+          fileName,
+        },
+      },
+      {
+        label: 'POST /message/sendMedia',
+        url: `${this.baseUrl}/message/sendMedia`,
+        headers: { ...this.getHeaders(), instanceName },
+        body: {
+          number: cleanNumber,
+          mediatype: mediaType,
+          mimetype,
+          caption: caption || '',
+          media: mediaUrl,
+          fileName,
+        },
+      },
     ];
 
-    let lastError = 'Evolution API media send error';
+    const attemptErrors: string[] = [];
 
     for (const attempt of attempts) {
       try {
@@ -438,14 +473,7 @@ export class EvolutionApiService {
           method: 'POST',
           headers: attempt.headers,
           signal: AbortSignal.timeout(15000),
-          body: JSON.stringify({
-            number: cleanNumber,
-            mediatype: mediaType,
-            mimetype,
-            caption: caption || '',
-            media: mediaUrl,
-            fileName,
-          }),
+          body: JSON.stringify(attempt.body),
         });
 
         const rawText = await res.text().catch(() => '');
@@ -456,7 +484,15 @@ export class EvolutionApiService {
           data = {};
         }
         const payload = data?.data || data;
-        const msgId = payload?.key?.id || payload?.ID || payload?.id || payload?.messageId;
+        const msgId = payload?.key?.id || payload?.ID || payload?.id || payload?.messageId || payload?.Info?.ID;
+
+        console.log(`[EvolutionEngine.sendMediaMessage] ${attempt.label} -> HTTP ${res.status}`, {
+          instanceName,
+          mediaType,
+          fileName,
+          hasMsgId: Boolean(msgId),
+          bodyPreview: rawText.slice(0, 200),
+        });
 
         if (res.ok && (msgId || data?.message === 'success')) {
           return { success: true, messageId: msgId || 'sent' };
@@ -466,15 +502,16 @@ export class EvolutionApiService {
           data?.response?.message ||
           data?.error ||
           data?.message ||
-          rawText.slice(0, 180) ||
+          rawText.slice(0, 160) ||
           res.statusText;
-        lastError = `Evolution ${res.status}: ${typeof errMsg === 'string' ? errMsg : JSON.stringify(errMsg)}`;
+        attemptErrors.push(`${attempt.label} (${res.status}): ${typeof errMsg === 'string' ? errMsg : JSON.stringify(errMsg)}`);
       } catch (err: any) {
-        lastError = err?.message || lastError;
+        console.warn(`[EvolutionEngine.sendMediaMessage] ${attempt.label} threw:`, err?.message || err);
+        attemptErrors.push(`${attempt.label} (err): ${err?.message || 'request failed'}`);
       }
     }
 
-    return { success: false, error: lastError };
+    return { success: false, error: attemptErrors.join(' | ') || 'Evolution API media send error' };
   }
 
   /**
