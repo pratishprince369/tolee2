@@ -52,11 +52,7 @@ export async function GET() {
       },
     });
 
-    if (connected && dbSession?.status !== 'CONNECTED') {
-      import('@/lib/whatsappInboxService')
-        .then(({ syncWhatsAppInboxForUser }) => syncWhatsAppInboxForUser(userId, { fullSync: true }))
-        .catch(() => {});
-    }
+    // Skip background full-history sync on connect so newly paired sessions are immediately free for Shoot & GST Billing.
 
     const [chatCount, messageCount] = await Promise.all([
       prisma.whatsAppChat.count({ where: { userId } }).catch(() => 0),

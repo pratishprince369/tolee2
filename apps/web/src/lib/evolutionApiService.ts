@@ -86,6 +86,8 @@ export class EvolutionApiService {
           alwaysOnline: true,
           readMessages: false,
           readStatus: false,
+          syncFullHistory: false,
+          sync_full_history: false,
         }),
       });
       clearTimeout(timeout);
