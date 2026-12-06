@@ -718,9 +718,9 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                   >
                     <Download className="w-3.5 h-3.5" /> PDF
                   </a>
-                  {inv.paidAt ? (
+                  {inv.whatsappStatus === 'PAID' ? (
                     <span className="h-8 px-3 rounded-xl bg-emerald-100 text-emerald-800 font-black text-[11px] inline-flex items-center gap-1">
-                      Paid ✓ ({new Date(inv.paidAt).toLocaleDateString('en-IN')})
+                      Paid ✓ ({new Date(inv.updatedAt || inv.whatsappSentAt || inv.invoiceDate).toLocaleDateString('en-IN')})
                     </span>
                   ) : (
                     <>
@@ -749,7 +749,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                 </div>
               </div>
 
-              {inv.whatsappStatus === 'SENT' && (
+              {(inv.whatsappStatus === 'SENT' || (inv.whatsappStatus === 'PAID' && inv.whatsappSentAt)) && (
                 <div className="text-[11px] font-bold text-emerald-700">
                   {t('gst.sentViaWhatsapp')} ({inv.whatsappSentAt ? new Date(inv.whatsappSentAt).toLocaleString('en-IN') : ''}) • ID: {inv.whatsappMessageId}
                 </div>

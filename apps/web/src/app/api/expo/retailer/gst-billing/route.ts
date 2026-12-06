@@ -366,7 +366,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'Invoice not found for this shop.' }, { status: 404 });
       }
 
-      if (invoice.paidAt) {
+      if (invoice.whatsappStatus === 'PAID') {
         return NextResponse.json(
           { success: false, error: 'This bill is already marked as Paid.' },
           { status: 409 }
@@ -456,14 +456,14 @@ export async function POST(req: Request) {
       const invoiceId = String(body.invoiceId || '').trim();
       const invoice = await prisma.gstInvoice.findFirst({
         where: { id: invoiceId, listingId },
-        select: { id: true, paidAt: true },
+        select: { id: true, whatsappStatus: true },
       });
       if (!invoice) {
         return NextResponse.json({ success: false, error: 'Invoice not found for this shop.' }, { status: 404 });
       }
       const updated = await prisma.gstInvoice.update({
         where: { id: invoice.id },
-        data: { paidAt: invoice.paidAt || new Date() },
+        data: { whatsappStatus: 'PAID' },
         include: { items: { orderBy: { sortOrder: 'asc' } } },
       });
       return NextResponse.json({ success: true, invoice: updated });
