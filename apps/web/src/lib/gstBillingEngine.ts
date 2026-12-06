@@ -602,6 +602,26 @@ export function buildGstr3bSummary(
   };
 }
 
+export function isValidUpiId(upiId: string | null | undefined): boolean {
+  const s = String(upiId || '').trim();
+  if (!s || /\s/.test(s)) return false;
+  return /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(s);
+}
+
+export function buildUpiPayLink(invoice: {
+  sellerUpiId?: string | null;
+  sellerName: string;
+  grandTotal: number;
+  invoiceNumber: string;
+}): string | null {
+  if (!isValidUpiId(invoice.sellerUpiId)) return null;
+  const pa = String(invoice.sellerUpiId).trim();
+  const pn = String(invoice.sellerName || '').trim() || 'Shop';
+  const am = Number(invoice.grandTotal || 0).toFixed(2);
+  const tn = `Bill ${String(invoice.invoiceNumber || '').trim()}`;
+  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&am=${am}&cu=INR&tn=${encodeURIComponent(tn)}`;
+}
+
 export async function generateGstInvoicePdfBase64(invoice: {
   invoiceNumber: string;
   invoiceDate: Date | string;
@@ -658,7 +678,8 @@ export async function generateGstInvoicePdfBase64(invoice: {
     (invoice.isInterstate ? 1 : 2) +
     (invoice.roundOff !== 0 ? 1 : 0);
   const itemsHeight = Math.max(1, invoice.items.length) * 14.5;
-  const upiHeight = invoice.sellerUpiId ? 32 : 0;
+  const upiUrl = buildUpiPayLink(invoice);
+  const upiHeight = upiUrl ? 37 : 0;
   const termsHeight = invoice.terms ? 10 : 0;
   const footerHeight = 46;
   const pageH = Math.max(165, 62 + itemsHeight + rowsCount * 5 + 24 + upiHeight + termsHeight + footerHeight);
@@ -785,22 +806,31 @@ export async function generateGstInvoicePdfBase64(invoice: {
   doc.text(wordLines, M + 1, y + 4);
   y += 4 + wordLines.length * 3.8 + 2;
 
-  // Scannable UPI QR block
-  if (invoice.sellerUpiId) {
+  // Scannable UPI QR + clickable Pay Now button
+  if (upiUrl && invoice.sellerUpiId) {
     try {
-      const upiUrl = `upi://pay?pa=${encodeURIComponent(invoice.sellerUpiId)}&pn=${encodeURIComponent(invoice.sellerName)}&am=${invoice.grandTotal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(invoice.invoiceNumber)}`;
       const qrDataUrl = await QRCode.toDataURL(upiUrl, { width: 180, margin: 1 });
       doc.setDrawColor(203, 213, 225);
-      doc.roundedRect(M, y, innerW, 28, 2, 2);
-      doc.addImage(qrDataUrl, 'PNG', M + 2.5, y + 1.5, 25, 25);
+      doc.roundedRect(M, y, innerW, 33, 2, 2);
+      doc.addImage(qrDataUrl, 'PNG', M + 2.5, y + 4, 25, 25);
       doc.setFontSize(8.5);
       doc.setFont('helvetica', 'bold');
-      doc.text('Scan to Pay via UPI', M + 30, y + 8);
-      doc.setFontSize(7.6);
+      doc.setTextColor(15, 23, 42);
+      doc.text('Scan to Pay via UPI', M + 30, y + 7.5);
+      doc.setFontSize(7.4);
       doc.setFont('helvetica', 'normal');
-      doc.text(`UPI ID: ${invoice.sellerUpiId}`, M + 30, y + 14);
-      doc.text(`Amount: INR ${invoice.grandTotal.toFixed(2)}`, M + 30, y + 19.5);
-      y += 31;
+      doc.text(`UPI ID: ${String(invoice.sellerUpiId).trim()}`, M + 30, y + 13);
+      doc.text(`Amount: INR ${invoice.grandTotal.toFixed(2)}`, M + 30, y + 18);
+
+      // Clickable Pay Now button (UPI intent deep link)
+      doc.setFillColor(13, 148, 136);
+      doc.roundedRect(M + 30, y + 21.5, 42, 7.5, 1.5, 1.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(255, 255, 255);
+      doc.textWithLink('Pay Now (UPI App)', M + 33, y + 26.5, { url: upiUrl });
+      doc.setTextColor(15, 23, 42);
+      y += 36;
     } catch {
       // Skip QR if malformed UPI ID
     }

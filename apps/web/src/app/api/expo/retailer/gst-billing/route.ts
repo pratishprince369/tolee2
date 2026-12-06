@@ -8,6 +8,7 @@ import {
   buildGstr1Json,
   buildGstr3bSummary,
   buildNextInvoiceNumber,
+  buildUpiPayLink,
   calculateGstInvoice,
   cleanGstin,
   generateGstInvoicePdfBase64,
@@ -365,6 +366,13 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'Invoice not found for this shop.' }, { status: 404 });
       }
 
+      if (invoice.paidAt) {
+        return NextResponse.json(
+          { success: false, error: 'This bill is already marked as Paid.' },
+          { status: 409 }
+        );
+      }
+
       const alreadySent = invoice.whatsappStatus === 'SENT' || Boolean(invoice.whatsappMessageId);
       if (alreadySent && !body.confirmResend) {
         return NextResponse.json(
@@ -387,13 +395,10 @@ export async function POST(req: Request) {
       }
 
       const safeFileName = `${invoice.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
-      const upiNote = invoice.sellerUpiId ? `\nUPI Payment ID: ${invoice.sellerUpiId}` : '';
-      const caption = translate(lang, 'gst.whatsappCaption', {
-        shopName: invoice.sellerName,
-        invoiceNumber: invoice.invoiceNumber,
-        amount: invoice.grandTotal.toFixed(2),
-        upiNote,
-      });
+      const payLink = buildUpiPayLink(invoice);
+      const caption = payLink
+        ? `Your bill from ${invoice.sellerName} — ₹${invoice.grandTotal.toFixed(2)} (${invoice.invoiceNumber}).\nPay Now: ${payLink}\nUPI ID: ${String(invoice.sellerUpiId).trim()} (or scan the QR in the PDF)`
+        : `Your bill from ${invoice.sellerName} — ₹${invoice.grandTotal.toFixed(2)} (${invoice.invoiceNumber}).\nYour GST bill PDF is attached.`;
       const baseSite = (process.env.NEXT_PUBLIC_APP_URL || 'https://www.tolee.in').replace(/\/+$/, '');
       const signedPdfUrl = `${baseSite}/api/expo/gst-invoices/${invoice.id}/pdf?token=${invoice.pdfToken}`;
 
@@ -445,6 +450,23 @@ export async function POST(req: Request) {
       });
 
       return NextResponse.json({ success: true, invoice: updated, messageId: sendRes.messageId });
+    }
+
+    if (action === 'MARK_INVOICE_PAID') {
+      const invoiceId = String(body.invoiceId || '').trim();
+      const invoice = await prisma.gstInvoice.findFirst({
+        where: { id: invoiceId, listingId },
+        select: { id: true, paidAt: true },
+      });
+      if (!invoice) {
+        return NextResponse.json({ success: false, error: 'Invoice not found for this shop.' }, { status: 404 });
+      }
+      const updated = await prisma.gstInvoice.update({
+        where: { id: invoice.id },
+        data: { paidAt: invoice.paidAt || new Date() },
+        include: { items: { orderBy: { sortOrder: 'asc' } } },
+      });
+      return NextResponse.json({ success: true, invoice: updated });
     }
 
     return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });

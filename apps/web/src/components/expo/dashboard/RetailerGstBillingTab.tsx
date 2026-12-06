@@ -16,7 +16,7 @@ import {
   Search,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { INDIAN_STATES, calculateGstInvoice, gstinChecksumOk } from '@/lib/gstBillingEngine';
+import { INDIAN_STATES, calculateGstInvoice, gstinChecksumOk, isValidUpiId } from '@/lib/gstBillingEngine';
 import { useLanguage } from '@/components/LanguageProvider';
 
 interface Props {
@@ -305,6 +305,32 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
     }
   };
 
+  const handleMarkPaid = async (invoiceId: string) => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setSendingBillId(invoiceId);
+    try {
+      const res = await fetch('/api/expo/retailer/gst-billing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'MARK_INVOICE_PAID',
+          listingId: listing.id,
+          invoiceId,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setErrorMsg(data?.error || 'Could not mark invoice as Paid.');
+        return;
+      }
+      setStatusMsg(`Marked ${data.invoice?.invoiceNumber || 'bill'} as Paid ✓`);
+      await loadBillingData(true);
+    } finally {
+      setSendingBillId(null);
+    }
+  };
+
   const handleDownloadGstr1 = () => {
     if (!gstr1) {
       setSettingsOpen(true);
@@ -368,6 +394,30 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
             </span>
             <Button type="button" onClick={() => setSettingsOpen(true)} className="h-7 px-3 rounded-lg bg-amber-600 text-white font-black text-[11px]">
               Add GSTIN
+            </Button>
+          </div>
+        )}
+
+        {!loading && shop && !shop.upiId?.trim() && (
+          <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              Add your UPI ID in your business profile to enable Pay Now on bills.
+            </span>
+            <Button type="button" onClick={() => setSettingsOpen(true)} className="h-7 px-3 rounded-lg bg-amber-600 text-white font-black text-[11px]">
+              Add UPI ID
+            </Button>
+          </div>
+        )}
+
+        {!loading && shop?.upiId?.trim() && !isValidUpiId(shop.upiId) && (
+          <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              Saved UPI ID ({shop.upiId}) is not a valid UPI ID (example: shop@okicici). Pay Now will be omitted until fixed.
+            </span>
+            <Button type="button" onClick={() => setSettingsOpen(true)} className="h-7 px-3 rounded-lg bg-amber-600 text-white font-black text-[11px]">
+              Fix UPI ID
             </Button>
           </div>
         )}
@@ -668,15 +718,34 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                   >
                     <Download className="w-3.5 h-3.5" /> PDF
                   </a>
-                  <Button
-                    type="button"
-                    disabled={!whatsapp.connected || sendingBillId === inv.id}
-                    onClick={() => handleSendWhatsAppBill(inv.id, false)}
-                    className="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] gap-1"
-                  >
-                    <Send className="w-3 h-3" />
-                    {sendingBillId === inv.id ? t('gst.sendingPdf') : inv.whatsappStatus === 'SENT' ? t('gst.resendOnWhatsapp') : t('gst.sendBillWhatsapp')}
-                  </Button>
+                  {inv.paidAt ? (
+                    <span className="h-8 px-3 rounded-xl bg-emerald-100 text-emerald-800 font-black text-[11px] inline-flex items-center gap-1">
+                      Paid ✓ ({new Date(inv.paidAt).toLocaleDateString('en-IN')})
+                    </span>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        disabled={!whatsapp.connected || sendingBillId === inv.id}
+                        onClick={() => handleSendWhatsAppBill(inv.id, false)}
+                        className="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] gap-1"
+                      >
+                        <Send className="w-3 h-3" />
+                        {sendingBillId === inv.id ? t('gst.sendingPdf') : inv.whatsappStatus === 'SENT' ? t('gst.resendOnWhatsapp') : t('gst.sendBillWhatsapp')}
+                      </Button>
+                      {inv.whatsappStatus === 'SENT' && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={sendingBillId === inv.id}
+                          onClick={() => handleMarkPaid(inv.id)}
+                          className="h-8 px-3 rounded-xl border-teal-300 text-teal-800 hover:bg-teal-50 font-black text-[11px]"
+                        >
+                          Mark as Paid
+                        </Button>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
 

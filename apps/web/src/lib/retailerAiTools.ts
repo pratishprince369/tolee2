@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { getWhatsAppStatus, sendWhatsAppMessage } from '@/lib/whatsappConnection';
 import {
   buildNextInvoiceNumber,
+  buildUpiPayLink,
   calculateGstInvoice,
   generateGstInvoicePdfBase64,
   gstinChecksumOk,
@@ -704,7 +705,10 @@ export async function executeRetailerAiTool(
 
     const safeFileName = `${created.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
     const signedPdfUrl = `${getBaseSiteUrl()}/api/expo/gst-invoices/${created.id}/pdf?token=${created.pdfToken}`;
-    const caption = `🧾 *${created.sellerName}*\nBill No: *${created.invoiceNumber}*\nAmount: *₹${created.grandTotal.toFixed(2)}*\nYour GST bill PDF is attached.`;
+    const payLink = buildUpiPayLink(created);
+    const caption = payLink
+      ? `Your bill from ${created.sellerName} — ₹${created.grandTotal.toFixed(2)} (${created.invoiceNumber}).\nPay Now: ${payLink}\nUPI ID: ${String(created.sellerUpiId).trim()} (or scan the QR in the PDF)`
+      : `Your bill from ${created.sellerName} — ₹${created.grandTotal.toFixed(2)} (${created.invoiceNumber}).\nYour GST bill PDF is attached.`;
     let sendRes = await sendWhatsAppMessage({
       owner: { kind: 'retailer', listingId },
       toPhone: `91${d10}`,
