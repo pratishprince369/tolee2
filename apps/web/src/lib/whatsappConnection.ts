@@ -56,12 +56,17 @@ function getEvolutionConfig() {
   const baseUrl = (process.env.EVOLUTION_GO_URL || process.env.EVOLUTION_API_URL || '')
     .trim()
     .replace(/\/+$/, '');
+  const keySource = process.env.EVOLUTION_GO_API_KEY
+    ? 'EVOLUTION_GO_API_KEY'
+    : process.env.EVOLUTION_API_KEY
+      ? 'EVOLUTION_API_KEY'
+      : 'FALLBACK';
   const apiKey = (
     process.env.EVOLUTION_GO_API_KEY ||
     process.env.EVOLUTION_API_KEY ||
     'tolee_evolution_secret_key'
   ).trim();
-  return { baseUrl, apiKey };
+  return { baseUrl, apiKey, keySource, keyLen: apiKey.length };
 }
 
 export function isWhatsAppGatewayConfigured(): boolean {
@@ -106,7 +111,8 @@ function formatStepError(step: string, status: number | null, rawBody: string, e
   }
   const msg = rawBody.trim() || err?.message || 'Unknown error';
   if (status === 401 || /not authorized|unauthorized/i.test(msg)) {
-    return `[${step}] HTTP ${status || 401}: not authorized — verify Vercel EVOLUTION_GO_API_KEY matches Render GLOBAL_API_KEY.`;
+    const cfg = getEvolutionConfig();
+    return `[${step}] HTTP ${status || 401}: not authorized (url=${cfg.baseUrl}, header=apikey, source=${cfg.keySource}, len=${cfg.keyLen}) — verify Render active auth key matches.`;
   }
   return status ? `[${step}] HTTP ${status}: ${msg.slice(0, 180)}` : `[${step}] ${msg.slice(0, 180)}`;
 }
