@@ -365,7 +365,8 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'Invoice not found for this shop.' }, { status: 404 });
       }
 
-      if (invoice.whatsappStatus === 'SENT' && !body.confirmResend) {
+      const alreadySent = invoice.whatsappStatus === 'SENT' || Boolean(invoice.whatsappMessageId);
+      if (alreadySent && !body.confirmResend) {
         return NextResponse.json(
           { success: false, needsConfirm: true, error: translate(lang, 'gst.duplicateBillConfirm') },
           { status: 409 }
@@ -422,11 +423,13 @@ export async function POST(req: Request) {
       }
 
       if (!sendRes.success || !sendRes.messageId) {
-        const errText = sendRes.error || 'Evolution API PDF send error (document not delivered).';
-        await prisma.gstInvoice.update({
-          where: { id: invoice.id },
-          data: { whatsappStatus: 'FAILED', whatsappError: errText },
-        });
+        const errText = sendRes.error || 'Evolution Go PDF send error (document not delivered).';
+        if (!invoice.whatsappMessageId) {
+          await prisma.gstInvoice.update({
+            where: { id: invoice.id },
+            data: { whatsappStatus: 'FAILED', whatsappError: errText },
+          });
+        }
         return NextResponse.json({ success: false, error: errText }, { status: 502 });
       }
 

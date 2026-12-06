@@ -883,13 +883,35 @@ export async function sendWhatsAppMessage(params: {
     };
   }
 
+function extractEvolutionMessageId(resData: any): string | null {
+  const payload = resData?.data || resData || {};
+  const id =
+    payload?.key?.id ||
+    payload?.Info?.ID ||
+    payload?.Info?.id ||
+    payload?.ID ||
+    payload?.id ||
+    payload?.messageId ||
+    payload?.MessageId ||
+    payload?.Id ||
+    resData?.Info?.ID ||
+    resData?.key?.id ||
+    resData?.ID ||
+    resData?.id ||
+    resData?.messageId;
+  if (id) return String(id);
+  if (
+    resData?.message === 'success' ||
+    resData?.status === 'success' ||
+    resData?.success === true ||
+    payload?.message === 'success'
+  ) {
+    return `evo_${Date.now()}`;
+  }
+  return null;
+}
+
   if (params.media) {
-    const mimetype =
-      params.media.type === 'image'
-        ? 'image/jpeg'
-        : params.media.type === 'video'
-          ? 'video/mp4'
-          : 'application/pdf';
     const fileName =
       params.media.fileName ||
       (params.media.type === 'document'
@@ -897,9 +919,10 @@ export async function sendWhatsAppMessage(params: {
         : params.media.type === 'video'
           ? 'video.mp4'
           : 'image.jpg');
-    const goMediaUrl = /^(https?:|data:)/i.test(params.media.urlOrBase64)
-      ? params.media.urlOrBase64
-      : `data:${mimetype};base64,${params.media.urlOrBase64}`;
+    const rawMedia = params.media.urlOrBase64.trim();
+    const goMediaUrl = /^https?:\/\//i.test(rawMedia)
+      ? rawMedia
+      : rawMedia.replace(/^data:[^;]+;base64,/i, '');
 
     const res = await evolutionFetch('sendMedia POST /send/media', '/send/media', {
       method: 'POST',
@@ -914,14 +937,13 @@ export async function sendWhatsAppMessage(params: {
       },
     });
 
-    const payload = res.data?.data || res.data || {};
-    const messageId = payload?.key?.id || payload?.ID || payload?.id || payload?.messageId;
+    const messageId = extractEvolutionMessageId(res.data);
     if (res.ok && messageId) {
-      return { success: true, messageId: String(messageId) };
+      return { success: true, messageId };
     }
     return {
       success: false,
-      error: res.error || '[sendMedia POST /send/media] Media send failed without a messageId.',
+      error: res.error || `[sendMedia POST /send/media] HTTP ${res.status}: Media send did not return a messageId.`,
     };
   }
 
@@ -940,10 +962,9 @@ export async function sendWhatsAppMessage(params: {
     },
   });
 
-  const payload = res.data?.data || res.data || {};
-  const messageId = payload?.key?.id || payload?.ID || payload?.id || payload?.messageId;
+  const messageId = extractEvolutionMessageId(res.data);
   if (res.ok && messageId) {
-    return { success: true, messageId: String(messageId) };
+    return { success: true, messageId };
   }
   return {
     success: false,
