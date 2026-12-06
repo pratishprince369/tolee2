@@ -6,28 +6,38 @@
 
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
-import fs from 'fs';
-import path from 'path';
 
 const TOLEE_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=in.tolee.app';
 let cachedToleeLogoDataUrl: string | null | undefined;
 
 function getToleeLogoDataUrl(): string | null {
   if (cachedToleeLogoDataUrl !== undefined) return cachedToleeLogoDataUrl;
-  const candidates = [
-    path.join(process.cwd(), 'public', 'icons', 'icon-192.png'),
-    path.join(process.cwd(), 'apps', 'web', 'public', 'icons', 'icon-192.png'),
-  ];
-  for (const p of candidates) {
-    try {
-      if (fs.existsSync(p)) {
-        const b64 = fs.readFileSync(p).toString('base64');
-        cachedToleeLogoDataUrl = `data:image/png;base64,${b64}`;
-        return cachedToleeLogoDataUrl;
+  if (typeof window !== 'undefined') {
+    cachedToleeLogoDataUrl = null;
+    return null;
+  }
+  try {
+    // Dynamic runtime require keeps Node builtins out of client webpack bundles
+    const nodeRequire = eval('require') as NodeRequire;
+    const fs = nodeRequire('fs') as typeof import('fs');
+    const path = nodeRequire('path') as typeof import('path');
+    const candidates = [
+      path.join(process.cwd(), 'public', 'icons', 'icon-192.png'),
+      path.join(process.cwd(), 'apps', 'web', 'public', 'icons', 'icon-192.png'),
+    ];
+    for (const p of candidates) {
+      try {
+        if (fs.existsSync(p)) {
+          const b64 = fs.readFileSync(p).toString('base64');
+          cachedToleeLogoDataUrl = `data:image/png;base64,${b64}`;
+          return cachedToleeLogoDataUrl;
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
+  } catch {
+    // ignore
   }
   cachedToleeLogoDataUrl = null;
   return null;
