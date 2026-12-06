@@ -1,7 +1,7 @@
 import { prismaAI } from '@/lib/prisma-ai';
 import { getOrCreateWhatsAppSession, sendDirectWhatsAppMessage, logoutWhatsAppSession, generateInstantQR } from '@/lib/baileysSession';
 import { WhatomateCampaignEngine } from './whatomateService';
-import { EvolutionEngine } from './evolutionApiService';
+import { requestWhatsAppQr } from './whatsappConnection';
 
 // OpenWA Environment Configurations
 const OPENWA_API_URL = process.env.OPENWA_API_URL || 'https://openwa-h8st.onrender.com';
@@ -66,9 +66,9 @@ export const WhatsAppSessionService = {
     // Initialize Evolution API / Baileys socket in background to capture live QR code
     let qrDataUrl: string | null = null;
     try {
-      const evoRes = await EvolutionEngine.connectInstance(`tolee_${userId}`);
-      if (evoRes && evoRes.qrCodeDataUrl) {
-        qrDataUrl = evoRes.qrCodeDataUrl;
+      const evoRes = await requestWhatsAppQr({ kind: 'user', userId });
+      if (evoRes.success && evoRes.qrDataUrl) {
+        qrDataUrl = evoRes.qrDataUrl;
       }
     } catch {}
 

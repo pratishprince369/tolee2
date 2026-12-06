@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { EvolutionEngine } from '@/lib/evolutionApiService';
+import { getWhatsAppStatus } from '@/lib/whatsappConnection';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,12 +46,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'At least one valid phone number is required.' }, { status: 400 });
     }
 
-    const instanceName = `tolee_user_${userId}`;
-    const instanceToken = `tolee_token_${instanceName}`;
-    const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
-    if (!live || live.state !== 'open' || !live.phoneNumber) {
+    const live = await getWhatsAppStatus({ kind: 'user', userId }, { syncDb: true });
+    if (!live.connected || !live.phoneNumber) {
       return NextResponse.json(
-        { success: false, error: 'WhatsApp is not connected. Please scan the QR code first.' },
+        { success: false, error: live.error || 'WhatsApp is not connected. Please scan the QR code first.' },
         { status: 400 }
       );
     }

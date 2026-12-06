@@ -38,6 +38,8 @@ export function RetailerCustomersAndShootsTab({
     selectedIds: [] as string[],
   });
   const [evoQr, setEvoQr] = useState<string | null>(null);
+  const [qrPolling, setQrPolling] = useState(false);
+  const [refreshingWa, setRefreshingWa] = useState(false);
   const [waBusy, setWaBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [waError, setWaError] = useState<string | null>(null);
@@ -348,8 +350,42 @@ export function RetailerCustomersAndShootsTab({
   const connectedLabel = [waConfig?.profileName, waConfig?.displayPhone].filter(Boolean).join(' • ') || 'Linked WhatsApp';
   const connectedAtLabel = waConfig?.updatedAt ? new Date(waConfig.updatedAt).toLocaleString() : null;
 
+  const refreshWhatsappStatus = async () => {
+    setRefreshingWa(true);
+    setWaError(null);
+    try {
+      const res = await fetch(`/api/expo/retailer/whatsapp?listingId=${listing.id}`, {
+        signal: AbortSignal.timeout(18000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setWaError(data?.error || `Status check failed (HTTP ${res.status}).`);
+      } else {
+        setWaConfig(data.config);
+        if (data.config?.connectionStatus === 'CONNECTED') {
+          setEvoQr(null);
+          setQrPolling(false);
+          setStatusMsg(`Connected as ${data.config.displayPhone || 'Linked WhatsApp'}.`);
+        } else {
+          setStatusMsg('WhatsApp is currently disconnected.');
+        }
+        setWaShoots(data.shoots || []);
+        setWaCustomers(data.optedInCustomers || []);
+        setWaUsage({ used: data.usedThisMonth || 0, limit: data.monthlyLimit || 0 });
+      }
+    } catch (err: any) {
+      setWaError(
+        err?.name === 'AbortError' || err?.name === 'TimeoutError'
+          ? 'Status refresh timed out while waking WhatsApp server. Please retry.'
+          : err?.message || 'Network error while refreshing status.'
+      );
+    } finally {
+      setRefreshingWa(false);
+    }
+  };
+
   const checkEvolutionQr = async () => {
-    setWaBusy(true);
+    setRefreshingWa(true);
     setStatusMsg(null);
     setWaError(null);
     try {
@@ -357,15 +393,16 @@ export function RetailerCustomersAndShootsTab({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'CHECK_EVOLUTION_QR', listingId: listing.id }),
+        signal: AbortSignal.timeout(22000),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success) {
-        setWaError(
-          data?.error || `QR generation failed (HTTP ${res.status}). Please wake Render and retry.`
-        );
+        setQrPolling(false);
+        setWaError(data?.error || `QR generation failed (HTTP ${res.status}). Please retry.`);
       } else {
         if (data.status === 'CONNECTED') {
           setEvoQr(null);
+          setQrPolling(false);
           const who = [data.profileName, data.phoneNumber].filter(Boolean).join(' • ');
           setStatusMsg(
             isWaConnected
@@ -374,21 +411,31 @@ export function RetailerCustomersAndShootsTab({
           );
         } else if (data.qrBase64) {
           setEvoQr(data.qrBase64);
+          setQrPolling(true);
           setStatusMsg('QR Code ready — scan with WhatsApp → Linked Devices → Link a Device.');
+        } else if (data.status === 'CONNECTING') {
+          setQrPolling(true);
+          setStatusMsg('Initializing WhatsApp QR code — waiting for gateway...');
         } else {
-          setWaError('QR image was not returned by the server. Please try again.');
+          setQrPolling(false);
+          setWaError(data?.error || 'QR image was not returned by the server. Please try again.');
         }
         loadWhatsapp();
       }
     } catch (err: any) {
-      setWaError(err?.message || 'Network error while generating WhatsApp QR code.');
+      setQrPolling(false);
+      setWaError(
+        err?.name === 'AbortError' || err?.name === 'TimeoutError'
+          ? 'WhatsApp gateway is waking up on Render. Please click Generate WhatsApp QR Code again in a few seconds.'
+          : err?.message || 'Network error while generating WhatsApp QR code.'
+      );
     } finally {
-      setWaBusy(false);
+      setRefreshingWa(false);
     }
   };
 
   const disconnectWhatsappQr = async () => {
-    setWaBusy(true);
+    setRefreshingWa(true);
     setStatusMsg(null);
     setWaError(null);
     try {
@@ -402,18 +449,19 @@ export function RetailerCustomersAndShootsTab({
         setWaError(data?.error || 'Failed to disconnect WhatsApp.');
       } else {
         setEvoQr(null);
+        setQrPolling(false);
         setStatusMsg('WhatsApp unlinked. You can generate a new QR code to link another number.');
         loadWhatsapp();
       }
     } catch (err: any) {
       setWaError(err?.message || 'Network error while disconnecting WhatsApp.');
     } finally {
-      setWaBusy(false);
+      setRefreshingWa(false);
     }
   };
 
   useEffect(() => {
-    if (section !== 'whatsapp-shoot' || !evoQr || waConfig?.connectionStatus === 'CONNECTED') return;
+    if (section !== 'whatsapp-shoot' || (!evoQr && !qrPolling) || waConfig?.connectionStatus === 'CONNECTED') return;
     const timer = setInterval(async () => {
       try {
         const res = await fetch('/api/expo/retailer/whatsapp', {
@@ -422,9 +470,16 @@ export function RetailerCustomersAndShootsTab({
           body: JSON.stringify({ action: 'CHECK_QR_STATUS', listingId: listing.id }),
         });
         const data = await res.json().catch(() => null);
-        if (!data?.success) return;
+        if (!data?.success) {
+          if (data?.error) {
+            setWaError(data.error);
+            setQrPolling(false);
+          }
+          return;
+        }
         if (data.status === 'CONNECTED') {
           setEvoQr(null);
+          setQrPolling(false);
           const who = [data.profileName, data.phoneNumber].filter(Boolean).join(' • ');
           setStatusMsg(
             `Your WhatsApp is Connected! You can now send shoots from ${data.phoneNumber || who || 'your linked number'}.`
@@ -432,14 +487,16 @@ export function RetailerCustomersAndShootsTab({
           loadWhatsapp();
         } else if (data.status === 'EXPIRED') {
           setEvoQr(null);
-          setWaError('QR code expired (or max QR refreshes reached). Click Generate WhatsApp QR Code for a fresh QR.');
+          setQrPolling(false);
+          setWaError('QR code expired. Click Generate WhatsApp QR Code for a fresh QR.');
         } else if (data.qrBase64) {
           setEvoQr(data.qrBase64);
+          setStatusMsg('QR Code ready — scan with WhatsApp → Linked Devices → Link a Device.');
         }
       } catch {}
-    }, 3000);
+    }, 2500);
     return () => clearInterval(timer);
-  }, [section, evoQr, waConfig?.connectionStatus]);
+  }, [section, evoQr, qrPolling, waConfig?.connectionStatus]);
 
   const fetchAiSamples = async () => {
     if (!waCampaignForm.message.trim()) return;
@@ -712,10 +769,10 @@ export function RetailerCustomersAndShootsTab({
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" onClick={checkEvolutionQr} disabled={waBusy} className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold">
-                  {waBusy ? 'Refreshing...' : 'Refresh Status'}
+                <Button type="button" onClick={refreshWhatsappStatus} disabled={refreshingWa} className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold">
+                  {refreshingWa ? 'Refreshing...' : 'Refresh Status'}
                 </Button>
-                <Button type="button" variant="outline" onClick={disconnectWhatsappQr} disabled={waBusy} className="border-rose-300 text-rose-700 hover:bg-rose-50 rounded-xl text-xs font-bold">
+                <Button type="button" variant="outline" onClick={disconnectWhatsappQr} disabled={refreshingWa} className="border-rose-300 text-rose-700 hover:bg-rose-50 rounded-xl text-xs font-bold">
                   Disconnect / Unlink
                 </Button>
               </div>
@@ -730,8 +787,11 @@ export function RetailerCustomersAndShootsTab({
                   Open WhatsApp on your phone → <strong>Linked Devices</strong> → <strong>Link a Device</strong> → scan the QR code to send bulk WhatsApp shoots directly from your shop number to all existing customers &amp; enquiry leads.
                 </p>
                 <div className="pt-1 flex flex-wrap items-center gap-2">
-                  <Button type="button" onClick={checkEvolutionQr} disabled={waBusy} className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold">
-                    {waBusy ? 'Generating QR...' : 'Generate WhatsApp QR Code'}
+                  <Button type="button" onClick={checkEvolutionQr} disabled={refreshingWa} className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold">
+                    {refreshingWa ? 'Generating QR...' : qrPolling && !evoQr ? 'Waiting for QR...' : 'Generate WhatsApp QR Code'}
+                  </Button>
+                  <Button type="button" variant="outline" onClick={refreshWhatsappStatus} disabled={refreshingWa} className="rounded-xl text-xs font-bold">
+                    {refreshingWa ? 'Refreshing...' : 'Refresh Status'}
                   </Button>
                   <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800">
                     Not Paired (Direct Shoot Still Works)

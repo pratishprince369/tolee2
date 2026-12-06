@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { EvolutionEngine, isExternalEvolutionConfigured } from '@/lib/evolutionApiService';
-import { resolveRetailerEvolutionInstance } from '@/lib/retailerWhatsappInstance';
+import { isWhatsAppGatewayConfigured, wakeAndVerifySession } from '@/lib/whatsappConnection';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET(req: Request) {
   try {
@@ -13,7 +13,7 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    if (!isExternalEvolutionConfigured()) {
+    if (!isWhatsAppGatewayConfigured()) {
       return NextResponse.json({ success: true, skipped: 'EVOLUTION_GO_URL not set' });
     }
 
@@ -30,41 +30,28 @@ export async function GET(req: Request) {
       }),
     ]);
 
-    let healedRetail = 0;
     let aliveRetail = 0;
     let deadRetail = 0;
 
     for (const rc of retailerConfigs) {
-      const { instanceName, instanceToken } = await resolveRetailerEvolutionInstance(rc.listingId);
-      const st = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
-      if (st?.state === 'open') {
-        if (st.reconnected) healedRetail++;
-        else aliveRetail++;
-      } else {
-        deadRetail++;
-      }
+      const st = await wakeAndVerifySession({ kind: 'retailer', listingId: rc.listingId }).catch(() => null);
+      if (st?.connected) aliveRetail++;
+      else deadRetail++;
     }
 
-    let healedUsers = 0;
     let aliveUsers = 0;
     let deadUsers = 0;
 
     for (const us of userSessions) {
-      const instanceName = `tolee_user_${us.userId}`;
-      const instanceToken = `tolee_token_${instanceName}`;
-      const st = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
-      if (st?.state === 'open') {
-        if (st.reconnected) healedUsers++;
-        else aliveUsers++;
-      } else {
-        deadUsers++;
-      }
+      const st = await wakeAndVerifySession({ kind: 'user', userId: us.userId }).catch(() => null);
+      if (st?.connected) aliveUsers++;
+      else deadUsers++;
     }
 
     return NextResponse.json({
       success: true,
-      retail: { alive: aliveRetail, healed: healedRetail, dead: deadRetail },
-      users: { alive: aliveUsers, healed: healedUsers, dead: deadUsers },
+      retail: { alive: aliveRetail, dead: deadRetail },
+      users: { alive: aliveUsers, dead: deadUsers },
     });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err?.message || 'Keepalive failed' }, { status: 500 });

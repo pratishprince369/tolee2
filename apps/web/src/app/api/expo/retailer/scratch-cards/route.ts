@@ -6,8 +6,7 @@ import { createSystemNotification } from '@/lib/notification-service';
 import { getExpoRetailerActor } from '@/lib/expoListingAuth';
 import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
 import { normalizeIndianMobileInput } from '@/lib/standeeLeadValidation';
-import { EvolutionEngine } from '@/lib/evolutionApiService';
-import { getRetailerWhatsAppLiveStatus } from '@/lib/retailerWhatsappInstance';
+import { getWhatsAppStatus, sendWhatsAppMessage } from '@/lib/whatsappConnection';
 import { translate } from '@/lib/i18n';
 import { getUserPreferredLanguage } from '@/lib/i18n/server';
 
@@ -59,7 +58,7 @@ export async function GET(req: Request) {
       }),
       resolved.listing.isDemo
         ? Promise.resolve({ connected: false, phoneNumber: null })
-        : getRetailerWhatsAppLiveStatus(resolved.listing.id).catch(() => ({ connected: false, phoneNumber: null })),
+        : getWhatsAppStatus({ kind: 'retailer', listingId: resolved.listing.id }).catch(() => ({ connected: false, phoneNumber: null })),
     ]);
 
     const summary = {
@@ -333,14 +332,13 @@ export async function POST(req: Request) {
         );
       }
 
-      // Check shop's OWN Evolution Go instance (tolee_retailer_<listingId>)
-      const wa = await getRetailerWhatsAppLiveStatus(resolved.listing.id);
+      const wa = await getWhatsAppStatus({ kind: 'retailer', listingId: resolved.listing.id });
       if (!wa.connected) {
         return NextResponse.json(
           {
             success: false,
             notConnected: true,
-            error: translate(lang, 'scratch.shopNotConnectedApi'),
+            error: wa.error || translate(lang, 'scratch.shopNotConnectedApi'),
           },
           { status: 400 }
         );
@@ -355,12 +353,11 @@ export async function POST(req: Request) {
         claimCode: card.claimCode,
       });
 
-      const sendRes = await EvolutionEngine.sendTextMessage(
-        wa.instanceName,
-        `91${phoneCheck.digits10}`,
-        messageText,
-        wa.instanceToken
-      );
+      const sendRes = await sendWhatsAppMessage({
+        owner: { kind: 'retailer', listingId: resolved.listing.id },
+        toPhone: `91${phoneCheck.digits10}`,
+        text: messageText,
+      });
 
       if (!sendRes.success || !sendRes.messageId) {
         return NextResponse.json(

@@ -1,6 +1,6 @@
 import { prismaAI } from '@/lib/prisma-ai';
 import { generateInstantQR, sendDirectWhatsAppMessage } from '@/lib/baileysSession';
-import { EvolutionEngine } from './evolutionApiService';
+import { sendWhatsAppMessage } from '@/lib/whatsappConnection';
 
 /**
  * Whatomate WhatsApp Business & Broadcast Engine
@@ -200,30 +200,25 @@ export const WhatomateCampaignEngine = {
         let errorMsg: string | null = null;
         let deliveredMsgId: string | null = null;
 
-        // 1. Send via Evolution API or Baileys Direct Socket
+        // 1. Send via unified WhatsApp connection layer or Baileys Direct Socket
         try {
-          const instanceName = `tolee_${userId}`;
-          let evoRes: any = null;
+          const evoRes = await sendWhatsAppMessage({
+            owner: { kind: 'user', userId },
+            toPhone: msg.recipient,
+            ...(shoot.mediaUrl
+              ? {
+                  media: {
+                    urlOrBase64: shoot.mediaUrl,
+                    type: (shoot.mediaType as 'image' | 'video' | 'document') || 'image',
+                    caption: msg.message,
+                  },
+                }
+              : { text: msg.message }),
+          });
 
-          if (shoot.mediaUrl) {
-            evoRes = await EvolutionEngine.sendMediaMessage(
-              instanceName,
-              msg.recipient,
-              shoot.mediaUrl,
-              shoot.mediaType || 'image',
-              msg.message
-            );
-          } else {
-            evoRes = await EvolutionEngine.sendTextMessage(
-              instanceName,
-              msg.recipient,
-              msg.message
-            );
-          }
-
-          if (evoRes && evoRes.success) {
+          if (evoRes && evoRes.success && evoRes.messageId) {
             isSuccess = true;
-            deliveredMsgId = evoRes.messageId || `evo_${Date.now()}_${msg.messageNumber}`;
+            deliveredMsgId = evoRes.messageId;
           } else {
             // Direct Baileys socket fallback
             const directRes = await sendDirectWhatsAppMessage(

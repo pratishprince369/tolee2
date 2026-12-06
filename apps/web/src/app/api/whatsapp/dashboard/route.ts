@@ -2,12 +2,20 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { EvolutionEngine, isExternalEvolutionConfigured } from '@/lib/evolutionApiService';
+import {
+  disconnectWhatsApp,
+  getWhatsAppStatus,
+  isWhatsAppGatewayConfigured,
+  pollWhatsAppQrStatus,
+  requestWhatsAppQr,
+  sendWhatsAppMessage,
+} from '@/lib/whatsappConnection';
 import { generateRewriteSamples, rewriteWhatsAppTemplate } from '@/lib/whatsappAiRewrite';
 import { translate } from '@/lib/i18n';
 import { getUserPreferredLanguage } from '@/lib/i18n/server';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function getUserInstanceCreds(userId: string) {
   const instanceName = `tolee_user_${userId}`;
@@ -189,31 +197,13 @@ export async function GET() {
     let profileName: string | null = null;
     let connectedAt: Date | null = null;
 
-    if (isExternalEvolutionConfigured()) {
-      const live = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
-      const isTrulyConnected = Boolean(live && live.state === 'open' && live.phoneNumber);
+    if (isWhatsAppGatewayConfigured()) {
+      const live = await getWhatsAppStatus({ kind: 'user', userId }, { syncDb: true }).catch(() => null);
+      const isTrulyConnected = Boolean(live && live.connected && live.phoneNumber);
       status = isTrulyConnected ? 'CONNECTED' : 'DISCONNECTED';
       phoneNumber = isTrulyConnected ? live!.phoneNumber || null : null;
       profileName = isTrulyConnected ? live!.profileName || null : null;
       connectedAt = isTrulyConnected ? dbSession?.lastConnectedAt || new Date() : null;
-
-      await prisma.whatsAppSession.upsert({
-        where: { userId },
-        create: {
-          userId,
-          openwaSessionId: instanceName,
-          phoneNumber,
-          status,
-          lastConnectedAt: connectedAt,
-          lastActivityAt: new Date(),
-        },
-        update: {
-          status,
-          phoneNumber,
-          lastConnectedAt: connectedAt,
-          lastActivityAt: new Date(),
-        },
-      });
     }
 
     const stats = shoots.reduce(
@@ -271,89 +261,30 @@ export async function POST(req: Request) {
     const { instanceName, instanceToken } = getUserInstanceCreds(userId);
 
     if (action === 'CHECK_QR' || action === 'CHECK_QR_STATUS') {
-      const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => ({
-        state: 'close' as const,
-        instanceName,
-        phoneNumber: null,
-        profileName: null,
-      }));
+      const owner = { kind: 'user' as const, userId };
+      const qrResult =
+        action === 'CHECK_QR_STATUS'
+          ? await pollWhatsAppQrStatus(owner)
+          : await requestWhatsAppQr(owner);
 
-      let isConnected = live.state === 'open' && Boolean(live.phoneNumber);
-      let qrBase64: string | null = null;
-      let qrExpired = false;
-      let evoError: string | undefined;
-
-      if (!isConnected) {
-        if (action === 'CHECK_QR_STATUS' && isExternalEvolutionConfigured()) {
-          const polled = await EvolutionEngine.fetchCurrentQr(instanceName, instanceToken);
-          if (polled.success && polled.qrCodeDataUrl) {
-            qrBase64 = polled.qrCodeDataUrl;
-          } else {
-            qrExpired = true;
-          }
-        } else {
-          const evo = await EvolutionEngine.connectInstance(instanceName);
-          if (evo.success && evo.qrCodeDataUrl) {
-            qrBase64 = evo.qrCodeDataUrl;
-          } else {
-            evoError = evo.error || 'WhatsApp QR gateway did not return a QR code.';
-          }
-        }
+      if (!qrResult.success) {
+        return NextResponse.json(
+          { success: false, error: qrResult.error || 'Unable to generate QR code.' },
+          { status: 502 }
+        );
       }
-
-      if (action === 'CHECK_QR_STATUS' && qrExpired) {
-        return NextResponse.json({ success: true, status: 'EXPIRED', qrBase64: null });
-      }
-      if (!isConnected && !qrBase64) {
-        return NextResponse.json({ success: false, error: evoError || 'Unable to generate QR code.' }, { status: 502 });
-      }
-
-      const nextStatus = isConnected ? 'CONNECTED' : 'DISCONNECTED';
-      await prisma.whatsAppSession.upsert({
-        where: { userId },
-        create: {
-          userId,
-          openwaSessionId: instanceName,
-          phoneNumber: isConnected ? live.phoneNumber || null : null,
-          status: nextStatus,
-          lastConnectedAt: isConnected ? new Date() : null,
-          lastActivityAt: new Date(),
-        },
-        update: {
-          status: nextStatus,
-          phoneNumber: isConnected ? live.phoneNumber || null : null,
-          lastConnectedAt: isConnected ? new Date() : null,
-          lastActivityAt: new Date(),
-        },
-      });
 
       return NextResponse.json({
         success: true,
-        status: nextStatus,
-        qrBase64: isConnected ? null : qrBase64,
-        phoneNumber: isConnected ? live.phoneNumber || null : null,
-        profileName: isConnected ? live.profileName || null : null,
+        status: qrResult.connected ? 'CONNECTED' : qrResult.status,
+        qrBase64: qrResult.qrDataUrl,
+        phoneNumber: qrResult.phoneNumber,
+        profileName: qrResult.profileName,
       });
     }
 
     if (action === 'DISCONNECT_QR') {
-      await EvolutionEngine.logoutInstance(instanceName, instanceToken).catch(() => {});
-      await prisma.whatsAppSession.upsert({
-        where: { userId },
-        create: {
-          userId,
-          openwaSessionId: instanceName,
-          status: 'DISCONNECTED',
-          phoneNumber: null,
-          lastConnectedAt: null,
-        },
-        update: {
-          status: 'DISCONNECTED',
-          phoneNumber: null,
-          lastConnectedAt: null,
-          lastActivityAt: new Date(),
-        },
-      });
+      await disconnectWhatsApp({ kind: 'user', userId });
       return NextResponse.json({
         success: true,
         connected: false,
@@ -389,11 +320,15 @@ export async function POST(req: Request) {
       if (phone.length < 10 || !message) {
         return NextResponse.json({ success: false, error: 'Valid phone number and message are required.' }, { status: 400 });
       }
-      const sendRes = await EvolutionEngine.sendTextMessage(instanceName, phone, message);
-      if (!sendRes.success) {
+      const sendRes = await sendWhatsAppMessage({
+        owner: { kind: 'user', userId },
+        toPhone: phone,
+        text: message,
+      });
+      if (!sendRes.success || !sendRes.messageId) {
         return NextResponse.json({ success: false, error: sendRes.error || 'Failed to send message.' }, { status: 502 });
       }
-      return NextResponse.json({ success: true, messageId: sendRes.messageId || null });
+      return NextResponse.json({ success: true, messageId: sendRes.messageId });
     }
 
     if (action === 'CREATE_BROADCAST') {
@@ -507,11 +442,11 @@ export async function POST(req: Request) {
       let recipients: Array<{ name: string; phone: string }> = [];
 
       if (broadcastId) {
-        if (isExternalEvolutionConfigured()) {
-          const live = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
-          if (!live || live.state !== 'open' || !live.phoneNumber) {
+        if (isWhatsAppGatewayConfigured()) {
+          const live = await getWhatsAppStatus({ kind: 'user', userId }, { syncDb: true }).catch(() => null);
+          if (!live || !live.connected || !live.phoneNumber) {
             return NextResponse.json(
-              { success: false, error: translate(lang, 'common.connectWhatsappFirst') },
+              { success: false, error: live?.error || translate(lang, 'common.connectWhatsappFirst') },
               { status: 400 }
             );
           }
@@ -611,10 +546,14 @@ export async function POST(req: Request) {
       }
 
       const personalized = variantText.replace(/\{\{name\}\}/gi, msg.recipientName || 'Friend');
-      const sendRes = await EvolutionEngine.sendTextMessage(instanceName, msg.recipient, personalized);
+      const sendRes = await sendWhatsAppMessage({
+        owner: { kind: 'user', userId },
+        toPhone: msg.recipient,
+        text: personalized,
+      });
       const fatalStop = !sendRes.success && isBlockOrAuthError(sendRes.error);
 
-      const isDelivered = Boolean(sendRes.success && (!shoot.broadcastId || sendRes.messageId));
+      const isDelivered = Boolean(sendRes.success && sendRes.messageId);
       const failureReason = isDelivered
         ? null
         : sendRes.error ||

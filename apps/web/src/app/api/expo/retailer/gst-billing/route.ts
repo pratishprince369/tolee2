@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyExpoListingAccess } from '@/lib/expoListingAuth';
-import { EvolutionEngine } from '@/lib/evolutionApiService';
-import { getRetailerWhatsAppLiveStatus } from '@/lib/retailerWhatsappInstance';
+import { getWhatsAppStatus, sendWhatsAppMessage } from '@/lib/whatsappConnection';
 import { translate } from '@/lib/i18n';
 import { getUserPreferredLanguage } from '@/lib/i18n/server';
 import {
@@ -90,7 +89,7 @@ export async function GET(req: Request) {
         orderBy: { invoiceDate: 'desc' },
         take: 150,
       }),
-      getRetailerWhatsAppLiveStatus(listingId).catch(() => ({ connected: false, phoneNumber: null })),
+      getWhatsAppStatus({ kind: 'retailer', listingId }).catch(() => ({ connected: false, phoneNumber: null })),
     ]);
 
     if (!listing) {
@@ -373,10 +372,10 @@ export async function POST(req: Request) {
         );
       }
 
-      const wa = await getRetailerWhatsAppLiveStatus(listingId);
+      const wa = await getWhatsAppStatus({ kind: 'retailer', listingId });
       if (!wa.connected) {
         return NextResponse.json(
-          { success: false, notConnected: true, error: translate(lang, 'gst.connectWhatsappPrompt') },
+          { success: false, notConnected: true, error: wa.error || translate(lang, 'gst.connectWhatsappPrompt') },
           { status: 400 }
         );
       }
@@ -397,27 +396,29 @@ export async function POST(req: Request) {
       const baseSite = (process.env.NEXT_PUBLIC_APP_URL || 'https://www.tolee.in').replace(/\/+$/, '');
       const signedPdfUrl = `${baseSite}/api/expo/gst-invoices/${invoice.id}/pdf?token=${invoice.pdfToken}`;
 
-      let sendRes = await EvolutionEngine.sendMediaMessage(
-        wa.instanceName,
-        `91${digits10}`,
-        signedPdfUrl,
-        'document',
-        caption,
-        wa.instanceToken,
-        safeFileName
-      );
-
-      if (!sendRes.success) {
-        const pdfBase64 = await generateGstInvoicePdfBase64(invoice);
-        sendRes = await EvolutionEngine.sendMediaMessage(
-          wa.instanceName,
-          `91${digits10}`,
-          pdfBase64,
-          'document',
+      let sendRes = await sendWhatsAppMessage({
+        owner: { kind: 'retailer', listingId },
+        toPhone: `91${digits10}`,
+        media: {
+          urlOrBase64: signedPdfUrl,
+          type: 'document',
           caption,
-          wa.instanceToken,
-          safeFileName
-        );
+          fileName: safeFileName,
+        },
+      });
+
+      if (!sendRes.success && !sendRes.notConnected) {
+        const pdfBase64 = await generateGstInvoicePdfBase64(invoice);
+        sendRes = await sendWhatsAppMessage({
+          owner: { kind: 'retailer', listingId },
+          toPhone: `91${digits10}`,
+          media: {
+            urlOrBase64: pdfBase64,
+            type: 'document',
+            caption,
+            fileName: safeFileName,
+          },
+        });
       }
 
       if (!sendRes.success || !sendRes.messageId) {

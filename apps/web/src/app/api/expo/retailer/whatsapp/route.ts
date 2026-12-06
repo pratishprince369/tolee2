@@ -1,7 +1,15 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { decryptSecret, encryptSecret, resolveRetailerEntitlements } from '@/lib/expoEntitlements';
-import { EvolutionEngine, isExternalEvolutionConfigured } from '@/lib/evolutionApiService';
+import {
+  disconnectWhatsApp,
+  getWhatsAppStatus,
+  isWhatsAppGatewayConfigured,
+  pollWhatsAppQrStatus,
+  requestWhatsAppQr,
+  resolveOwnerInstance,
+  sendWhatsAppMessage,
+} from '@/lib/whatsappConnection';
 import { fetchMetaMessageTemplates, sendWhatomateCloudMessage } from '@/lib/whatomateService';
 import { getExpoRetailerActor } from '@/lib/expoListingAuth';
 import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
@@ -18,6 +26,7 @@ function isBlockOrAuthError(errText: string | null | undefined): boolean {
 }
 
 async function dispatchSingleWhatsappMessage(params: {
+  listingId: string;
   config: { mode: string; phoneNumberId: string | null; accessTokenEncrypted: string | null };
   instanceName: string;
   cleanPhone: string;
@@ -26,7 +35,7 @@ async function dispatchSingleWhatsappMessage(params: {
   templateName?: string;
   languageCode?: string;
 }): Promise<{ delivered: boolean; msgId: string | null; errText: string | null }> {
-  const { config, instanceName, cleanPhone, recipientName, personalized, templateName, languageCode } = params;
+  const { listingId, config, instanceName, cleanPhone, recipientName, personalized, templateName, languageCode } = params;
   if (!cleanPhone || cleanPhone.length < 10) {
     return { delivered: false, msgId: null, errText: 'Invalid phone number' };
   }
@@ -80,19 +89,15 @@ async function dispatchSingleWhatsappMessage(params: {
       return { delivered: false, msgId: null, errText: e?.message || 'OpenWA request failed' };
     }
   }
-  const evoRes = await EvolutionEngine.sendTextMessage(instanceName, cleanPhone, personalized);
-  if (evoRes.success) {
-    return { delivered: true, msgId: evoRes.messageId || null, errText: null };
-  }
-  const { sendDirectWhatsAppMessage } = await import('@/lib/baileysSession');
-  const baileysRes = await sendDirectWhatsAppMessage(instanceName, cleanPhone, personalized).catch(() => ({
-    success: false,
-    error: evoRes.error,
-  }));
+  const sendRes = await sendWhatsAppMessage({
+    owner: { kind: 'retailer', listingId },
+    toPhone: cleanPhone,
+    text: personalized,
+  });
   return {
-    delivered: Boolean(baileysRes.success),
-    msgId: (baileysRes as any).messageId || null,
-    errText: (baileysRes as any).error || evoRes.error || null,
+    delivered: sendRes.success && Boolean(sendRes.messageId),
+    msgId: sendRes.messageId || null,
+    errText: sendRes.error || null,
   };
 }
 
@@ -122,35 +127,8 @@ function parseStoredGatewaySecret(encrypted: string | null | undefined): {
   return { token: raw };
 }
 
-async function resolveRetailerInstance(
-  listingId: string,
-  existingConfig?: { phoneNumberId?: string | null; accessTokenEncrypted?: string | null } | null
-): Promise<{ instanceName: string; instanceToken: string }> {
-  if (existingConfig?.phoneNumberId && existingConfig.phoneNumberId.startsWith('tolee_retailer_')) {
-    const parsed = parseStoredGatewaySecret(existingConfig.accessTokenEncrypted);
-    const instanceName = existingConfig.phoneNumberId;
-    return {
-      instanceName,
-      instanceToken: parsed.token || `tolee_token_${instanceName}`,
-    };
-  }
-
-  // Backward-compatible adoption for an already-linked legacy 8-char suffix instance
-  const legacyName = `tolee_retailer_${listingId.slice(-8)}`;
-  const legacyFound = await EvolutionEngine.findInstanceByName(legacyName);
-  if (legacyFound) {
-    return {
-      instanceName: legacyName,
-      instanceToken: legacyFound.token || `tolee_token_${legacyName}`,
-    };
-  }
-
-  // Guaranteed unique per-retailer instance name & token
-  const instanceName = `tolee_retailer_${listingId}`;
-  return {
-    instanceName,
-    instanceToken: `tolee_token_${instanceName}`,
-  };
+async function resolveRetailerInstance(listingId: string): Promise<{ instanceName: string; instanceToken: string }> {
+  return resolveOwnerInstance({ kind: 'retailer', listingId });
 }
 
 // GET /api/expo/retailer/whatsapp?listingId=...
@@ -257,37 +235,22 @@ export async function GET(req: Request) {
     let effectiveConfig = config;
     const isDemo = Boolean(resolved.listing.isDemo || actor.isDemoActor);
 
-    if (!isDemo && isExternalEvolutionConfigured() && config?.mode === 'EVOLUTION_QR') {
-      const { instanceName, instanceToken } = await resolveRetailerInstance(resolved.listing.id, config);
-      const live = await EvolutionEngine.ensureInstanceConnected(instanceName, instanceToken).catch(() => null);
+    if (!isDemo && isWhatsAppGatewayConfigured() && (!config || config.mode === 'EVOLUTION_QR')) {
+      const live = await getWhatsAppStatus(
+        { kind: 'retailer', listingId: resolved.listing.id },
+        { allowOwnerFallback: false, syncDb: true }
+      ).catch(() => null);
       if (live) {
-        const liveStatus = live.state === 'open' ? 'CONNECTED' : 'DISCONNECTED';
-        const nextPhone = live.phoneNumber || config.displayPhone || null;
+        const liveStatus = live.connected ? 'CONNECTED' : 'DISCONNECTED';
+        const nextPhone = live.connected ? live.phoneNumber : null;
         liveProfileName = live.profileName || null;
-        if (
-          liveStatus !== config.connectionStatus ||
-          nextPhone !== config.displayPhone ||
-          config.phoneNumberId !== instanceName
-        ) {
-          effectiveConfig = await prisma.retailerWhatsappConfig.update({
-            where: { listingId: resolved.listing.id },
-            data: {
-              phoneNumberId: instanceName,
-              displayPhone: nextPhone,
-              connectionStatus: liveStatus,
-              ...(liveStatus === 'CONNECTED' ? { lastVerifiedAt: new Date() } : {}),
-            },
-            select: {
-              id: true,
-              mode: true,
-              phoneNumberId: true,
-              wabaId: true,
-              displayPhone: true,
-              connectionStatus: true,
-              lastVerifiedAt: true,
-              accessTokenEncrypted: true,
-            },
-          });
+        if (config) {
+          effectiveConfig = {
+            ...config,
+            phoneNumberId: live.instanceName,
+            displayPhone: nextPhone,
+            connectionStatus: liveStatus,
+          };
         }
       }
     }
@@ -430,133 +393,48 @@ export async function POST(req: Request) {
     }
 
     if (action === 'CHECK_EVOLUTION_QR' || action === 'CHECK_QR_STATUS') {
-      const existingConfig = await prisma.retailerWhatsappConfig.findUnique({
-        where: { listingId: resolved.listing.id },
-        select: { phoneNumberId: true, accessTokenEncrypted: true, connectionStatus: true },
-      });
-      const { instanceName, instanceToken } = await resolveRetailerInstance(resolved.listing.id, existingConfig);
-      const skipPreCheck = action === 'CHECK_EVOLUTION_QR' && existingConfig?.connectionStatus !== 'CONNECTED';
-      const connState = skipPreCheck
-        ? { state: 'close' as const, instanceName, phoneNumber: null, profileName: null }
-        : await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => ({
-            state: 'close' as const,
-            instanceName,
-            phoneNumber: null,
-            profileName: null,
-          }));
+      const owner = { kind: 'retailer' as const, listingId: resolved.listing.id };
+      const qrResult =
+        action === 'CHECK_QR_STATUS'
+          ? await pollWhatsAppQrStatus(owner)
+          : await requestWhatsAppQr(owner);
 
-      let isConnected = connState.state === 'open';
-      let qrBase64: string | null = null;
-      let phoneNumber: string | null = connState.phoneNumber || null;
-      const profileName: string | null = (connState as any).profileName || null;
-      let gateway = 'evolution-go';
-
-      let evoError: string | undefined;
-      let qrExpired = false;
-      if (!isConnected) {
-        if (action === 'CHECK_QR_STATUS' && isExternalEvolutionConfigured()) {
-          const polled = await EvolutionEngine.fetchCurrentQr(instanceName, instanceToken);
-          if (polled.success && polled.qrCodeDataUrl) {
-            qrBase64 = polled.qrCodeDataUrl;
-          } else {
-            qrExpired = true;
-          }
-        } else {
-          const evo = await EvolutionEngine.connectInstance(instanceName, instanceToken);
-          if (evo.success && evo.qrCodeDataUrl) {
-            qrBase64 = evo.qrCodeDataUrl;
-          } else if (isExternalEvolutionConfigured()) {
-            evoError = evo.error || 'Evolution Go did not return a QR code.';
-          } else {
-            // Fallback to in-process Baileys QR session ONLY when external Evolution Go server is not configured
-            gateway = 'baileys-direct';
-            const { getOrCreateWhatsAppSession } = await import('@/lib/baileysSession');
-            let sessionState = await getOrCreateWhatsAppSession(instanceName);
-            for (let attempt = 0; attempt < 8 && !sessionState.qrCodeDataUrl && sessionState.status !== 'CONNECTED'; attempt++) {
-              await new Promise((r) => setTimeout(r, 500));
-              sessionState = await getOrCreateWhatsAppSession(instanceName);
-            }
-            if (sessionState.status === 'CONNECTED') {
-              isConnected = true;
-              phoneNumber = sessionState.phoneNumber || phoneNumber;
-            } else {
-              qrBase64 = sessionState.qrCodeDataUrl || null;
-            }
-          }
-        }
-      }
-
-      if (action === 'CHECK_QR_STATUS' && qrExpired) {
-        return NextResponse.json({
-          success: true,
-          status: 'EXPIRED',
-          qrBase64: null,
-          instanceName,
-        });
-      }
-
-      if (!isConnected && !qrBase64) {
+      if (!qrResult.success) {
         return NextResponse.json(
-          {
-            success: false,
-            error:
-              evoError ||
-              'QR Gateway is currently offline (set EVOLUTION_GO_URL in environment or use Direct WhatsApp Shoot below to message customers immediately).',
-          },
-          { status: 503 }
+          { success: false, error: qrResult.error || 'Failed to generate WhatsApp QR code.' },
+          { status: 502 }
         );
       }
 
-      const encryptedInst = encryptSecret(JSON.stringify({ token: instanceToken }));
-      await prisma.retailerWhatsappConfig.upsert({
-        where: { listingId: resolved.listing.id },
-        create: {
-          listingId: resolved.listing.id,
-          ownerUserId: userId,
-          mode: 'EVOLUTION_QR',
-          phoneNumberId: instanceName,
-          accessTokenEncrypted: encryptedInst,
-          displayPhone: phoneNumber,
-          connectionStatus: isConnected ? 'CONNECTED' : 'DISCONNECTED',
-          lastVerifiedAt: isConnected ? new Date() : null,
-        },
-        update: {
-          mode: 'EVOLUTION_QR',
-          phoneNumberId: instanceName,
-          accessTokenEncrypted: encryptedInst,
-          ...(phoneNumber ? { displayPhone: phoneNumber } : {}),
-          connectionStatus: isConnected ? 'CONNECTED' : 'DISCONNECTED',
-          ...(isConnected ? { lastVerifiedAt: new Date() } : {}),
-        },
-      });
+      if (qrResult.connected && qrResult.phoneNumber) {
+        await prisma.retailerWhatsappConfig
+          .updateMany({
+            where: { listingId: resolved.listing.id },
+            data: {
+              ownerUserId: userId,
+              mode: 'EVOLUTION_QR',
+              phoneNumberId: qrResult.instanceName,
+              displayPhone: qrResult.phoneNumber,
+              connectionStatus: 'CONNECTED',
+              lastVerifiedAt: new Date(),
+            },
+          })
+          .catch(() => {});
+      }
 
       return NextResponse.json({
         success: true,
-        status: isConnected ? 'CONNECTED' : 'SCAN_QR',
-        qrBase64,
-        phoneNumber,
-        profileName,
-        instanceName,
-        gateway,
+        status: qrResult.status,
+        qrBase64: qrResult.qrDataUrl,
+        phoneNumber: qrResult.phoneNumber,
+        profileName: qrResult.profileName,
+        instanceName: qrResult.instanceName,
+        gateway: 'evolution-go',
       });
     }
 
     if (action === 'DISCONNECT_QR') {
-      const existingConfig = await prisma.retailerWhatsappConfig.findUnique({
-        where: { listingId: resolved.listing.id },
-        select: { phoneNumberId: true, accessTokenEncrypted: true },
-      });
-      const { instanceName, instanceToken } = await resolveRetailerInstance(resolved.listing.id, existingConfig);
-      await EvolutionEngine.logoutInstance(instanceName, instanceToken);
-      if (existingConfig) {
-        await prisma.retailerWhatsappConfig.update({
-          where: { listingId: resolved.listing.id },
-          data: {
-            connectionStatus: 'DISCONNECTED',
-            displayPhone: null,
-          },
-        });
-      }
+      await disconnectWhatsApp({ kind: 'retailer', listingId: resolved.listing.id });
       return NextResponse.json({ success: true, status: 'DISCONNECTED' });
     }
 
@@ -698,8 +576,9 @@ export async function POST(req: Request) {
       }
 
       const personalized = variantText.replace(/\{\{name\}\}/gi, msg.recipientName || 'Customer');
-      const { instanceName } = await resolveRetailerInstance(resolved.listing.id, config);
+      const { instanceName } = await resolveRetailerInstance(resolved.listing.id);
       const sendRes = await dispatchSingleWhatsappMessage({
+        listingId: resolved.listing.id,
         config,
         instanceName,
         cleanPhone: msg.recipient,
@@ -985,7 +864,7 @@ export async function POST(req: Request) {
 
       let sentCount = 0;
       let failedCount = 0;
-      const { instanceName } = await resolveRetailerInstance(resolved.listing.id, config);
+      const { instanceName } = await resolveRetailerInstance(resolved.listing.id);
 
       for (let idx = 0; idx < customers.length; idx++) {
         const cust = customers[idx];
@@ -997,6 +876,7 @@ export async function POST(req: Request) {
         );
 
         const sendRes = await dispatchSingleWhatsappMessage({
+          listingId: resolved.listing.id,
           config,
           instanceName,
           cleanPhone,

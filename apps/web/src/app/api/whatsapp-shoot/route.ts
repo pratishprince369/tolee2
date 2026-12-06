@@ -9,7 +9,7 @@ import {
   WhatsAppReportService,
 } from '@/lib/whatsappShootService';
 import { generateInstantQR, requestWhatsAppPairingCode } from '@/lib/baileysSession';
-import { EvolutionEngine } from '@/lib/evolutionApiService';
+// Pairing code handled via Baileys session below
 
 // In-Memory OTP Store
 const otpStore = new Map<string, { otp: string; expiresAt: number }>();
@@ -81,12 +81,6 @@ export async function POST(req: NextRequest) {
       }
 
       let pairingCode: string | null = null;
-      try {
-        const evoRes = await EvolutionEngine.requestPairingCode(`tolee_${userId}`, cleanDigits);
-        if (evoRes.success && evoRes.pairingCode) {
-          pairingCode = evoRes.pairingCode;
-        }
-      } catch {}
 
       if (!pairingCode) {
         const baileysRes = await requestWhatsAppPairingCode(userId, cleanDigits);

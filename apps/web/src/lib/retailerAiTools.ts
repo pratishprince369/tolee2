@@ -1,6 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { EvolutionEngine } from '@/lib/evolutionApiService';
-import { getRetailerWhatsAppLiveStatus } from '@/lib/retailerWhatsappInstance';
+import { getWhatsAppStatus, sendWhatsAppMessage } from '@/lib/whatsappConnection';
 import {
   buildNextInvoiceNumber,
   calculateGstInvoice,
@@ -275,7 +274,7 @@ export async function executeRetailerAiTool(
       prisma.expoEnquiry.count({ where: { listingId } }),
       prisma.retailerCustomer.count({ where: { listingId } }),
       prisma.gstInvoice.count({ where: { listingId } }),
-      getRetailerWhatsAppLiveStatus(listingId).catch(() => ({ connected: false, phoneNumber: null })),
+      getWhatsAppStatus({ kind: 'retailer', listingId }).catch(() => ({ connected: false, phoneNumber: null })),
     ]);
     return {
       success: true,
@@ -508,9 +507,9 @@ export async function executeRetailerAiTool(
   }
 
   if (toolName === 'send_whatsapp_message') {
-    const wa = await getRetailerWhatsAppLiveStatus(listingId);
+    const wa = await getWhatsAppStatus({ kind: 'retailer', listingId });
     if (!wa.connected) {
-      return { success: false, notConnected: true, error: 'Please connect WhatsApp first — scan the QR code in Section 8.' };
+      return { success: false, notConnected: true, error: wa.error || 'Please connect WhatsApp first — scan the QR code in Section 8.' };
     }
     const msgText = String(args.message || '').trim();
     if (!msgText) return { success: false, error: 'Message text is required.' };
@@ -528,7 +527,7 @@ export async function executeRetailerAiTool(
           continue;
         }
         const personalized = msgText.replace(/\{\{name\}\}/gi, c.customerName || 'Friend');
-        const res = await EvolutionEngine.sendTextMessage(wa.instanceName, `91${d10}`, personalized, wa.instanceToken);
+        const res = await sendWhatsAppMessage({ owner: { kind: 'retailer', listingId }, toPhone: `91${d10}`, text: personalized });
         if (res.success && res.messageId) {
           sent++;
           messageIds.push(res.messageId);
@@ -540,7 +539,7 @@ export async function executeRetailerAiTool(
     const d10 = normalizeIndian10(String(args.customerPhone || ''));
     if (!d10) return { success: false, error: 'Valid 10-digit customer mobile number required.' };
     const personalized = msgText.replace(/\{\{name\}\}/gi, String(args.customerName || 'Friend'));
-    const sendRes = await EvolutionEngine.sendTextMessage(wa.instanceName, `91${d10}`, personalized, wa.instanceToken);
+    const sendRes = await sendWhatsAppMessage({ owner: { kind: 'retailer', listingId }, toPhone: `91${d10}`, text: personalized });
     if (!sendRes.success || !sendRes.messageId) {
       return { success: false, error: sendRes.error || 'WhatsApp send failed.' };
     }
@@ -553,9 +552,9 @@ export async function executeRetailerAiTool(
   }
 
   if (toolName === 'issue_and_send_scratch_card') {
-    const wa = await getRetailerWhatsAppLiveStatus(listingId);
+    const wa = await getWhatsAppStatus({ kind: 'retailer', listingId });
     if (!wa.connected) {
-      return { success: false, notConnected: true, error: 'Please connect WhatsApp first — scan the QR code in Section 8.' };
+      return { success: false, notConnected: true, error: wa.error || 'Please connect WhatsApp first — scan the QR code in Section 8.' };
     }
     const campaign = args.campaignId
       ? await prisma.scratchCardCampaign.findFirst({ where: { id: String(args.campaignId), listingId } })
@@ -594,7 +593,7 @@ export async function executeRetailerAiTool(
       });
       const shareUrl = `${getBaseSiteUrl()}/scratch/${card.cardToken}`;
       const text = `🎁 You received a Scratch Card from *${listing.brandName}*!\nOffer: *${campaign.name} (${campaign.rewardTitle})*\nLink: ${shareUrl}\nCode: *${claimCode}*`;
-      const sendRes = await EvolutionEngine.sendTextMessage(wa.instanceName, `91${r.d10}`, text, wa.instanceToken);
+      const sendRes = await sendWhatsAppMessage({ owner: { kind: 'retailer', listingId }, toPhone: `91${r.d10}`, text });
       if (sendRes.success && sendRes.messageId) {
         await prisma.scratchCard.update({
           where: { id: card.id },
@@ -619,7 +618,7 @@ export async function executeRetailerAiTool(
     if (!listing.gstin || !gstinChecksumOk(listing.gstin)) {
       return { success: false, missingGstin: true, error: 'Please enter your GSTIN in Section 11 (GST Billing) settings first.' };
     }
-    const wa = await getRetailerWhatsAppLiveStatus(listingId);
+    const wa = await getWhatsAppStatus({ kind: 'retailer', listingId });
     if (!wa.connected) {
       return { success: false, notConnected: true, error: 'Please connect WhatsApp first — scan the QR code in Section 8.' };
     }
@@ -706,26 +705,18 @@ export async function executeRetailerAiTool(
     const safeFileName = `${created.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
     const signedPdfUrl = `${getBaseSiteUrl()}/api/expo/gst-invoices/${created.id}/pdf?token=${created.pdfToken}`;
     const caption = `🧾 *${created.sellerName}*\nBill No: *${created.invoiceNumber}*\nAmount: *₹${created.grandTotal.toFixed(2)}*\nYour GST bill PDF is attached.`;
-    let sendRes = await EvolutionEngine.sendMediaMessage(
-      wa.instanceName,
-      `91${d10}`,
-      signedPdfUrl,
-      'document',
-      caption,
-      wa.instanceToken,
-      safeFileName
-    );
-    if (!sendRes.success) {
+    let sendRes = await sendWhatsAppMessage({
+      owner: { kind: 'retailer', listingId },
+      toPhone: `91${d10}`,
+      media: { urlOrBase64: signedPdfUrl, type: 'document', caption, fileName: safeFileName },
+    });
+    if (!sendRes.success && !sendRes.notConnected) {
       const pdfBase64 = await generateGstInvoicePdfBase64(created);
-      sendRes = await EvolutionEngine.sendMediaMessage(
-        wa.instanceName,
-        `91${d10}`,
-        pdfBase64,
-        'document',
-        caption,
-        wa.instanceToken,
-        safeFileName
-      );
+      sendRes = await sendWhatsAppMessage({
+        owner: { kind: 'retailer', listingId },
+        toPhone: `91${d10}`,
+        media: { urlOrBase64: pdfBase64, type: 'document', caption, fileName: safeFileName },
+      });
     }
 
     if (!sendRes.success || !sendRes.messageId) {

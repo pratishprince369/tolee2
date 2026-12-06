@@ -80,6 +80,7 @@ export default function WhatsAppDashboardClient() {
   const [selectedChatPhones, setSelectedChatPhones] = useState<Record<string, { name: string; phone: string }>>({});
 
   const [qrBase64, setQrBase64] = useState<string | null>(null);
+  const [qrPolling, setQrPolling] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -192,7 +193,7 @@ export default function WhatsAppDashboardClient() {
   }, [authStatus]);
 
   useEffect(() => {
-    if (!qrBase64 || isConnected) return;
+    if ((!qrBase64 && !qrPolling) || isConnected) return;
     const timer = setInterval(async () => {
       try {
         const res = await fetch('/api/whatsapp/dashboard', {
@@ -201,9 +202,16 @@ export default function WhatsAppDashboardClient() {
           body: JSON.stringify({ action: 'CHECK_QR_STATUS' }),
         });
         const data = await res.json().catch(() => null);
-        if (!data?.success) return;
+        if (!data?.success) {
+          if (data?.error) {
+            setErrorMsg(data.error);
+            setQrPolling(false);
+          }
+          return;
+        }
         if (data.status === 'CONNECTED' && data.phoneNumber) {
           setQrBase64(null);
+          setQrPolling(false);
           setErrorMsg(null);
           setStatusMsg(
             `Your WhatsApp is Connected! You can now send shoots from ${data.phoneNumber}.`
@@ -211,15 +219,17 @@ export default function WhatsAppDashboardClient() {
           loadDashboard();
         } else if (data.status === 'EXPIRED') {
           setQrBase64(null);
+          setQrPolling(false);
           setStatusMsg(null);
           setErrorMsg('QR expired — Generate new QR');
         } else if (data.qrBase64) {
           setQrBase64(data.qrBase64);
+          setStatusMsg('QR Code ready — scan with WhatsApp → Linked Devices → Link a Device.');
         }
       } catch {}
-    }, 3000);
+    }, 2500);
     return () => clearInterval(timer);
-  }, [qrBase64, isConnected]);
+  }, [qrBase64, qrPolling, isConnected]);
 
   const handleGenerateQr = async () => {
     setBusy(true);
@@ -230,22 +240,35 @@ export default function WhatsAppDashboardClient() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'CHECK_QR' }),
+        signal: AbortSignal.timeout(22000),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success) {
+        setQrPolling(false);
         setErrorMsg(data?.error || `Failed to generate QR (HTTP ${res.status})`);
       } else if (data.status === 'CONNECTED' && data.phoneNumber) {
         setQrBase64(null);
+        setQrPolling(false);
         setStatusMsg(`Connected as ${data.phoneNumber}.`);
         loadDashboard();
       } else if (data.qrBase64) {
         setQrBase64(data.qrBase64);
+        setQrPolling(true);
         setStatusMsg('QR Code ready — scan with WhatsApp → Linked Devices → Link a Device.');
+      } else if (data.status === 'CONNECTING') {
+        setQrPolling(true);
+        setStatusMsg('Initializing WhatsApp QR code — waiting for gateway...');
       } else {
-        setErrorMsg('QR image was not returned. Please retry.');
+        setQrPolling(false);
+        setErrorMsg(data?.error || 'QR image was not returned. Please retry.');
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Network error while generating QR.');
+      setQrPolling(false);
+      setErrorMsg(
+        err?.name === 'AbortError' || err?.name === 'TimeoutError'
+          ? 'WhatsApp gateway is waking up on Render. Please retry in a few seconds.'
+          : err?.message || 'Network error while generating QR.'
+      );
     } finally {
       setBusy(false);
     }
@@ -899,7 +922,7 @@ export default function WhatsAppDashboardClient() {
             <div className="text-[11px] font-bold text-slate-400 uppercase">Messages Sent</div>
             <div className="text-lg font-black mt-0.5 text-emerald-600">
               {stats.totalSent}{' '}
-              {stats.totalFailed > 0 && <span className="text-xs text-rose-500">({stats.totalFailed} failed)</span>}
+              <span className="text-xs text-rose-500">({stats.totalFailed} failed)</span>
             </div>
           </div>
         </div>
@@ -1060,15 +1083,15 @@ export default function WhatsAppDashboardClient() {
                     <Sparkles className="w-3.5 h-3.5 text-emerald-600" /> AI Rewrite Each Message (Recommended)
                   </span>
                 </label>
-                {aiRewrite && message.trim() && (
+                {aiRewrite && (
                   <Button
                     type="button"
                     variant="outline"
                     onClick={handlePreviewSamples}
-                    disabled={aiSamplesBusy || busy}
+                    disabled={aiSamplesBusy || busy || !message.trim()}
                     className="h-7 px-3 text-[11px] font-bold rounded-lg border-emerald-300 text-emerald-700"
                   >
-                    {aiSamplesBusy ? 'Generating samples...' : aiSamples.length > 0 ? 'Regenerate samples' : 'Preview 3 AI Samples'}
+                    {aiSamplesBusy ? 'Generating samples...' : aiSamples.length > 0 ? 'Regenerate 3 AI Samples' : 'Preview 3 AI Samples'}
                   </Button>
                 )}
               </div>

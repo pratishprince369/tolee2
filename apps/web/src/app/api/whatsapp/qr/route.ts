@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
-import { EvolutionEngine } from '@/lib/evolutionApiService';
+import { pollWhatsAppQrStatus, requestWhatsAppQr } from '@/lib/whatsappConnection';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const session = await getServerSession(authOptions);
     const userId = (session?.user as any)?.id;
@@ -14,55 +14,28 @@ export async function GET() {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    const instanceName = `tolee_user_${userId}`;
-    const instanceToken = `tolee_token_${instanceName}`;
+    const { searchParams } = new URL(req.url);
+    const isPoll = searchParams.get('poll') === '1';
+    const res = isPoll
+      ? await pollWhatsAppQrStatus({ kind: 'user', userId })
+      : await requestWhatsAppQr({ kind: 'user', userId });
 
-    const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
-    if (live && live.state === 'open' && live.phoneNumber) {
+    if (!res.success) {
       return NextResponse.json(
-        {
-          success: true,
-          connected: true,
-          phoneNumber: live.phoneNumber,
-          qrImage: null,
-          expiresInSeconds: 0,
-        },
-        { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+        { success: false, error: res.error || 'Unable to generate WhatsApp QR code.' },
+        { status: 502, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
       );
     }
-
-    const evo = await EvolutionEngine.connectInstance(instanceName);
-    if (!evo.success || !evo.qrCodeDataUrl) {
-      return NextResponse.json(
-        { success: false, error: evo.error || 'Unable to generate WhatsApp QR code.' },
-        { status: 502 }
-      );
-    }
-
-    await prisma.whatsAppSession.upsert({
-      where: { userId },
-      create: {
-        userId,
-        openwaSessionId: instanceName,
-        status: 'DISCONNECTED',
-        phoneNumber: null,
-        lastConnectedAt: null,
-        lastActivityAt: new Date(),
-      },
-      update: {
-        status: 'DISCONNECTED',
-        phoneNumber: null,
-        lastConnectedAt: null,
-        lastActivityAt: new Date(),
-      },
-    });
 
     return NextResponse.json(
       {
         success: true,
-        connected: false,
-        qrImage: evo.qrCodeDataUrl,
-        expiresInSeconds: 45,
+        status: res.status,
+        connected: res.connected,
+        phoneNumber: res.phoneNumber,
+        profileName: res.profileName,
+        qrImage: res.qrDataUrl,
+        expiresInSeconds: res.qrDataUrl ? 45 : 0,
       },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
     );

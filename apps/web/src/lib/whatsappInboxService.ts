@@ -5,6 +5,7 @@ import {
   isExternalEvolutionConfigured,
   normalizeEvolutionMessage,
 } from '@/lib/evolutionApiService';
+import { getWhatsAppStatus, sendWhatsAppMessage } from '@/lib/whatsappConnection';
 
 function getUserInstanceName(userId: string) {
   return `tolee_user_${userId}`;
@@ -53,8 +54,8 @@ export async function syncWhatsAppInboxForUser(
     };
   }
 
-  const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
-  if (!live || live.state !== 'open' || !live.phoneNumber) {
+  const live = await getWhatsAppStatus({ kind: 'user', userId }, { syncDb: true }).catch(() => null);
+  if (!live || !live.connected || !live.phoneNumber) {
     return {
       connected: false,
       phoneNumber: null,
@@ -170,12 +171,12 @@ export async function getWhatsAppSyncStats(userId: string): Promise<{
     prisma.whatsAppMessage.count({ where: { userId } }),
     prisma.whatsAppSession.findUnique({ where: { userId }, select: { lastActivityAt: true } }),
     isExternalEvolutionConfigured()
-      ? EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null)
+      ? getWhatsAppStatus({ kind: 'user', userId }, { syncDb: true }).catch(() => null)
       : Promise.resolve(null),
   ]);
 
   return {
-    connected: Boolean(live && live.state === 'open' && live.phoneNumber),
+    connected: Boolean(live && live.connected && live.phoneNumber),
     phoneNumber: live?.phoneNumber || null,
     chatCount,
     messageCount,
@@ -498,11 +499,9 @@ export async function sendSingleWhatsAppMessage(params: {
     return { success: false, error: 'Message text empty hai.' };
   }
 
-  const instanceName = getUserInstanceName(params.userId);
-  const instanceToken = `tolee_token_${instanceName}`;
-  const live = await EvolutionEngine.getConnectionState(instanceName, instanceToken).catch(() => null);
-  if (!live || live.state !== 'open' || !live.phoneNumber) {
-    return { success: false, error: 'WhatsApp connected nahi hai. Pehle QR scan karke connect karein.' };
+  const live = await getWhatsAppStatus({ kind: 'user', userId: params.userId }, { syncDb: true }).catch(() => null);
+  if (!live || !live.connected || !live.phoneNumber) {
+    return { success: false, error: live?.error || 'WhatsApp connected nahi hai. Pehle QR scan karke connect karein.' };
   }
 
   const shoot = await prisma.whatsAppShoot.create({
@@ -529,7 +528,11 @@ export async function sendSingleWhatsAppMessage(params: {
     },
   });
 
-  const sendRes = await EvolutionEngine.sendTextMessage(instanceName, phone, text);
+  const sendRes = await sendWhatsAppMessage({
+    owner: { kind: 'user', userId: params.userId },
+    toPhone: phone,
+    text,
+  });
   if (!sendRes.success) {
     await prisma.whatsAppShootMessage.update({
       where: { id: shootMsg.id },
