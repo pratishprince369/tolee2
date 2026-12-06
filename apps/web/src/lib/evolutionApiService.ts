@@ -498,6 +498,7 @@ export class EvolutionApiService {
     const instToken = customToken || this.getInstanceToken(instanceName);
     const mimetype = mediaType === 'image' ? 'image/jpeg' : mediaType === 'video' ? 'video/mp4' : 'application/pdf';
     const fileName = customFileName || (mediaType === 'document' ? 'document.pdf' : mediaType === 'video' ? 'video.mp4' : 'image.jpg');
+    const goMediaUrl = /^(https?:|data:)/i.test(mediaUrl) ? mediaUrl : `data:${mimetype};base64,${mediaUrl}`;
 
     const attempts: Array<{ label: string; url: string; headers: Record<string, string>; body: Record<string, any> }> = [
       {
@@ -507,7 +508,7 @@ export class EvolutionApiService {
         body: {
           number: cleanNumber,
           type: mediaType,
-          url: mediaUrl,
+          url: goMediaUrl,
           filename: fileName,
           caption: caption || '',
         },
