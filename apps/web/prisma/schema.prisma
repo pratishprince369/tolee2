@@ -3529,6 +3529,7 @@ model ExpoListing {
   paymentTxnId      String?
   paymentDate       DateTime?
   packageExpiryDate DateTime?
+  cashfreeEnabled   Boolean           @default(false)
 
   // Administrative Tracking
   isDemo            Boolean           @default(false)
@@ -3551,6 +3552,8 @@ model ExpoListing {
   whatsappConfig    RetailerWhatsappConfig?
   gstInvoices       GstInvoice[]
   aiMessages        RetailerAiMessage[]
+  cashfreeOrders    CashfreeOrder[]
+  walletLedger      ShopWalletLedger[]
 
   @@index([userId])
   @@index([status])
@@ -3878,7 +3881,11 @@ model RetailerCustomer {
   toleeShootOptIn  Boolean     @default(true)
   whatsappOptIn    Boolean     @default(true)
   optedOutAt       DateTime?
-  notes            String?     @db.Text
+  notes             String?     @db.Text
+  lastPaymentStatus String?
+  lastPaidAmount    Float?
+  lastPaidAt        DateTime?
+  lastCashfreeOrderId String?
   lastInteractionAt DateTime   @default(now())
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
@@ -4279,4 +4286,60 @@ model SmmOrder {
 
   @@index([userId, createdAt])
   @@index([status])
+}
+
+model CashfreeOrder {
+  id                String      @id @default(cuid())
+  orderId           String      @unique
+  listingId         String
+  customerId        String?
+  enquiryId         String?
+  customerName      String
+  customerPhone     String
+  amount            Float
+  currency          String      @default("INR")
+  paymentSessionId  String
+  cfOrderId         String?
+  cfPaymentId       String?
+  status            String      @default("ACTIVE")
+  env               String      @default("sandbox")
+  webhookVerifiedAt DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  listing           ExpoListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, createdAt])
+  @@index([status])
+}
+
+model ShopWalletLedger {
+  id             String      @id @default(cuid())
+  listingId      String
+  userId         String
+  orderId        String      @unique
+  grossAmount    Float
+  pgFee          Float       @default(0)
+  netCredited    Float
+  runningBalance Float
+  env            String      @default("sandbox")
+  createdAt      DateTime    @default(now())
+
+  listing        ExpoListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model CashfreeWebhookLog {
+  id             String   @id @default(cuid())
+  eventType      String
+  orderId        String?
+  status         String
+  signatureValid Boolean
+  processed      Boolean  @default(false)
+  note           String?
+  createdAt      DateTime @default(now())
+
+  @@index([orderId, createdAt])
 }

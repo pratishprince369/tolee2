@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { Metadata } from 'next';
 import { ExpoMicrositeView } from '../components/ExpoMicrositeView';
 import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
+import { isCashfreeConfigured } from '@/lib/cashfree';
 
 interface PageProps {
   params: {
@@ -95,6 +96,7 @@ export default async function ExpoBusinessMicrositePage({ params, searchParams }
     (searchParams?.src === 'qr' ? listing.qrStandee?.standeeCode || null : null);
 
   const isCounterScan = searchParams?.scan === '1';
+  const cashfreeActive = Boolean((listing as any).cashfreeEnabled && isCashfreeConfigured());
 
   return (
     <ExpoMicrositeView
@@ -105,6 +107,7 @@ export default async function ExpoBusinessMicrositePage({ params, searchParams }
       qrStandeeCode={qrStandeeCode}
       qrStandeeId={listing.qrStandee?.id || null}
       isCounterScan={isCounterScan}
+      cashfreeActive={cashfreeActive}
     />
   );
 }

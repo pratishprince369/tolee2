@@ -43,6 +43,7 @@ interface ExpoMicrositeViewProps {
   qrStandeeCode?: string | null;
   qrStandeeId?: string | null;
   isCounterScan?: boolean;
+  cashfreeActive?: boolean;
 }
 
 export function ExpoMicrositeView({
@@ -53,6 +54,7 @@ export function ExpoMicrositeView({
   qrStandeeCode = null,
   qrStandeeId = null,
   isCounterScan = false,
+  cashfreeActive = false,
 }: ExpoMicrositeViewProps) {
   const router = useRouter();
   const [followStatus, setFollowStatus] = useState<'approved' | 'pending' | null>(initialFollowStatus);
@@ -245,6 +247,7 @@ export function ExpoMicrositeView({
           listingId={listing.id}
           brandName={listing.brandName}
           upiId={listing.upiId}
+          cashfreeActive={cashfreeActive}
         />
       ) : (
         <StandeeLeadPopup

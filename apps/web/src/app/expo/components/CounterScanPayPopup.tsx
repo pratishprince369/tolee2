@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { CheckCircle2, Copy, Smartphone, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Copy, QrCode, Smartphone, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { buildUpiPayLink } from '@/lib/gstBillingEngine';
 
@@ -9,6 +9,7 @@ interface CounterScanPayPopupProps {
   listingId: string;
   brandName: string;
   upiId?: string | null;
+  cashfreeActive?: boolean;
 }
 
 function normalizeIndian10(raw: string): string | null {
@@ -18,14 +19,36 @@ function normalizeIndian10(raw: string): string | null {
   return /^[6-9]\d{9}$/.test(d) ? d : null;
 }
 
-export function CounterScanPayPopup({ listingId, brandName, upiId }: CounterScanPayPopupProps) {
+export function CounterScanPayPopup({ listingId, brandName, upiId, cashfreeActive = false }: CounterScanPayPopupProps) {
   const [open, setOpen] = useState(true);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [amount, setAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [step, setStep] = useState<'form' | 'no-upi' | 'desktop-pay' | 'mobile-pay'>('form');
+  const [step, setStep] = useState<'form' | 'no-upi' | 'desktop-pay' | 'mobile-pay' | 'cashfree-pay'>('form');
   const [copied, setCopied] = useState(false);
+  const [cfData, setCfData] = useState<{
+    orderId: string;
+    amount: number;
+    qrCodeBase64?: string | null;
+    upiIntent?: string | null;
+    paidConfirmed?: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (step !== 'cashfree-pay' || !cfData?.orderId || cfData.paidConfirmed) return;
+    const iv = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/cashfree/order-status?orderId=${encodeURIComponent(cfData.orderId)}`);
+        const d = await res.json().catch(() => null);
+        if (d?.success && d?.order?.status === 'PAID') {
+          setCfData((prev) => (prev ? { ...prev, paidConfirmed: true } : prev));
+        }
+      } catch {}
+    }, 3000);
+    return () => clearInterval(iv);
+  }, [step, cfData?.orderId, cfData?.paidConfirmed]);
 
   if (!open) return null;
 
@@ -68,6 +91,44 @@ export function CounterScanPayPopup({ listingId, brandName, upiId }: CounterScan
       if (!res.ok || !data?.success) {
         setError(data?.error || 'Could not save your details. Please try again.');
         return;
+      }
+
+      if (cashfreeActive) {
+        const numericAmount = Number(amount);
+        if (!Number.isFinite(numericAmount) || numericAmount < 1) {
+          setError('Please enter a valid bill amount (at least ₹1).');
+          return;
+        }
+        const isMobile =
+          typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+        const cfRes = await fetch('/api/cashfree/counter-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            listingId,
+            customerName: trimmedName,
+            customerPhone: digits10,
+            amount: numericAmount,
+            enquiryId: data.enquiryId || null,
+            channel: isMobile ? 'link' : 'qrcode',
+          }),
+        });
+        const cfJson = await cfRes.json().catch(() => null);
+        if (cfRes.ok && cfJson?.success) {
+          const intentUrl = cfJson.upiLinks?.gpay || cfJson.upiLinks?.default || cfJson.upiLinks?.bhim || null;
+          setCfData({
+            orderId: cfJson.orderId,
+            amount: cfJson.amount,
+            qrCodeBase64: cfJson.qrCodeBase64 || null,
+            upiIntent: intentUrl,
+            paidConfirmed: false,
+          });
+          setStep('cashfree-pay');
+          if (isMobile && intentUrl) {
+            window.location.href = intentUrl;
+          }
+          return;
+        }
       }
 
       if (!upiLink) {
@@ -151,6 +212,23 @@ export function CounterScanPayPopup({ listingId, brandName, upiId }: CounterScan
               />
             </div>
 
+            {cashfreeActive && (
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-zinc-300">Bill Amount (₹) *</label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  required
+                  min={1}
+                  step="0.01"
+                  placeholder="Enter amount e.g. 100"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-sm"
+                />
+              </div>
+            )}
+
             <Button
               type="submit"
               disabled={submitting}
@@ -190,6 +268,51 @@ export function CounterScanPayPopup({ listingId, brandName, upiId }: CounterScan
             <Button type="button" variant="outline" onClick={() => setOpen(false)} className="w-full h-10 rounded-xl text-xs font-bold">
               Done
             </Button>
+          </div>
+        )}
+
+        {step === 'cashfree-pay' && cfData && (
+          <div className="space-y-3 text-center py-1">
+            {cfData.paidConfirmed ? (
+              <>
+                <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+                <div className="font-black text-base text-emerald-700">Payment Confirmed ✓</div>
+                <p className="text-xs text-slate-600 dark:text-zinc-300">
+                  ₹{cfData.amount.toFixed(2)} received for {brandName} (Order: {cfData.orderId}).
+                </p>
+                <Button type="button" onClick={() => setOpen(false)} className="w-full h-10 rounded-xl bg-emerald-600 text-white text-xs font-bold">
+                  Done
+                </Button>
+              </>
+            ) : (
+              <>
+                <QrCode className="w-7 h-7 text-emerald-600 mx-auto" />
+                <div className="font-black text-sm text-slate-900 dark:text-white">
+                  Pay ₹{cfData.amount.toFixed(2)} to {brandName}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">Order: {cfData.orderId}</div>
+                {cfData.qrCodeBase64 ? (
+                  <div className="bg-white p-3 rounded-2xl border border-slate-200 inline-block">
+                    <img
+                      src={`data:image/png;base64,${cfData.qrCodeBase64}`}
+                      alt="Cashfree Dynamic UPI QR"
+                      className="w-44 h-44 mx-auto"
+                    />
+                  </div>
+                ) : null}
+                {cfData.upiIntent ? (
+                  <a
+                    href={cfData.upiIntent}
+                    className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm inline-flex items-center justify-center"
+                  >
+                    Open UPI App (₹{cfData.amount.toFixed(2)})
+                  </a>
+                ) : null}
+                <p className="text-[11px] text-slate-500">
+                  Amount is locked. Waiting for Cashfree payment confirmation...
+                </p>
+              </>
+            )}
           </div>
         )}
 

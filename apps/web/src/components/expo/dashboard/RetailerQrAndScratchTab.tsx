@@ -22,6 +22,13 @@ export function RetailerQrAndScratchTab({
 }) {
   const { t } = useLanguage();
   const [qrData, setQrData] = useState<any>(null);
+  const [cfState, setCfState] = useState<{
+    cashfreeEnabled: boolean;
+    isSandboxConfigured: boolean;
+    runningBalance: number;
+    ledger: any[];
+    saving?: boolean;
+  }>({ cashfreeEnabled: false, isSandboxConfigured: false, runningBalance: 0, ledger: [] });
   const [scratchData, setScratchData] = useState<any>({ campaigns: [], cards: [], summary: {} });
   const [campaignForm, setCampaignForm] = useState({
     name: '',
@@ -60,6 +67,9 @@ export function RetailerQrAndScratchTab({
     const res = await fetch(`/api/expo/retailer/qr-standee?listingId=${listing.id}`);
     const data = await res.json();
     if (data.success) setQrData(data);
+    const cfRes = await fetch(`/api/expo/retailer/cashfree?listingId=${listing.id}`).catch(() => null);
+    const cfJson = cfRes ? await cfRes.json().catch(() => null) : null;
+    if (cfJson?.success) setCfState(cfJson);
   };
 
   const loadScratch = async () => {
@@ -202,6 +212,67 @@ export function RetailerQrAndScratchTab({
                       Print Counter QR
                     </Button>
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* Cashfree Sandbox Payment & Earnings Ledger (§5: record of earnings only, no payouts) */}
+            {cfState.isSandboxConfigured && (
+              <div className="md:col-span-2 pt-5 border-t border-slate-200 dark:border-zinc-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-black text-slate-900 dark:text-white">
+                      Cashfree Sandbox Payments (Dynamic Counter QR + Auto-Paid)
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      When enabled, Counter QR generates an amount-locked Cashfree QR and marks CRM Paid on verified webhook.
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={cfState.saving}
+                    variant={cfState.cashfreeEnabled ? 'default' : 'outline'}
+                    onClick={async () => {
+                      setCfState((p) => ({ ...p, saving: true }));
+                      try {
+                        const res = await fetch('/api/expo/retailer/cashfree', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ listingId: listing.id, cashfreeEnabled: !cfState.cashfreeEnabled }),
+                        });
+                        const d = await res.json();
+                        if (d.success) setCfState((p) => ({ ...p, cashfreeEnabled: d.cashfreeEnabled }));
+                      } finally {
+                        setCfState((p) => ({ ...p, saving: false }));
+                      }
+                    }}
+                    className="rounded-xl text-xs font-bold"
+                  >
+                    {cfState.cashfreeEnabled ? 'Cashfree Enabled ✓ (Click to Disable)' : 'Enable Cashfree Sandbox'}
+                  </Button>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-black">
+                    <span>Shop Earnings Ledger (Sandbox Record Only)</span>
+                    <span className="text-emerald-600">Running Balance: ₹{Number(cfState.runningBalance || 0).toFixed(2)}</span>
+                  </div>
+                  {cfState.ledger.length === 0 ? (
+                    <div className="text-[11px] text-slate-500">No confirmed Cashfree payments recorded yet.</div>
+                  ) : (
+                    <div className="space-y-1 max-h-40 overflow-y-auto text-[11px]">
+                      {cfState.ledger.map((entry: any) => (
+                        <div key={entry.id} className="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-700/70 pb-1">
+                          <span className="font-mono text-slate-600 dark:text-zinc-300">{entry.orderId}</span>
+                          <span>
+                            Gross ₹{Number(entry.grossAmount).toFixed(2)} • Fee ₹{Number(entry.pgFee).toFixed(2)} •{' '}
+                            <strong className="text-emerald-600">Net +₹{Number(entry.netCredited).toFixed(2)}</strong>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
