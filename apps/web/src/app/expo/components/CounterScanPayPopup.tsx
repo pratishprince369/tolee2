@@ -294,7 +294,7 @@ export function CounterScanPayPopup({ listingId, brandName, upiId, cashfreeActiv
                 {cfData.qrCodeBase64 ? (
                   <div className="bg-white p-3 rounded-2xl border border-slate-200 inline-block">
                     <img
-                      src={`data:image/png;base64,${cfData.qrCodeBase64}`}
+                      src={cfData.qrCodeBase64.startsWith('data:') ? cfData.qrCodeBase64 : `data:image/png;base64,${cfData.qrCodeBase64}`}
                       alt="Cashfree Dynamic UPI QR"
                       className="w-44 h-44 mx-auto"
                     />
