@@ -10,6 +10,7 @@ import {
 } from '@/lib/retailerAiTools';
 import { translate } from '@/lib/i18n';
 import { getUserPreferredLanguage } from '@/lib/i18n/server';
+import { enforceNoUnverifiedClaim } from '@/lib/ai-gateway/factualGuardrail';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -78,9 +79,14 @@ function formatReceiptText(toolName: string, result: any): string {
   }
 }
 
-async function callNimWithTools(messages: any[]) {
+async function callNimWithTools(messages: any[], hasImage = false) {
   const cfg = getAIConfig();
-  const models = [cfg.primaryModel, cfg.fastModel, cfg.secondFallbackModel].filter(Boolean);
+  // Speed Track (Harness2 L2): text-only tool turns use fastModel (lightning-30b); image turns use primaryModel (super-vl-120b)
+  const models = (
+    hasImage
+      ? [cfg.primaryModel, cfg.fastModel, cfg.secondFallbackModel]
+      : [cfg.fastModel, cfg.primaryModel, cfg.secondFallbackModel]
+  ).filter(Boolean);
   const keys = cfg.apiKeys;
   if (keys.length === 0) {
     throw new Error('NVIDIA NIM API key is not configured.');
@@ -230,20 +236,32 @@ export async function POST(req: Request) {
       take: 12,
     });
     const orderedHistory = recentHistory.reverse();
+    const olderHistory = orderedHistory.slice(0, -6);
+    const tailHistory = orderedHistory.slice(-6);
+    const historySummary =
+      olderHistory.length > 0
+        ? `\n[EARLIER CONTEXT SUMMARY]: ${olderHistory
+            .map((m) => `${m.role === 'assistant' ? 'A' : 'U'}: ${String(m.content || '').replace(/\s+/g, ' ').slice(0, 90)}`)
+            .join(' | ')}`
+        : '';
+    const todayIso = new Date().toISOString().slice(0, 10);
 
     const systemPrompt = `You are the Retail AI Manager for "${access.listing.brandName}" (listingId: ${listingId}) inside Tolee Retailer Dashboard.
 STRICT RULES:
-1. Reply in the same language as the shop owner (Hinglish, Hindi, or English). Keep replies crisp and practical.
+1. Language: Reply in English by default unless the shop owner explicitly writes in Hindi or Marathi script. Keep replies crisp (1-3 lines).
 2. Scope: ONLY this shop ("${access.listing.brandName}"). Never mention or access any other shop.
-3. Truthfulness: NEVER guess prices, scan counts, GSTIN, customer phone numbers, or delivery status. Always call the read-only tools first to look up real numbers/customers/products/analytics.
+3. Truthfulness & Batching: NEVER guess prices, scan counts, GSTIN, customer phone numbers, or WhatsApp connection status. Call read-only tools immediately and batch independent read-only tool calls in one round when multiple facts are needed.
 4. Attached Photo: ${imageUrl ? `The owner attached this uploaded photo URL: ${imageUrl}. Pass this exact URL as imageUrl/mediaUrl if adding a product or gallery photo.` : 'No photo attached in this turn.'}
-5. Irreversible actions (add_product, update_product_price, delete_product, manage_gallery, update_offer_or_pricing, send_whatsapp_message, issue_and_send_scratch_card, create_and_send_gst_bill): Call the tool with exact parameters so the system can show a Confirmation Card to the owner before executing. Do NOT claim an action is "done" before the owner confirms and a receipt is returned.
-6. If WhatsApp is disconnected (check via get_shop_overview), inform the owner clearly using "${translate(lang, 'retailAi.connectWhatsappPrompt')}" instead of claiming any send.
-7. Never invent a GSTIN or price — if missing, ask the owner.`;
+5. Mutating Actions (add_product, update_product_price, delete_product, manage_gallery, update_offer_or_pricing, send_whatsapp_message, issue_and_send_scratch_card, create_and_send_gst_bill): Call the tool with exact parameters so the system can show a Confirmation Card before executing. NEVER claim an action is "done" before confirmation and receipt.
+   - For discounts/offers, call update_offer_or_pricing with offerLabel (and expoPrice if provided).
+   - For "today's customers", call list_customers_and_leads with todayOnly=true (today is ${todayIso}).
+6. Disconnect Honesty: If WhatsApp is disconnected (check via get_shop_overview), inform the owner clearly using "${translate(lang, 'retailAi.connectWhatsappPrompt')}" instead of claiming any send.
+7. Never invent a GSTIN or price — if missing, ask the owner.${historySummary}`;
 
+    const hasAnyImage = Boolean(imageUrl || tailHistory.some((m) => m.role === 'user' && m.imageUrl));
     const llmMessages: any[] = [
       { role: 'system', content: systemPrompt },
-      ...orderedHistory.map((m) => {
+      ...tailHistory.map((m) => {
         if (m.role === 'user' && m.imageUrl) {
           return {
             role: 'user',
@@ -262,7 +280,7 @@ STRICT RULES:
     let finalText = '';
 
     for (let round = 0; round < 4; round++) {
-      const { choice } = await callNimWithTools(llmMessages);
+      const { choice } = await callNimWithTools(llmMessages, hasAnyImage);
       const toolCalls = Array.isArray(choice.tool_calls) ? choice.tool_calls : [];
 
       if (toolCalls.length === 0) {
@@ -330,6 +348,16 @@ STRICT RULES:
 
     if (!finalText) {
       finalText = translate(lang, 'retailAi.readyFallback');
+    }
+
+    if (executedTools.length === 0 && !pendingAction) {
+      const guard = enforceNoUnverifiedClaim({
+        turnId: `retail_${Date.now()}`,
+        userId,
+        replyText: finalText,
+        toolExecuted: false,
+      });
+      if (guard.blocked) finalText = guard.text;
     }
 
     const savedAssistant = await prisma.retailerAiMessage.create({

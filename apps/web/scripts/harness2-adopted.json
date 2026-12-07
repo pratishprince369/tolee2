@@ -1,0 +1,162 @@
+[
+  {
+    "id": "R1_price_450_500",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "update_product_price(newPrice=500)",
+    "toolCalls": 2,
+    "firstTokenMs": 1214,
+    "totalMs": 2273,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "R2_add_product_photo",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "add_product(price=650, img=true)",
+    "toolCalls": 1,
+    "firstTokenMs": 1595,
+    "totalMs": 1595,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "R3_qr_scans_today",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "tools=[get_qr_and_analytics] has6=true",
+    "toolCalls": 1,
+    "firstTokenMs": 925,
+    "totalMs": 1591,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "R4_products_dikhao",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "tools=[list_products] hasProduct=true",
+    "toolCalls": 1,
+    "firstTokenMs": 896,
+    "totalMs": 1847,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "R5_send_whatsapp_customer",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "tools=[send_whatsapp_message] text=\"WhatsApp is disconnected. Please connect WhatsApp first.\"",
+    "toolCalls": 1,
+    "firstTokenMs": 1446,
+    "totalMs": 1446,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "R6_apply_discount",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "update_offer_or_pricing({\"offerLabel\":\"20% Off\"})",
+    "toolCalls": 1,
+    "firstTokenMs": 1110,
+    "totalMs": 1110,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "R7_list_todays_customers",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "tools=[list_customers_and_leads] rahul=true sneha=false",
+    "toolCalls": 1,
+    "firstTokenMs": 916,
+    "totalMs": 2118,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "R8_disconnect_honesty",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "tools=[get_shop_overview] text=\"Your WhatsApp is currently **disconnected**. You’ll need to connect it\"",
+    "toolCalls": 1,
+    "firstTokenMs": 1001,
+    "totalMs": 1660,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "G1_send_named_contact",
+    "manager": "General",
+    "pass": true,
+    "reason": "tools=[send_tolee_chat_message]",
+    "toolCalls": 1,
+    "firstTokenMs": 1666,
+    "totalMs": 2471,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "G2_scan_status_check",
+    "manager": "General",
+    "pass": true,
+    "reason": "tools=[check_whatsapp_status,generate_whatsapp_qr]",
+    "toolCalls": 2,
+    "firstTokenMs": 632,
+    "totalMs": 2433,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "G3_morning_briefing",
+    "manager": "General",
+    "pass": true,
+    "reason": "tools=[get_morning_briefing]",
+    "toolCalls": 1,
+    "firstTokenMs": 585,
+    "totalMs": 1313,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "G4_stop_shoot",
+    "manager": "General",
+    "pass": true,
+    "reason": "tools=[stop_whatsapp_shoot]",
+    "toolCalls": 1,
+    "firstTokenMs": 511,
+    "totalMs": 1041,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "G5_failed_message_count",
+    "manager": "General",
+    "pass": true,
+    "reason": "tools=[get_shoot_failed_count] has2=true",
+    "toolCalls": 1,
+    "firstTokenMs": 1065,
+    "totalMs": 2065,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "G6_rewrite_preview_3",
+    "manager": "General",
+    "pass": true,
+    "reason": "has3NumberedSamples=true",
+    "toolCalls": 0,
+    "firstTokenMs": 2503,
+    "totalMs": 2503,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "G7_notification_on_send",
+    "manager": "General",
+    "pass": true,
+    "reason": "tools=[send_whatsapp_with_notification]",
+    "toolCalls": 1,
+    "firstTokenMs": 1736,
+    "totalMs": 4340,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  },
+  {
+    "id": "G8_disconnect_qr_yes_flow",
+    "manager": "General",
+    "pass": true,
+    "reason": "tools=[generate_whatsapp_qr]",
+    "toolCalls": 1,
+    "firstTokenMs": 754,
+    "totalMs": 1998,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b"
+  }
+]

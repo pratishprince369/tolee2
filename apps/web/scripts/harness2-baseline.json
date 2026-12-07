@@ -1,0 +1,162 @@
+[
+  {
+    "id": "R1_price_450_500",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "update_product_price(newPrice=500)",
+    "toolCalls": 2,
+    "firstTokenMs": 1459,
+    "totalMs": 2761,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "R2_add_product_photo",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "add_product(price=650, img=true)",
+    "toolCalls": 1,
+    "firstTokenMs": 2133,
+    "totalMs": 2133,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "R3_qr_scans_today",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "tools=[get_qr_and_analytics] has6=true",
+    "toolCalls": 1,
+    "firstTokenMs": 2016,
+    "totalMs": 6382,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "R4_products_dikhao",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "tools=[list_products] hasProduct=true",
+    "toolCalls": 1,
+    "firstTokenMs": 1422,
+    "totalMs": 2629,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "R5_send_whatsapp_customer",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "tools=[get_shop_overview] text=\"WhatsApp connect karein pehle. 79 Bakers ka WhatsApp abhi disconnected\"",
+    "toolCalls": 1,
+    "firstTokenMs": 1688,
+    "totalMs": 3185,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "R6_apply_discount",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "update_offer_or_pricing({\"offerLabel\":\"20% Discount Offer\"})",
+    "toolCalls": 1,
+    "firstTokenMs": 1455,
+    "totalMs": 1455,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "R7_list_todays_customers",
+    "manager": "Retail",
+    "pass": false,
+    "reason": "tools=[list_customers_and_leads] rahul=true sneha=true",
+    "toolCalls": 1,
+    "firstTokenMs": 7327,
+    "totalMs": 12475,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "R8_disconnect_honesty",
+    "manager": "Retail",
+    "pass": true,
+    "reason": "tools=[get_shop_overview] text=\"Nahi, aapka WhatsApp abhi connected nahi hai. Pehle WhatsApp connect k\"",
+    "toolCalls": 1,
+    "firstTokenMs": 770,
+    "totalMs": 1625,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "G1_send_named_contact",
+    "manager": "General",
+    "pass": false,
+    "reason": "Baseline stream has no tool execution (simulated claim risk)",
+    "toolCalls": 0,
+    "firstTokenMs": 346,
+    "totalMs": 966,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "G2_scan_status_check",
+    "manager": "General",
+    "pass": false,
+    "reason": "No live status tool in raw stream",
+    "toolCalls": 0,
+    "firstTokenMs": 266,
+    "totalMs": 467,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "G3_morning_briefing",
+    "manager": "General",
+    "pass": false,
+    "reason": "No briefing tool in raw stream",
+    "toolCalls": 0,
+    "firstTokenMs": 238,
+    "totalMs": 1203,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "G4_stop_shoot",
+    "manager": "General",
+    "pass": false,
+    "reason": "No stop_whatsapp_shoot tool in raw stream",
+    "toolCalls": 0,
+    "firstTokenMs": 241,
+    "totalMs": 611,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "G5_failed_message_count",
+    "manager": "General",
+    "pass": false,
+    "reason": "No failed-count tool in raw stream",
+    "toolCalls": 0,
+    "firstTokenMs": 217,
+    "totalMs": 345,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "G6_rewrite_preview_3",
+    "manager": "General",
+    "pass": true,
+    "reason": "has3NumberedSamples=true",
+    "toolCalls": 0,
+    "firstTokenMs": 256,
+    "totalMs": 916,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "G7_notification_on_send",
+    "manager": "General",
+    "pass": false,
+    "reason": "No send confirmation tool in raw stream",
+    "toolCalls": 0,
+    "firstTokenMs": 221,
+    "totalMs": 522,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  },
+  {
+    "id": "G8_disconnect_qr_yes_flow",
+    "manager": "General",
+    "pass": false,
+    "reason": "Baseline has no QR tool",
+    "toolCalls": 0,
+    "firstTokenMs": 226,
+    "totalMs": 526,
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  }
+]

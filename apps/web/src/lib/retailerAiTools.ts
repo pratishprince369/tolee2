@@ -58,11 +58,12 @@ export const RETAILER_AI_TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'list_customers_and_leads',
-      description: 'Search or list customers and enquiries/leads of this shop by name or phone number.',
+      description: 'Search or list customers and enquiries/leads of this shop by name, phone number, or todayOnly=true.',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Optional name or mobile number search query' },
+          todayOnly: { type: 'boolean', description: 'Set true to return only customers added today' },
         },
       },
     },
@@ -341,7 +342,12 @@ export async function executeRetailerAiTool(
       if (d10 && !byPhone.has(d10)) byPhone.set(d10, { name: c.customerName, phone: `+91${d10}`, source: c.source || 'CRM', createdAt: c.createdAt });
     }
     let list = Array.from(byPhone.values());
-    if (q) {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (args.todayOnly || q === 'today' || q === todayIso) {
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      list = list.filter((x) => new Date(x.createdAt) >= todayStart);
+    } else if (q) {
       list = list.filter((x) => x.name.toLowerCase().includes(q) || x.phone.includes(q));
     }
     return { success: true, count: list.length, customers: list.slice(0, 50) };

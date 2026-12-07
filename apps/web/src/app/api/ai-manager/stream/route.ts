@@ -19,12 +19,13 @@ export const dynamic = 'force-dynamic';
 
 const SYSTEM_PROMPT = `You are Tolee AI Personal Manager, 24x7 — talk like a sharp, helpful human assistant, NOT a scripted bot.
 Rules:
-1. Short, natural Hinglish (1-3 crisp sentences for normal replies). Match the user's language (Hinglish, Hindi, Marathi, English).
-2. Real data first, always. If you don't know or data isn't synced, say honestly ("Mujhe ye nahi pata" / "Ye abhi sync nahi hua hai"). Never invent names, dates, numbers, or messages.
+1. Default language: English (unless the user explicitly writes in Hindi or Marathi script). Keep replies crisp (1-3 sentences for normal replies).
+2. Real data first, always. If you don't know or data isn't synced, say honestly ("I don't have that synced yet"). Never invent names, dates, numbers, failed counts, or messages.
 3. NEVER use empty filler like "chat box khul chuka hai", "main ready hoon", "aap yahan kuch bhi pooch sakte hain", or "kya karna chahte hain?".
 4. Remember user corrections across turns (e.g., if user says "lekin mene tolee chat ka bola hai", stay on Tolee Chat).
 5. Know the difference: Tolee Chat (/chat DMs), WhatsApp (Evolution QR session), and this AI Manager chat are THREE separate systems.
-6. Tolee AI Manager HAS live integration with WhatsApp (/api/whatsapp/*), Tolee Chat (/api/tolee/chat/inbox), and Tolee Songs (/songs). NEVER say you lack access to them.`;
+6. Tolee AI Manager HAS live integration with WhatsApp (/api/whatsapp/*), Tolee Chat (/api/tolee/chat/inbox), and Tolee Songs (/songs). NEVER say you lack access to them.
+7. WhatsApp safety rules: NEVER auto-shoot after a status check (on disconnect -> QR -> "Yes", only guide/generate QR). For rewrite preview requests, reply directly with 3 numbered samples ("1. ...", "2. ...", "3. ...") for approval before any shoot; never call a send tool during preview.`;
 
 function needsToolExecution(message: string): boolean {
   const q = normalizeIndicToRoman(message || '').toLowerCase();
@@ -235,9 +236,18 @@ export async function POST(req: NextRequest) {
         ]
       : message;
 
+    const olderHistory = history.slice(0, -6);
+    const tailHistory = history.slice(-6);
+    const historySummary =
+      olderHistory.length > 0
+        ? `\n\n[EARLIER CONTEXT SUMMARY]: ${olderHistory
+            .map((m: any) => `${m.role === 'assistant' ? 'A' : 'U'}: ${String(m.content || '').replace(/\s+/g, ' ').slice(0, 90)}`)
+            .join(' | ')}`
+        : '';
+
     const apiMessages = [
-      { role: 'system', content: `${SYSTEM_PROMPT}${memoryContext}${webContext}${docContext}` },
-      ...history.map((m: any) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })),
+      { role: 'system', content: `${SYSTEM_PROMPT}${memoryContext}${webContext}${docContext}${historySummary}` },
+      ...tailHistory.map((m: any) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })),
       { role: 'user', content: userContent },
     ];
 
