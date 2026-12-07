@@ -611,15 +611,19 @@ export function isValidUpiId(upiId: string | null | undefined): boolean {
 export function buildUpiPayLink(invoice: {
   sellerUpiId?: string | null;
   sellerName: string;
-  grandTotal: number;
-  invoiceNumber: string;
+  grandTotal?: number | null;
+  invoiceNumber?: string | null;
 }): string | null {
   if (!isValidUpiId(invoice.sellerUpiId)) return null;
   const pa = String(invoice.sellerUpiId).trim();
   const pn = String(invoice.sellerName || '').trim() || 'Shop';
-  const am = Number(invoice.grandTotal || 0).toFixed(2);
-  const tn = `Bill ${String(invoice.invoiceNumber || '').trim()}`;
-  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&am=${am}&cu=INR&tn=${encodeURIComponent(tn)}`;
+  if (invoice.grandTotal != null && Number(invoice.grandTotal) > 0) {
+    const am = Number(invoice.grandTotal).toFixed(2);
+    const tn = `Bill ${String(invoice.invoiceNumber || '').trim()}`;
+    return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&am=${am}&cu=INR&tn=${encodeURIComponent(tn)}`;
+  }
+  const tn = `Tolee ${pn} payment`;
+  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&cu=INR&tn=${encodeURIComponent(tn)}`;
 }
 
 export async function generateGstInvoicePdfBase64(invoice: {

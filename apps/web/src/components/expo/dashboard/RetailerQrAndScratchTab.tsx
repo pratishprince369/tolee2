@@ -152,6 +152,59 @@ export function RetailerQrAndScratchTab({
                 </Button>
               </div>
             </div>
+
+            {/* Tolee Scanner / Counter QR Card */}
+            {qrData.counterQrDataUrl && (
+              <div className="md:col-span-2 pt-5 border-t border-slate-200 dark:border-zinc-800 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+                <div className="p-6 rounded-3xl bg-gradient-to-b from-emerald-700 to-slate-900 text-white text-center space-y-3 shadow-xl max-w-xs mx-auto w-full">
+                  <div className="text-xs font-black uppercase tracking-widest text-amber-300">Tolee Scanner • Counter QR</div>
+                  <div className="text-lg font-black">{listing.brandName}</div>
+                  <div className="bg-white p-3 rounded-2xl inline-block">
+                    <img src={qrData.counterQrDataUrl} alt="Tolee Counter QR Code" className="w-48 h-48" />
+                  </div>
+                  <p className="text-[11px] text-emerald-100">
+                    Scan at counter → Enter Name &amp; Mobile → Pay directly via UPI
+                  </p>
+                  <div className="text-[10px] font-mono text-emerald-200/80 break-all">{qrData.counterQrUrl}</div>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <div className="font-black text-sm">Tolee Counter QR (UPI Pay + CRM Capture)</div>
+                  <p className="text-[11px] text-slate-500">
+                    Print this QR and keep it at your billing counter. Customers scan it, enter their name &amp; 10-digit mobile number (saved directly to your CRM as <strong>Counter QR scan</strong>), and pay to your saved UPI ID.
+                  </p>
+                  <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-200 dark:border-zinc-700">
+                    <div className="text-[10px] text-slate-400 uppercase font-bold">Configured Shop UPI ID</div>
+                    <div className="text-xs font-black mt-0.5">
+                      {qrData.upiValid ? (
+                        <span className="text-emerald-700">{qrData.upiId}</span>
+                      ) : (
+                        <span className="text-amber-700">Not set / invalid — add your UPI ID in §11 GST Settings</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={qrData.counterQrDataUrl}
+                      download={`${listing.slug}-tolee-counter-qr.png`}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white font-black text-xs"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Download Counter QR PNG
+                    </a>
+                    <Link
+                      href={`/expo/${listing.slug}?scan=1`}
+                      target="_blank"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white font-bold text-xs"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Test Counter Scan Link
+                    </Link>
+                    <Button variant="outline" onClick={() => window.print()} className="rounded-xl text-xs font-bold">
+                      Print Counter QR
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <p className="text-xs text-slate-500">Generating standee...</p>

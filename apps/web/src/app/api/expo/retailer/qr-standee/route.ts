@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { prisma } from '@/lib/prisma';
 import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 import { getExpoRetailerActor } from '@/lib/expoListingAuth';
+import { isValidUpiId } from '@/lib/gstBillingEngine';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,11 +48,23 @@ export async function GET(req: Request) {
       });
     }
 
-    const qrDataUrl = await QRCode.toDataURL(standee.targetUrl, {
-      width: 600,
-      margin: 2,
-      color: { dark: '#0F172A', light: '#FFFFFF' },
-    });
+    const counterQrUrl = `${getBaseSiteUrl()}/expo/${resolved.listing.slug}?scan=1`;
+    const [qrDataUrl, counterQrDataUrl, listingMeta] = await Promise.all([
+      QRCode.toDataURL(standee.targetUrl, {
+        width: 600,
+        margin: 2,
+        color: { dark: '#0F172A', light: '#FFFFFF' },
+      }),
+      QRCode.toDataURL(counterQrUrl, {
+        width: 600,
+        margin: 2,
+        color: { dark: '#0F172A', light: '#FFFFFF' },
+      }),
+      prisma.expoListing.findUnique({
+        where: { id: resolved.listing.id },
+        select: { upiId: true },
+      }),
+    ]);
 
     const recentScans = await prisma.qRScanEvent.findMany({
       where: { standeeId: standee.id },
@@ -69,6 +82,10 @@ export async function GET(req: Request) {
         repeatScans,
       },
       qrDataUrl,
+      counterQrUrl,
+      counterQrDataUrl,
+      upiId: listingMeta?.upiId || null,
+      upiValid: isValidUpiId(listingMeta?.upiId),
       recentScans,
       methodology: 'Unique visitors combine authenticated userId, a persistent 30-day anonymous browser cookie (tolee_qr_vid), and daily salted IP+User-Agent hashing so repeated refreshes do not inflate unique scan metrics.',
     });

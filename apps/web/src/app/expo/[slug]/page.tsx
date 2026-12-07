@@ -14,6 +14,7 @@ interface PageProps {
   searchParams?: {
     src?: string;
     qrId?: string;
+    scan?: string;
   };
 }
 
@@ -93,6 +94,8 @@ export default async function ExpoBusinessMicrositePage({ params, searchParams }
     searchParams?.qrId ||
     (searchParams?.src === 'qr' ? listing.qrStandee?.standeeCode || null : null);
 
+  const isCounterScan = searchParams?.scan === '1';
+
   return (
     <ExpoMicrositeView
       listing={listing}
@@ -101,6 +104,7 @@ export default async function ExpoBusinessMicrositePage({ params, searchParams }
       initialFollowStatus={initialFollowStatus}
       qrStandeeCode={qrStandeeCode}
       qrStandeeId={listing.qrStandee?.id || null}
+      isCounterScan={isCounterScan}
     />
   );
 }

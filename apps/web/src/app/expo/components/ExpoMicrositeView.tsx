@@ -33,6 +33,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toggleFollow } from '@/actions/user';
 import { StandeeLeadPopup } from './StandeeLeadPopup';
+import { CounterScanPayPopup } from './CounterScanPayPopup';
 
 interface ExpoMicrositeViewProps {
   listing: any;
@@ -41,6 +42,7 @@ interface ExpoMicrositeViewProps {
   initialFollowStatus?: 'approved' | 'pending' | null;
   qrStandeeCode?: string | null;
   qrStandeeId?: string | null;
+  isCounterScan?: boolean;
 }
 
 export function ExpoMicrositeView({
@@ -50,6 +52,7 @@ export function ExpoMicrositeView({
   initialFollowStatus = null,
   qrStandeeCode = null,
   qrStandeeId = null,
+  isCounterScan = false,
 }: ExpoMicrositeViewProps) {
   const router = useRouter();
   const [followStatus, setFollowStatus] = useState<'approved' | 'pending' | null>(initialFollowStatus);
@@ -237,13 +240,21 @@ export function ExpoMicrositeView({
 
   return (
     <div className="min-h-screen bg-[#F1F5F9] dark:bg-black font-sans pb-24 md:pb-12 text-slate-800 dark:text-zinc-100">
-      <StandeeLeadPopup
-        listingId={listing.id}
-        brandName={listing.brandName}
-        logoUrl={listing.logoUrl || listing.thumbnailUrl}
-        qrStandeeCode={qrStandeeCode}
-        isOwner={isOwner}
-      />
+      {isCounterScan ? (
+        <CounterScanPayPopup
+          listingId={listing.id}
+          brandName={listing.brandName}
+          upiId={listing.upiId}
+        />
+      ) : (
+        <StandeeLeadPopup
+          listingId={listing.id}
+          brandName={listing.brandName}
+          logoUrl={listing.logoUrl || listing.thumbnailUrl}
+          qrStandeeCode={qrStandeeCode}
+          isOwner={isOwner}
+        />
+      )}
       {listing.isDemo && (
         <div className="bg-amber-400 text-slate-950 text-center px-4 py-2 text-xs font-black flex flex-wrap items-center justify-center gap-3">
           <span>DEMO STOREFRONT — SAMPLE BUSINESS MICROSITE (NO REAL PURCHASES OR PRODUCTION MESSAGES)</span>
