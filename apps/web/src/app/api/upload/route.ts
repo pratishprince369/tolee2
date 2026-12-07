@@ -48,6 +48,23 @@ export async function POST(request: Request) {
     const isDoc = isPdf || /\.(doc|docx|xls|xlsx|ppt|pptx|txt|rtf|csv|zip|rar|7z|tar|gz)$/i.test(file.name);
     const resourceType = isVideo ? 'video' : (isPdf ? 'auto' : (isDoc ? 'raw' : (isImage ? 'image' : 'auto')));
 
+    // Verify Cloudinary configuration before streaming
+    const missingCloudinary = [
+      !process.env.CLOUDINARY_CLOUD_NAME && 'CLOUDINARY_CLOUD_NAME',
+      !process.env.CLOUDINARY_API_KEY && 'CLOUDINARY_API_KEY',
+      !process.env.CLOUDINARY_API_SECRET && 'CLOUDINARY_API_SECRET',
+    ].filter(Boolean) as string[];
+    if (missingCloudinary.length > 0) {
+      console.error('[Upload] Missing Cloudinary env vars:', missingCloudinary.join(', '));
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Storage not configured (missing ${missingCloudinary.join(', ')}).`,
+        },
+        { status: 503 }
+      );
+    }
+
     // Upload to Cloudinary using isolated storage folder
     try {
       const result = await new Promise((resolve, reject) => {
@@ -73,11 +90,15 @@ export async function POST(request: Request) {
         resourceType: result.resource_type
       });
     } catch (uploadError: any) {
-      console.error("[Upload] Cloudinary stream upload failure:", uploadError.message);
-      return NextResponse.json({ 
-        success: false, 
-        error: 'Upload to storage provider failed. Please try again later.'
-      }, { status: 502 });
+      const detail = String(uploadError?.message || uploadError || 'Cloudinary upload error').trim();
+      console.error('[Upload] Cloudinary stream upload failure:', detail);
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Storage upload failed: ${detail}`,
+        },
+        { status: 502 }
+      );
     }
   } catch (error: any) {
     return createSafeErrorResponse(error, 500, 'Failed to process file upload.', 'API_UPLOAD');
