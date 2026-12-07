@@ -97,6 +97,25 @@ export async function POST(req: NextRequest) {
         : null;
 
     const result = await prisma.$transaction(async (tx) => {
+      if (orderId.startsWith('tolee_listing_')) {
+        const feePayment = await tx.listingFeePayment.findUnique({ where: { orderId } });
+        if (!feePayment) {
+          return { missingOrder: true };
+        }
+        if (feePayment.status === 'PAID' || feePayment.status === 'USED') {
+          return { duplicate: true, paymentId: feePayment.id };
+        }
+        await tx.listingFeePayment.update({
+          where: { orderId },
+          data: {
+            status: 'PAID',
+            cfPaymentId: cfPaymentId || feePayment.cfPaymentId,
+            webhookVerifiedAt: new Date(),
+          },
+        });
+        return { duplicate: false, paymentId: feePayment.id, listingFeePaid: true };
+      }
+
       // Idempotency check: skip if ledger entry already exists for this orderId
       const existingLedger = await tx.shopWalletLedger.findUnique({ where: { orderId } });
       if (existingLedger) {

@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 
 export const CASHFREE_API_VERSION = '2023-08-01';
 export const CASHFREE_SANDBOX_BASE_URL = 'https://sandbox.cashfree.com/pg';
+// Single source of truth for Expo Listing Fee (₹1 sandbox test; change to 999 for production)
+export const LISTING_FEE_AMOUNT = 1;
 
 export function getCashfreeConfig() {
   const clientId = (process.env.CASHFREE_CLIENT_ID || '').trim();
