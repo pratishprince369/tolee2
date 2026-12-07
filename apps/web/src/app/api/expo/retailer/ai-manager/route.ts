@@ -12,6 +12,8 @@ import { translate } from '@/lib/i18n';
 import { getUserPreferredLanguage } from '@/lib/i18n/server';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, no-cache, must-revalidate' };
 
 function formatPendingSummary(toolName: string, args: any): string {
   switch (toolName) {
@@ -133,7 +135,7 @@ export async function GET(req: Request) {
       orderBy: { createdAt: 'asc' },
       take: 60,
     });
-    return NextResponse.json({ success: true, messages });
+    return NextResponse.json({ success: true, messages }, { headers: NO_STORE_HEADERS });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err?.message || 'Failed to load chat' }, { status: 500 });
   }
@@ -341,7 +343,7 @@ STRICT RULES:
       },
     });
 
-    return NextResponse.json({ success: true, message: savedAssistant });
+    return NextResponse.json({ success: true, message: savedAssistant }, { headers: NO_STORE_HEADERS });
   } catch (err: any) {
     console.error('[POST /api/expo/retailer/ai-manager]:', err?.message || err);
     return NextResponse.json({ success: false, error: err?.message || 'Retail AI Manager error' }, { status: 500 });

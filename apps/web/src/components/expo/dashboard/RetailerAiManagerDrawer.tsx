@@ -29,9 +29,10 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
     if (!listing?.id) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/expo/retailer/ai-manager?listingId=${encodeURIComponent(listing.id)}`, {
-        cache: 'no-store',
-      });
+      const res = await fetch(
+        `/api/expo/retailer/ai-manager?listingId=${encodeURIComponent(listing.id)}&ts=${Date.now()}`,
+        { cache: 'no-store' }
+      );
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
         setMessages(data.messages || []);
@@ -102,10 +103,12 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success && data.message) {
-        await loadHistory();
+        setMessages((prev) => [...prev, data.message]);
       } else {
-        setErrorMsg(data?.error || 'Could not reach Retail AI Manager.');
+        setErrorMsg(data?.error || "Couldn't reach the AI service, please try again.");
       }
+    } catch {
+      setErrorMsg("Couldn't reach the AI service, please try again.");
     } finally {
       setSending(false);
     }
@@ -125,11 +128,17 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
-        await loadHistory();
+        if (data.message) {
+          setMessages((prev) => [...prev, data.message]);
+        } else {
+          await loadHistory();
+        }
         if (data.mutated) onDataChanged();
       } else {
         setErrorMsg(data?.error || 'Action failed.');
       }
+    } catch {
+      setErrorMsg("Couldn't reach the AI service, please try again.");
     } finally {
       setSending(false);
     }
