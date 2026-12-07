@@ -678,22 +678,8 @@ export default function AdsManagerPage() {
                   <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Wallet Balance</span>
                   <Wallet className="h-5 w-5 text-[#00ba88]" />
                 </div>
-                <h3 className="mt-3 text-3xl font-extrabold tracking-tight text-[#0a1530] flex items-center gap-2 flex-wrap">
+                <h3 className="mt-3 text-3xl font-extrabold tracking-tight text-[#0a1530] flex items-center gap-2.5">
                   <span>₹{wallet?.balance?.toLocaleString('en-IN') || '0.00'}</span>
-                  {cfRechargeConfig.isSandboxConfigured ? (
-                    <button
-                      onClick={() => {
-                        setDepositError('');
-                        setDepositSuccess('');
-                        setCfPayData(null);
-                        setShowDepositModal(true);
-                      }}
-                      className="px-2.5 py-1.5 bg-[#00ba88] hover:bg-[#00ba88]/90 text-white text-xs font-bold rounded-xl shadow-sm transition-all flex items-center gap-1"
-                    >
-                      <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-                      Add Funds
-                    </button>
-                  ) : null}
                   <button
                     onClick={() => {
                       setTransferError('');
@@ -710,7 +696,6 @@ export default function AdsManagerPage() {
               <p className="mt-2 text-xs text-[#00ba88] font-bold flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5" />
                 Paid: ₹{(wallet?.realBalance ?? 0).toLocaleString('en-IN')} • Promo: ₹{(wallet?.promoBalance ?? (wallet?.balance ?? 2500)).toLocaleString('en-IN')}
-              </p>
               </p>
             </div>
 
@@ -1136,25 +1121,19 @@ export default function AdsManagerPage() {
                     ₹{wallet?.balance?.toLocaleString('en-IN') || '0.00'}
                   </h2>
                   <div className="flex items-center gap-1.5 ml-auto">
-                    {cfRechargeConfig.isSandboxConfigured ? (
-                      <button
-                        onClick={() => {
-                          setDepositError('');
-                          setDepositSuccess('');
-                          setCfPayData(null);
-                          setShowDepositModal(true);
-                        }}
-                        className="px-2.5 py-1.5 bg-[#00ba88] hover:bg-[#00ba88]/90 text-white text-xs font-bold rounded-xl shadow-md transition-all hover:scale-105 active:scale-95 shrink-0 flex items-center gap-1"
-                        title="Recharge Wallet via Cashfree UPI"
-                      >
-                        <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-                        Recharge Wallet
-                      </button>
-                    ) : (
-                      <span className="text-[10px] text-amber-300 font-semibold px-2 py-1 bg-white/10 rounded-lg">
-                        Cashfree recharge unavailable
-                      </span>
-                    )}
+                    <button
+                      onClick={() => {
+                        setDepositError(cfRechargeConfig.isSandboxConfigured ? '' : 'Cashfree recharge is currently unavailable.');
+                        setDepositSuccess('');
+                        setCfPayData(null);
+                        setShowDepositModal(true);
+                      }}
+                      className="px-2.5 py-1.5 bg-[#00ba88] hover:bg-[#00ba88]/90 text-white text-xs font-bold rounded-xl shadow-md transition-all hover:scale-105 active:scale-95 shrink-0 flex items-center gap-1"
+                      title="Add Money from Bank"
+                    >
+                      <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+                      Add Money
+                    </button>
                     <button
                       onClick={() => {
                         setTransferError('');
@@ -2348,7 +2327,7 @@ export default function AdsManagerPage() {
                 >
                   {cfPayData?.paidConfirmed ? 'Done' : 'Cancel'}
                 </button>
-                {!cfPayData && (
+                {!cfPayData && cfRechargeConfig.isSandboxConfigured && (
                   <button
                     type="button"
                     disabled={depositLoading || !depositAmount}
