@@ -3529,6 +3529,7 @@ model ExpoListing {
   paymentTxnId      String?
   paymentDate       DateTime?
   packageExpiryDate DateTime?
+  listingFeeOrderId String?
   cashfreeEnabled   Boolean           @default(false)
 
   // Administrative Tracking
@@ -4342,4 +4343,24 @@ model CashfreeWebhookLog {
   createdAt      DateTime @default(now())
 
   @@index([orderId, createdAt])
+}
+
+model ListingFeePayment {
+  id                String    @id @default(cuid())
+  orderId           String    @unique
+  userId            String
+  amount            Float
+  currency          String    @default("INR")
+  paymentSessionId  String
+  cfOrderId         String?
+  cfPaymentId       String?
+  status            String    @default("ACTIVE") // ACTIVE, PAID, USED
+  listingId         String?   @unique
+  env               String    @default("sandbox")
+  webhookVerifiedAt DateTime?
+  consumedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId, status, createdAt])
 }

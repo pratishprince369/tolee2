@@ -89,11 +89,35 @@ export async function POST(req: Request) {
       // Step 4: Slug & Microsite
       customSlug,
 
-      // Step 5: Package
+      // Step 5: Package & Listing Fee Order
       packageId,
       amountPaid,
-      paymentTxnId
+      paymentTxnId,
+      listingFeeOrderId,
     } = body;
+
+    if (!listingFeeOrderId || !String(listingFeeOrderId).trim()) {
+      return NextResponse.json(
+        { success: false, error: 'Listing fee payment is required before creating a listing.' },
+        { status: 402 }
+      );
+    }
+
+    const feeOrderId = String(listingFeeOrderId).trim();
+    const verifiedFee = await prisma.listingFeePayment.findFirst({
+      where: {
+        orderId: feeOrderId,
+        userId,
+        status: 'PAID',
+        listingId: null,
+      },
+    });
+    if (!verifiedFee) {
+      return NextResponse.json(
+        { success: false, error: 'Listing fee payment is not verified or has already been used for another listing.' },
+        { status: 402 }
+      );
+    }
 
     if (!brandName?.trim() || !category || !productName?.trim() || !contactNumber || !city) {
       return NextResponse.json(
@@ -122,8 +146,16 @@ export async function POST(req: Request) {
     const exp = Number(expoPrice) || orig;
     const computedDiscount = orig > exp ? Math.round(((orig - exp) / orig) * 100) : (discountPct || 0);
 
-    // Save in database inside transaction
+    // Save in database inside transaction (atomically consume the 1-time listing fee payment)
     const listing = await prisma.$transaction(async (tx) => {
+      // Ensure payment is still unused inside transaction (1 payment = 1 listing)
+      const lockCheck = await tx.listingFeePayment.findFirst({
+        where: { orderId: feeOrderId, userId, status: 'PAID', listingId: null },
+      });
+      if (!lockCheck) {
+        throw new Error('LISTING_FEE_ALREADY_USED');
+      }
+
       const created = await tx.expoListing.create({
         data: {
           userId,
@@ -161,10 +193,11 @@ export async function POST(req: Request) {
           tags: Array.isArray(tags) ? tags : [],
           features: Array.isArray(features) ? features : [],
           thumbnailUrl: thumbnailUrl || logoUrl || null,
-          amountPaid: Number(amountPaid) || 0,
-          paymentStatus: paymentTxnId ? 'MANUAL_VERIFIED' : 'PENDING',
-          paymentTxnId: paymentTxnId || null,
-          paymentDate: paymentTxnId ? new Date() : null,
+          amountPaid: verifiedFee.amount,
+          paymentStatus: 'PAID',
+          paymentTxnId: verifiedFee.cfPaymentId || feeOrderId,
+          paymentDate: verifiedFee.webhookVerifiedAt || new Date(),
+          listingFeeOrderId: feeOrderId,
           microsite: {
             create: {
               template: 'vcard-modern-1',
@@ -210,6 +243,15 @@ export async function POST(req: Request) {
         }
       });
 
+      await tx.listingFeePayment.update({
+        where: { id: lockCheck.id },
+        data: {
+          status: 'USED',
+          listingId: created.id,
+          consumedAt: new Date(),
+        },
+      });
+
       return created;
     });
 
@@ -219,6 +261,12 @@ export async function POST(req: Request) {
       listing
     });
   } catch (err: any) {
+    if (err?.message === 'LISTING_FEE_ALREADY_USED') {
+      return NextResponse.json(
+        { success: false, error: 'This listing fee payment has already been used for another listing.' },
+        { status: 402 }
+      );
+    }
     console.error('Error creating expo listing:', err);
     return NextResponse.json({ success: false, error: err.message || 'Failed to create listing' }, { status: 500 });
   }
