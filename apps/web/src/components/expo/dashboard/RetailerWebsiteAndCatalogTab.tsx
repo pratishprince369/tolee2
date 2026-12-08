@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Globe, ShoppingBag, Image as ImageIcon, Tag, Save, Plus, Trash2, Pencil, X, ExternalLink, Lock, Megaphone } from 'lucide-react';
+import { Globe, ShoppingBag, Image as ImageIcon, Tag, Save, Plus, Trash2, Pencil, X, Upload, ExternalLink, Lock, Megaphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 export function RetailerWebsiteAndCatalogTab({
@@ -51,6 +51,45 @@ export function RetailerWebsiteAndCatalogTab({
   const [newProd, setNewProd] = useState({ name: '', price: '', originalPrice: '', description: '', imageUrl: '' });
   const [editingProd, setEditingProd] = useState<{ id: string; name: string; price: string; imageUrl: string; description: string } | null>(null);
   const [savingProdEdit, setSavingProdEdit] = useState(false);
+  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+
+  const uploadImageFile = async (key: string, file: File | undefined, onUrl: (url: string) => void) => {
+    if (!file || !canEdit) return;
+    setUploadingKey(key);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/upload', { method: 'POST', body: fd });
+      const d = await res.json().catch(() => null);
+      if (res.ok && d?.url) {
+        onUrl(d.url);
+      } else {
+        alert(d?.error || 'Image upload failed.');
+      }
+    } catch {
+      alert('Network error uploading image.');
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  const renderUploadButton = (key: string, onUrl: (url: string) => void) => (
+    <label className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 font-bold text-[11px] cursor-pointer hover:bg-teal-100 shrink-0">
+      <Upload className="w-3.5 h-3.5" />
+      <span>{uploadingKey === key ? 'Uploading...' : 'Upload'}</span>
+      <input
+        type="file"
+        accept="image/*"
+        disabled={!canEdit || uploadingKey === key}
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          void uploadImageFile(key, f, onUrl);
+        }}
+      />
+    </label>
+  );
   const [newService, setNewService] = useState({ title: '', content: '', sectionType: 'services' });
   const [newGallery, setNewGallery] = useState({ title: '', mediaUrl: '' });
 
@@ -203,11 +242,17 @@ export function RetailerWebsiteAndCatalogTab({
           </div>
           <div>
             <label className="block font-bold mb-1">Logo URL</label>
-            <input type="url" value={siteForm.logoUrl} onChange={(e) => setSiteForm({ ...siteForm, logoUrl: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+            <div className="flex items-center gap-1.5">
+              <input type="url" value={siteForm.logoUrl} onChange={(e) => setSiteForm({ ...siteForm, logoUrl: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+              {renderUploadButton('site-logo', (url) => setSiteForm((p) => ({ ...p, logoUrl: url })))}
+            </div>
           </div>
           <div>
             <label className="block font-bold mb-1">Cover / Banner URL</label>
-            <input type="url" value={siteForm.coverUrl} onChange={(e) => setSiteForm({ ...siteForm, coverUrl: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+            <div className="flex items-center gap-1.5">
+              <input type="url" value={siteForm.coverUrl} onChange={(e) => setSiteForm({ ...siteForm, coverUrl: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+              {renderUploadButton('site-cover', (url) => setSiteForm((p) => ({ ...p, coverUrl: url, bannerUrl: url })))}
+            </div>
           </div>
           <div>
             <label className="block font-bold mb-1">City</label>
@@ -272,7 +317,10 @@ export function RetailerWebsiteAndCatalogTab({
           <form onSubmit={addProduct} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
             <input type="text" required placeholder="Product Name *" value={newProd.name} onChange={(e) => setNewProd({ ...newProd, name: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
             <input type="number" required placeholder="Price (₹) *" value={newProd.price} onChange={(e) => setNewProd({ ...newProd, price: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
-            <input type="url" placeholder="Product Image URL" value={newProd.imageUrl} onChange={(e) => setNewProd({ ...newProd, imageUrl: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+            <div className="flex items-center gap-1.5">
+              <input type="url" placeholder="Product Image URL" value={newProd.imageUrl} onChange={(e) => setNewProd({ ...newProd, imageUrl: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+              {renderUploadButton('new-prod', (url) => setNewProd((p) => ({ ...p, imageUrl: url })))}
+            </div>
             <Button type="submit" disabled={!canEdit} className="bg-teal-600 text-white font-bold rounded-xl text-xs">
               <Plus className="w-3.5 h-3.5 mr-1" /> Add Product
             </Button>
@@ -331,13 +379,16 @@ export function RetailerWebsiteAndCatalogTab({
                       className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
                     />
                   </div>
-                  <input
-                    type="text"
-                    placeholder="Product Image URL"
-                    value={editingProd.imageUrl}
-                    onChange={(e) => setEditingProd({ ...editingProd, imageUrl: e.target.value })}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      placeholder="Product Image URL"
+                      value={editingProd.imageUrl}
+                      onChange={(e) => setEditingProd({ ...editingProd, imageUrl: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                    />
+                    {renderUploadButton(`edit-prod-${editingProd.id}`, (url) => setEditingProd((prev) => (prev ? { ...prev, imageUrl: url } : prev)))}
+                  </div>
                   <input
                     type="text"
                     placeholder="Short Product Description"
@@ -446,7 +497,10 @@ export function RetailerWebsiteAndCatalogTab({
           <span>Store Gallery ({gallery.length} / {entitlements.maxGalleryItems || 30})</span>
         </h2>
         <form onSubmit={addGalleryItem} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-          <input type="url" required placeholder="Image / Media URL *" value={newGallery.mediaUrl} onChange={(e) => setNewGallery({ ...newGallery, mediaUrl: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+          <div className="flex items-center gap-1.5">
+            <input type="url" required placeholder="Image / Media URL *" value={newGallery.mediaUrl} onChange={(e) => setNewGallery({ ...newGallery, mediaUrl: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+            {renderUploadButton('new-gallery', (url) => setNewGallery((p) => ({ ...p, mediaUrl: url })))}
+          </div>
           <input type="text" placeholder="Caption (Optional)" value={newGallery.title} onChange={(e) => setNewGallery({ ...newGallery, title: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
           <Button type="submit" disabled={!canEdit} className="bg-teal-600 text-white font-bold rounded-xl text-xs">
             <Plus className="w-3.5 h-3.5 mr-1" /> Add Image
