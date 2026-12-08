@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Globe, ShoppingBag, Image as ImageIcon, Tag, Save, Plus, Trash2, ExternalLink, Lock, Megaphone } from 'lucide-react';
+import { Globe, ShoppingBag, Image as ImageIcon, Tag, Save, Plus, Trash2, Pencil, X, ExternalLink, Lock, Megaphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 export function RetailerWebsiteAndCatalogTab({
@@ -49,6 +49,8 @@ export function RetailerWebsiteAndCatalogTab({
   const [savingSite, setSavingSite] = useState(false);
 
   const [newProd, setNewProd] = useState({ name: '', price: '', originalPrice: '', description: '', imageUrl: '' });
+  const [editingProd, setEditingProd] = useState<{ id: string; name: string; price: string; imageUrl: string; description: string } | null>(null);
+  const [savingProdEdit, setSavingProdEdit] = useState(false);
   const [newService, setNewService] = useState({ title: '', content: '', sectionType: 'services' });
   const [newGallery, setNewGallery] = useState({ title: '', mediaUrl: '' });
 
@@ -278,17 +280,127 @@ export function RetailerWebsiteAndCatalogTab({
           </form>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {products.map((p: any) => (
-              <div key={p.id} className="p-3 rounded-2xl border border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-3 text-xs">
-                <div>
-                  <div className="font-bold">{p.name}</div>
-                  <div className="text-teal-600 font-black">₹{p.price}</div>
+            {products.map((p: any) =>
+              editingProd?.id === p.id ? (
+                <form
+                  key={p.id}
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!canEdit || !editingProd) return;
+                    setSavingProdEdit(true);
+                    try {
+                      const res = await fetch(`/api/expo/listings/${listing.id}/products`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          productId: editingProd.id,
+                          name: editingProd.name.trim(),
+                          price: Number(editingProd.price) || 0,
+                          imageUrl: editingProd.imageUrl.trim() || null,
+                          description: editingProd.description.trim() || null,
+                        }),
+                      });
+                      const data = await res.json();
+                      if (!res.ok || !data.success) {
+                        alert(data.error || 'Failed to update product.');
+                      } else {
+                        setEditingProd(null);
+                        onReload();
+                      }
+                    } finally {
+                      setSavingProdEdit(false);
+                    }
+                  }}
+                  className="p-3 rounded-2xl border-2 border-teal-500/70 bg-teal-50/40 dark:bg-teal-950/20 space-y-2 text-xs"
+                >
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Product Name *"
+                      value={editingProd.name}
+                      onChange={(e) => setEditingProd({ ...editingProd, name: e.target.value })}
+                      className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                    />
+                    <input
+                      type="number"
+                      required
+                      placeholder="Price ₹ *"
+                      value={editingProd.price}
+                      onChange={(e) => setEditingProd({ ...editingProd, price: e.target.value })}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Product Image URL"
+                    value={editingProd.imageUrl}
+                    onChange={(e) => setEditingProd({ ...editingProd, imageUrl: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Short Product Description"
+                    value={editingProd.description}
+                    onChange={(e) => setEditingProd({ ...editingProd, description: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingProd(null)}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 font-bold flex items-center gap-1"
+                    >
+                      <X className="w-3 h-3" /> Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingProdEdit}
+                      className="px-3 py-1 rounded-lg bg-teal-600 text-white font-bold flex items-center gap-1"
+                    >
+                      <Save className="w-3 h-3" /> {savingProdEdit ? 'Saving...' : 'Save'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div key={p.id} className="p-3 rounded-2xl border border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-bold truncate">{p.name}</div>
+                    <div className="text-teal-600 font-black">₹{p.price}</div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() =>
+                        setEditingProd({
+                          id: p.id,
+                          name: p.name || '',
+                          price: String(p.price ?? ''),
+                          imageUrl: p.imageUrl || '',
+                          description: p.description || '',
+                        })
+                      }
+                      title="Edit product"
+                      aria-label={`Edit ${p.name}`}
+                      className="text-teal-600 hover:text-teal-800 p-1.5"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => deleteProduct(p.id)}
+                      title="Delete product"
+                      aria-label={`Delete ${p.name}`}
+                      className="text-rose-500 hover:text-rose-700 p-1.5"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-                <button disabled={!canEdit} onClick={() => deleteProduct(p.id)} className="text-rose-500 hover:text-rose-700 p-1.5">
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+              )
+            )}
           </div>
         </div>
 
