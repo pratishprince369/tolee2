@@ -111,7 +111,7 @@ export default function AdsManagerPage() {
           await loadData();
         }
       } catch {}
-    }, 3000);
+    }, 5000);
     return () => clearInterval(iv);
   }, [showDepositModal, cfPayData?.orderId, cfPayData?.paidConfirmed]);
 

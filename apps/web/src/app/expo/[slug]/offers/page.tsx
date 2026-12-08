@@ -5,7 +5,7 @@ import { Metadata } from 'next';
 import { ArrowLeft, Calendar, MessageCircle, Percent, Phone, Sparkles, Tag } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
 
 interface PageProps {
   params: { slug: string };

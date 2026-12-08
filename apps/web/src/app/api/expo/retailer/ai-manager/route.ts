@@ -104,7 +104,7 @@ async function callNimWithTools(messages: any[]) {
             temperature: 0.2,
             max_tokens: 1500,
           }),
-          signal: AbortSignal.timeout(18000),
+          signal: AbortSignal.timeout(12000),
         });
         if (!res.ok) {
           lastErr = new Error(`NIM ${res.status}: ${await res.text().catch(() => '')}`);
@@ -262,7 +262,7 @@ STRICT RULES:
     let pendingAction: { toolName: string; args: any; summary: string } | null = null;
     let finalText = '';
 
-    for (let round = 0; round < 4; round++) {
+    for (let round = 0; round < 3; round++) {
       const { choice } = await callNimWithTools(llmMessages);
       const toolCalls = Array.isArray(choice.tool_calls) ? choice.tool_calls : [];
 

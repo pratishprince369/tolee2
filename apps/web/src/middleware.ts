@@ -195,6 +195,6 @@ export const config = {
      * - _next/image (Next.js image optimization)
      * - favicon.ico (standard favicon)
      */
-    "/((?!_next/static|_next/image|favicon.ico).*)",
+    "/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|manifest.json|sw.js|\\.well-known|.*\\.(?:png|jpg|jpeg|gif|webp|svg|ico|woff2?)$).*)",
   ],
 };

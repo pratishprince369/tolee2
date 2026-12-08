@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { verifyExpoListingAccess } from '@/lib/expoListingAuth';
 import { normalizeEntitlements, resolveRetailerEntitlements } from '@/lib/expoEntitlements';
@@ -287,6 +288,11 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         listingId: updated.id,
         entitlements: normalizeEntitlements(targetPackage.entitlements),
       }).catch(() => {});
+    }
+
+    if (updated?.slug) {
+      revalidatePath(`/expo/${updated.slug}`);
+      revalidatePath(`/expo/${updated.slug}/offers`);
     }
 
     return NextResponse.json({ success: true, listing: updated });
