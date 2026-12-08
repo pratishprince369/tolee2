@@ -34,6 +34,7 @@ import { Badge } from '@/components/ui/badge';
 import { toggleFollow } from '@/actions/user';
 import { StandeeLeadPopup } from './StandeeLeadPopup';
 import { CounterScanPayPopup } from './CounterScanPayPopup';
+import { OffersScanPopup } from './OffersScanPopup';
 
 interface ExpoMicrositeViewProps {
   listing: any;
@@ -43,6 +44,7 @@ interface ExpoMicrositeViewProps {
   qrStandeeCode?: string | null;
   qrStandeeId?: string | null;
   isCounterScan?: boolean;
+  isOffersScan?: boolean;
   cashfreeActive?: boolean;
 }
 
@@ -54,6 +56,7 @@ export function ExpoMicrositeView({
   qrStandeeCode = null,
   qrStandeeId = null,
   isCounterScan = false,
+  isOffersScan = false,
   cashfreeActive = false,
 }: ExpoMicrositeViewProps) {
   const router = useRouter();
@@ -248,6 +251,12 @@ export function ExpoMicrositeView({
           brandName={listing.brandName}
           upiId={listing.upiId}
           cashfreeActive={cashfreeActive}
+        />
+      ) : isOffersScan ? (
+        <OffersScanPopup
+          listingId={listing.id}
+          slug={listing.slug}
+          brandName={listing.brandName}
         />
       ) : (
         <StandeeLeadPopup

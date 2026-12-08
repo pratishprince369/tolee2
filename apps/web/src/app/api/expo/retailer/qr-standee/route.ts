@@ -49,13 +49,19 @@ export async function GET(req: Request) {
     }
 
     const counterQrUrl = `${getBaseSiteUrl()}/expo/${resolved.listing.slug}?scan=1`;
-    const [qrDataUrl, counterQrDataUrl, listingMeta] = await Promise.all([
+    const offersQrUrl = `${getBaseSiteUrl()}/expo/${resolved.listing.slug}?offers=1`;
+    const [qrDataUrl, counterQrDataUrl, offersQrDataUrl, listingMeta] = await Promise.all([
       QRCode.toDataURL(standee.targetUrl, {
         width: 600,
         margin: 2,
         color: { dark: '#0F172A', light: '#FFFFFF' },
       }),
       QRCode.toDataURL(counterQrUrl, {
+        width: 600,
+        margin: 2,
+        color: { dark: '#0F172A', light: '#FFFFFF' },
+      }),
+      QRCode.toDataURL(offersQrUrl, {
         width: 600,
         margin: 2,
         color: { dark: '#0F172A', light: '#FFFFFF' },
@@ -84,6 +90,8 @@ export async function GET(req: Request) {
       qrDataUrl,
       counterQrUrl,
       counterQrDataUrl,
+      offersQrUrl,
+      offersQrDataUrl,
       upiId: listingMeta?.upiId || null,
       upiValid: isValidUpiId(listingMeta?.upiId),
       recentScans,

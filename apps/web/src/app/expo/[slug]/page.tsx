@@ -17,6 +17,7 @@ interface PageProps {
     src?: string;
     qrId?: string;
     scan?: string;
+    offers?: string;
   };
 }
 
@@ -97,6 +98,7 @@ export default async function ExpoBusinessMicrositePage({ params, searchParams }
     (searchParams?.src === 'qr' ? listing.qrStandee?.standeeCode || null : null);
 
   const isCounterScan = searchParams?.scan === '1';
+  const isOffersScan = searchParams?.offers === '1';
   const cashfreeActive = Boolean((listing as any).cashfreeEnabled && isCashfreeConfigured());
 
   if (listing.microsite?.template === 'boutique-79bakers') {
@@ -107,6 +109,7 @@ export default async function ExpoBusinessMicrositePage({ params, searchParams }
         qrStandeeCode={qrStandeeCode}
         qrStandeeId={listing.qrStandee?.id || null}
         isCounterScan={isCounterScan}
+        isOffersScan={isOffersScan}
         cashfreeActive={cashfreeActive}
       />
     );
@@ -121,6 +124,7 @@ export default async function ExpoBusinessMicrositePage({ params, searchParams }
       qrStandeeCode={qrStandeeCode}
       qrStandeeId={listing.qrStandee?.id || null}
       isCounterScan={isCounterScan}
+      isOffersScan={isOffersScan}
       cashfreeActive={cashfreeActive}
     />
   );

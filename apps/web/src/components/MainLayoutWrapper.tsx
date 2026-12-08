@@ -10,7 +10,11 @@ import { cn } from '@/lib/utils';
  */
 export function isStandaloneMicrositeRoute(pathname: string | null): boolean {
   if (!pathname) return false;
-  return pathname === '/expo/krishna-laptops' || pathname.startsWith('/expo/krishna-laptops/');
+  return (
+    pathname === '/expo/krishna-laptops' ||
+    pathname.startsWith('/expo/krishna-laptops/') ||
+    /^\/expo\/[^/]+\/offers\/?$/.test(pathname)
+  );
 }
 
 export function isMobileHeaderHiddenRoute(pathname: string | null): boolean {

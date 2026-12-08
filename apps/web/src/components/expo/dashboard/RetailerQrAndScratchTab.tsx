@@ -216,6 +216,49 @@ export function RetailerQrAndScratchTab({
               </div>
             )}
 
+            {/* Tolee Offers QR Card */}
+            {qrData.offersQrDataUrl && (
+              <div className="md:col-span-2 pt-5 border-t border-slate-200 dark:border-zinc-800 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+                <div className="p-6 rounded-3xl bg-gradient-to-b from-purple-700 to-slate-900 text-white text-center space-y-3 shadow-xl max-w-xs mx-auto w-full">
+                  <div className="text-xs font-black uppercase tracking-widest text-amber-300">Tolee Scanner • Offers QR</div>
+                  <div className="text-lg font-black">{listing.brandName}</div>
+                  <div className="bg-white p-3 rounded-2xl inline-block">
+                    <img src={qrData.offersQrDataUrl} alt="Tolee Offers QR Code" className="w-48 h-48" />
+                  </div>
+                  <p className="text-[11px] text-purple-100">
+                    Scan → Enter Name &amp; Mobile → View Current Store Offers
+                  </p>
+                  <div className="text-[10px] font-mono text-purple-200/80 break-all">{qrData.offersQrUrl}</div>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <div className="font-black text-sm">Offers QR (Shop Offers + CRM Capture)</div>
+                  <p className="text-[11px] text-slate-500">
+                    Customers scan this QR to enter their name &amp; 10-digit mobile number (saved directly to Enquiries &amp; Leads as <strong>Offers QR</strong>) and immediately view all your active offers.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={qrData.offersQrDataUrl}
+                      download={`${listing.slug}-tolee-offers-qr.png`}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-600 text-white font-black text-xs"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Download Offers QR PNG
+                    </a>
+                    <Link
+                      href={`/expo/${listing.slug}?offers=1`}
+                      target="_blank"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white font-bold text-xs"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Test Offers Scan Link
+                    </Link>
+                    <Button variant="outline" onClick={() => window.print()} className="rounded-xl text-xs font-bold">
+                      Print Offers QR
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Cashfree Sandbox Payment & Earnings Ledger (§5: record of earnings only, no payouts) */}
             {cfState.isSandboxConfigured && (
               <div className="md:col-span-2 pt-5 border-t border-slate-200 dark:border-zinc-800 space-y-3">

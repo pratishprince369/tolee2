@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { StandeeLeadPopup } from './StandeeLeadPopup';
 import { CounterScanPayPopup } from './CounterScanPayPopup';
+import { OffersScanPopup } from './OffersScanPopup';
 
 interface Boutique79MicrositeViewProps {
   listing: any;
@@ -35,6 +36,7 @@ interface Boutique79MicrositeViewProps {
   qrStandeeCode?: string | null;
   qrStandeeId?: string | null;
   isCounterScan?: boolean;
+  isOffersScan?: boolean;
   cashfreeActive?: boolean;
 }
 
@@ -78,8 +80,16 @@ export function Boutique79MicrositeView({
   qrStandeeCode = null,
   qrStandeeId = null,
   isCounterScan = false,
+  isOffersScan = false,
   cashfreeActive = false,
 }: Boutique79MicrositeViewProps) {
+  const [effectiveCounterScan, setEffectiveCounterScan] = useState(isCounterScan);
+  const [effectiveOffersScan, setEffectiveOffersScan] = useState(isOffersScan);
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get('scan') === '1') setEffectiveCounterScan(true);
+    if (sp.get('offers') === '1') setEffectiveOffersScan(true);
+  }, []);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -263,13 +273,19 @@ export function Boutique79MicrositeView({
 
   return (
     <div className="min-h-screen pt-20 bg-white text-gray-900 font-sans overflow-x-hidden">
-      {/* Keep Counter QR Scan & Standee Lead CRM Popup intact */}
-      {isCounterScan ? (
+      {/* Keep Counter QR Scan, Offers QR Scan & Standee Lead CRM Popup intact */}
+      {effectiveCounterScan ? (
         <CounterScanPayPopup
           listingId={listing.id}
           brandName={listing.brandName}
           upiId={listing.upiId}
           cashfreeActive={cashfreeActive}
+        />
+      ) : effectiveOffersScan ? (
+        <OffersScanPopup
+          listingId={listing.id}
+          slug={listing.slug}
+          brandName={listing.brandName}
         />
       ) : (
         <StandeeLeadPopup
