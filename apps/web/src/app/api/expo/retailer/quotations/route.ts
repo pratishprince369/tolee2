@@ -123,7 +123,7 @@ export async function GET(req: Request) {
     });
   } catch (err: any) {
     console.error('[GET /api/expo/retailer/quotations]:', err?.message || err);
-    return NextResponse.json({ success: false, error: err?.message || 'Failed to load quotations' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to load quotations. Please try again.' }, { status: 500 });
   }
 }
 
@@ -173,7 +173,7 @@ export async function POST(req: Request) {
         where: { id: listingId },
         select: {
           id: true,
-          ownerUserId: true,
+          userId: true,
           brandName: true,
           address: true,
           city: true,
@@ -228,7 +228,7 @@ export async function POST(req: Request) {
       const quotation = await prisma.expoQuotation.create({
         data: {
           listingId,
-          ownerUserId: listing.ownerUserId,
+          ownerUserId: listing.userId,
           quotationNumber,
           quotationDate: new Date(),
           sellerName: listing.brandName,
@@ -353,6 +353,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
   } catch (err: any) {
     console.error('[POST /api/expo/retailer/quotations]:', err?.message || err);
-    return NextResponse.json({ success: false, error: err?.message || 'Quotation operation failed' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Could not process quotation. Please try again.' }, { status: 500 });
   }
 }

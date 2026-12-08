@@ -39,6 +39,6 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     });
   } catch (err: any) {
     console.error('[GET /api/expo/quotations/[id]/pdf]:', err?.message || err);
-    return NextResponse.json({ success: false, error: err?.message || 'Failed to generate PDF' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to generate quotation PDF. Please try again.' }, { status: 500 });
   }
 }
