@@ -5,9 +5,9 @@ import { prisma } from '@/lib/prisma';
 import {
   LISTING_FEE_AMOUNT,
   createCashfreeOrder,
+  fetchCashfreeOrder,
   getCashfreeConfig,
   isCashfreeConfigured,
-  payCashfreeUpi,
 } from '@/lib/cashfree';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +28,12 @@ export async function GET(req: NextRequest) {
     if (!payment) {
       return NextResponse.json({ success: false, error: 'Payment not found' }, { status: 404 });
     }
-    return NextResponse.json({ success: true, payment });
+    let pgOrderStatus: string | null = null;
+    if (payment.status !== 'PAID' && isCashfreeConfigured()) {
+      const cfOrder = await fetchCashfreeOrder(orderId).catch(() => null);
+      pgOrderStatus = cfOrder?.order_status || null;
+    }
+    return NextResponse.json({ success: true, payment, pgOrderStatus });
   }
 
   // Persisted unused PAID payment for this user (unlocks form if user leaves & returns)
@@ -100,11 +105,7 @@ export async function POST(req: NextRequest) {
       orderNote: `Tolee Expo Listing Fee (₹${LISTING_FEE_AMOUNT})`,
     });
 
-    const payRes = await payCashfreeUpi({
-      paymentSessionId: order.payment_session_id,
-      channel,
-    });
-
+    const cfg = getCashfreeConfig();
     await prisma.listingFeePayment.create({
       data: {
         orderId: order.order_id,
@@ -113,32 +114,23 @@ export async function POST(req: NextRequest) {
         currency: 'INR',
         paymentSessionId: order.payment_session_id,
         cfOrderId: order.cf_order_id ? String(order.cf_order_id) : null,
-        cfPaymentId: payRes.cf_payment_id ? String(payRes.cf_payment_id) : null,
+        cfPaymentId: null,
         status: order.order_status || 'ACTIVE',
-        env: getCashfreeConfig().env,
+        env: cfg.env,
       },
     });
 
-    const payload = payRes?.data?.payload || {};
     return NextResponse.json({
       success: true,
       orderId: order.order_id,
       paymentSessionId: order.payment_session_id,
+      cashfreeEnv: cfg.env,
       amount: LISTING_FEE_AMOUNT,
-      channel,
-      qrCodeBase64: payload.qrcode || null,
-      upiLinks: {
-        default: payload.default || null,
-        gpay: payload.gpay || null,
-        phonepe: payload.phonepe || null,
-        paytm: payload.paytm || null,
-        bhim: payload.bhim || null,
-      },
     });
   } catch (err: any) {
     console.error('[POST /api/cashfree/listing-fee]:', err?.message || err);
     return NextResponse.json(
-      { success: false, error: err?.message || 'Failed to initiate listing fee payment.' },
+      { success: false, error: 'Could not start listing fee payment. Please try again.' },
       { status: 500 }
     );
   }

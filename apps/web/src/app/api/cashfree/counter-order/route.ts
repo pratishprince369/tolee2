@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { prisma } from '@/lib/prisma';
-import { createCashfreeOrder, getCashfreeConfig, isCashfreeConfigured, payCashfreeUpi } from '@/lib/cashfree';
+import { createCashfreeOrder, getCashfreeConfig, isCashfreeConfigured } from '@/lib/cashfree';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,11 +58,7 @@ export async function POST(req: NextRequest) {
       orderNote: `Counter QR payment for ${listing.brandName}`,
     });
 
-    const payRes = await payCashfreeUpi({
-      paymentSessionId: order.payment_session_id,
-      channel,
-    });
-
+    const cfg = getCashfreeConfig();
     await prisma.cashfreeOrder.create({
       data: {
         orderId: order.order_id,
@@ -75,32 +71,23 @@ export async function POST(req: NextRequest) {
         currency: 'INR',
         paymentSessionId: order.payment_session_id,
         cfOrderId: order.cf_order_id ? String(order.cf_order_id) : null,
-        cfPaymentId: payRes.cf_payment_id ? String(payRes.cf_payment_id) : null,
+        cfPaymentId: null,
         status: order.order_status || 'ACTIVE',
-        env: getCashfreeConfig().env,
+        env: cfg.env,
       },
     });
 
-    const payload = payRes?.data?.payload || {};
     return NextResponse.json({
       success: true,
       orderId: order.order_id,
       paymentSessionId: order.payment_session_id,
+      cashfreeEnv: cfg.env,
       amount: Number(amount.toFixed(2)),
-      channel,
-      qrCodeBase64: payload.qrcode || null,
-      upiLinks: {
-        default: payload.default || null,
-        gpay: payload.gpay || null,
-        phonepe: payload.phonepe || null,
-        paytm: payload.paytm || null,
-        bhim: payload.bhim || null,
-      },
     });
   } catch (err: any) {
     console.error('[POST /api/cashfree/counter-order]:', err?.message || err);
     return NextResponse.json(
-      { success: false, fallbackToDirectUpi: true, error: err?.message || 'Cashfree order creation failed.' },
+      { success: false, error: 'Could not start payment checkout. Please try again.' },
       { status: 500 }
     );
   }

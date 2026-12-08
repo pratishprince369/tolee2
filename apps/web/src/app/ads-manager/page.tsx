@@ -90,14 +90,24 @@ export default function AdsManagerPage() {
   } | null>(null);
 
   useEffect(() => {
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const returnedOrderId = params?.get('order_id')?.trim();
+    if (returnedOrderId) {
+      setShowDepositModal(true);
+      setCfPayData({ orderId: returnedOrderId, amount: 0, paidConfirmed: false });
+    }
+  }, []);
+
+  useEffect(() => {
     if (!showDepositModal || !cfPayData?.orderId || cfPayData.paidConfirmed) return;
     const iv = setInterval(async () => {
       try {
         const res = await fetch(`/api/cashfree/ads-recharge?orderId=${encodeURIComponent(cfPayData.orderId)}`);
         const d = await res.json().catch(() => null);
         if (d?.success && d?.order?.status === 'PAID') {
-          setCfPayData((prev) => (prev ? { ...prev, paidConfirmed: true } : prev));
-          setDepositSuccess(`₹${cfPayData.amount.toFixed(2)} added to your Paid Ads Balance!`);
+          const creditedAmt = Number(d.order.amount || cfPayData.amount || 0);
+          setCfPayData((prev) => (prev ? { ...prev, amount: creditedAmt, paidConfirmed: true } : prev));
+          setDepositSuccess(`₹${creditedAmt.toFixed(2)} added to your Paid Ads Balance!`);
           await loadData();
         }
       } catch {}
@@ -117,33 +127,30 @@ export default function AdsManagerPage() {
         setDepositLoading(false);
         return;
       }
-      const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
       const res = await fetch('/api/cashfree/ads-recharge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amount: amountNum,
-          channel: isMobile ? 'link' : 'qrcode',
-        }),
+        body: JSON.stringify({ amount: amountNum }),
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
-        const intentUrl = data.upiLinks?.gpay || data.upiLinks?.default || data.upiLinks?.bhim || null;
         setCfPayData({
           orderId: data.orderId,
-          amount: data.amount,
-          qrCodeBase64: data.qrCodeBase64 || null,
-          upiIntent: intentUrl,
+          amount: Number(data.amount || amountNum),
           paidConfirmed: false,
         });
-        if (isMobile && intentUrl) {
-          window.location.href = intentUrl;
+        const { load } = await import('@cashfreepayments/cashfree-js');
+        const cashfree = await load({ mode: data.cashfreeEnv === 'production' ? 'production' : 'sandbox' });
+        if (!cashfree || !data.paymentSessionId) {
+          setDepositError('Could not open payment checkout. Please try again.');
+          return;
         }
+        await cashfree.checkout({ paymentSessionId: data.paymentSessionId, redirectTarget: '_self' });
       } else {
-        setDepositError(data?.error || 'Failed to initiate Cashfree recharge');
+        setDepositError(data?.error || 'Could not start wallet recharge. Please try again.');
       }
-    } catch (err: any) {
-      setDepositError(err.message || 'Deposit error occurred');
+    } catch {
+      setDepositError('Could not open payment checkout. Please try again.');
     } finally {
       setDepositLoading(false);
     }
@@ -2294,26 +2301,9 @@ export default function AdsManagerPage() {
               {cfPayData && !cfPayData.paidConfirmed && (
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-2.5">
                   <div className="text-xs font-extrabold text-[#0a1530]">
-                    Pay ₹{cfPayData.amount.toFixed(2)} via Cashfree UPI (Sandbox)
+                    Verifying Cashfree Payment{cfPayData.amount > 0 ? ` (₹${cfPayData.amount.toFixed(2)})` : ''}
                   </div>
                   <div className="text-[11px] font-mono text-zinc-500">Order: {cfPayData.orderId}</div>
-                  {cfPayData.qrCodeBase64 ? (
-                    <div className="bg-white p-2.5 rounded-xl border border-zinc-200 inline-block">
-                      <img
-                        src={cfPayData.qrCodeBase64.startsWith('data:') ? cfPayData.qrCodeBase64 : `data:image/png;base64,${cfPayData.qrCodeBase64}`}
-                        alt="Cashfree Ads Recharge QR"
-                        className="w-40 h-40 mx-auto"
-                      />
-                    </div>
-                  ) : null}
-                  {cfPayData.upiIntent ? (
-                    <a
-                      href={cfPayData.upiIntent}
-                      className="w-full h-10 rounded-xl bg-[#00ba88] text-white font-bold text-xs inline-flex items-center justify-center"
-                    >
-                      Open UPI App (₹{cfPayData.amount.toFixed(2)})
-                    </a>
-                  ) : null}
                   <p className="text-[11px] text-zinc-500">Waiting for Cashfree webhook confirmation...</p>
                 </div>
               )}

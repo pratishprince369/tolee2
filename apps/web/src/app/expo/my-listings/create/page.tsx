@@ -95,6 +95,11 @@ export default function CreateExpoListingWizard() {
   }>>([]);
 
   useEffect(() => {
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const returnedOrderId = params?.get('order_id')?.trim();
+    if (returnedOrderId) {
+      setFeePaySession({ orderId: returnedOrderId, amount: feeAmount });
+    }
     fetch('/api/cashfree/listing-fee')
       .then((r) => r.json())
       .then((d) => {
@@ -103,6 +108,7 @@ export default function CreateExpoListingWizard() {
           setFeeAmount(Number(d.feeAmount || 1));
           if (d.paidPayment?.orderId) {
             setPaidFeeOrder({ orderId: d.paidPayment.orderId, amount: Number(d.paidPayment.amount || 1) });
+            setFeePaySession(null);
           }
         }
       })
@@ -129,11 +135,10 @@ export default function CreateExpoListingWizard() {
     setFeePayBusy(true);
     setFeePayError(null);
     try {
-      const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
       const res = await fetch('/api/cashfree/listing-fee', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ channel: isMobile ? 'link' : 'qrcode' }),
+        body: JSON.stringify({}),
       });
       const d = await res.json().catch(() => null);
       if (res.ok && d?.success) {
@@ -141,19 +146,22 @@ export default function CreateExpoListingWizard() {
           setPaidFeeOrder({ orderId: d.orderId, amount: Number(d.amount || feeAmount) });
           return;
         }
-        const intentUrl = d.upiLinks?.gpay || d.upiLinks?.default || d.upiLinks?.bhim || null;
         setFeePaySession({
           orderId: d.orderId,
           amount: Number(d.amount || feeAmount),
-          qrCodeBase64: d.qrCodeBase64 || null,
-          upiIntent: intentUrl,
         });
-        if (isMobile && intentUrl) window.location.href = intentUrl;
+        const { load } = await import('@cashfreepayments/cashfree-js');
+        const cashfree = await load({ mode: d.cashfreeEnv === 'production' ? 'production' : 'sandbox' });
+        if (!cashfree || !d.paymentSessionId) {
+          setFeePayError('Could not open payment checkout. Please try again.');
+          return;
+        }
+        await cashfree.checkout({ paymentSessionId: d.paymentSessionId, redirectTarget: '_self' });
       } else {
-        setFeePayError(d?.error || 'Could not start fee payment.');
+        setFeePayError(d?.error || 'Could not start fee payment. Please try again.');
       }
     } catch {
-      setFeePayError('Network error starting listing fee payment.');
+      setFeePayError('Could not open payment checkout. Please try again.');
     } finally {
       setFeePayBusy(false);
     }
@@ -317,27 +325,18 @@ export default function CreateExpoListingWizard() {
             ) : (
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700 text-center space-y-3">
                 <div className="text-xs font-black text-slate-900 dark:text-white">
-                  Pay ₹{feePaySession.amount} via Cashfree UPI
+                  Verifying ₹{feePaySession.amount} Cashfree Payment
                 </div>
                 <div className="text-[11px] font-mono text-slate-500">Order: {feePaySession.orderId}</div>
-                {feePaySession.qrCodeBase64 && (
-                  <div className="bg-white p-2.5 rounded-xl border border-slate-200 inline-block">
-                    <img
-                      src={feePaySession.qrCodeBase64.startsWith('data:') ? feePaySession.qrCodeBase64 : `data:image/png;base64,${feePaySession.qrCodeBase64}`}
-                      alt="Cashfree Listing Fee QR"
-                      className="w-40 h-40 mx-auto"
-                    />
-                  </div>
-                )}
-                {feePaySession.upiIntent && (
-                  <a
-                    href={feePaySession.upiIntent}
-                    className="w-full h-11 rounded-xl bg-teal-600 text-white font-black text-xs inline-flex items-center justify-center"
-                  >
-                    Open UPI App (₹{feePaySession.amount})
-                  </a>
-                )}
                 <p className="text-[11px] text-slate-500">Waiting for Cashfree webhook confirmation to unlock the form...</p>
+                <Button
+                  type="button"
+                  disabled={feePayBusy}
+                  onClick={handleInitiateListingFee}
+                  className="w-full h-11 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-black text-xs"
+                >
+                  {feePayBusy ? 'Opening Checkout...' : `Pay ₹${feePaySession.amount} via Cashfree`}
+                </Button>
               </div>
             )}
           </div>

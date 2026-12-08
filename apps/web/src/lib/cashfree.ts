@@ -80,7 +80,8 @@ export async function createCashfreeOrder(params: {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.message || `Cashfree Create Order failed (${res.status})`);
+    console.error('[Cashfree] Create Order failed:', res.status, data?.message);
+    throw new Error('Unable to create payment order. Please try again.');
   }
   return data as {
     cf_order_id?: string | number;
@@ -89,51 +90,6 @@ export async function createCashfreeOrder(params: {
     order_currency: string;
     order_status: string;
     payment_session_id: string;
-  };
-}
-
-export async function payCashfreeUpi(params: {
-  paymentSessionId: string;
-  channel: 'qrcode' | 'link';
-}) {
-  const cfg = getCashfreeConfig();
-  if (!cfg.configured) {
-    throw new Error('Cashfree payment gateway is not configured.');
-  }
-
-  const res = await fetch(`${cfg.baseUrl}/orders/sessions`, {
-    method: 'POST',
-    headers: getHeaders(false),
-    body: JSON.stringify({
-      payment_session_id: params.paymentSessionId,
-      payment_method: {
-        upi: {
-          channel: params.channel,
-        },
-      },
-    }),
-    signal: AbortSignal.timeout(15000),
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.message || `Cashfree Order Pay failed (${res.status})`);
-  }
-  return data as {
-    cf_payment_id?: string | number;
-    channel?: string;
-    action?: string;
-    payment_amount?: number;
-    data?: {
-      payload?: {
-        qrcode?: string;
-        default?: string;
-        bhim?: string;
-        gpay?: string;
-        phonepe?: string;
-        paytm?: string;
-      };
-    };
   };
 }
 

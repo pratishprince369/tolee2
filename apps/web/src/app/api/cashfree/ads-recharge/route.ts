@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { createCashfreeOrder, getCashfreeConfig, isCashfreeConfigured, payCashfreeUpi } from '@/lib/cashfree';
+import { createCashfreeOrder, fetchCashfreeOrder, getCashfreeConfig, isCashfreeConfigured } from '@/lib/cashfree';
 
 export const dynamic = 'force-dynamic';
 const MIN_RECHARGE_INR = 10;
@@ -23,7 +23,12 @@ export async function GET(req: NextRequest) {
     if (!order) {
       return NextResponse.json({ success: false, error: 'Order not found' }, { status: 404 });
     }
-    return NextResponse.json({ success: true, order });
+    let pgOrderStatus: string | null = null;
+    if (order.status !== 'PAID' && isCashfreeConfigured()) {
+      const cfOrder = await fetchCashfreeOrder(orderId).catch(() => null);
+      pgOrderStatus = cfOrder?.order_status || null;
+    }
+    return NextResponse.json({ success: true, order, pgOrderStatus });
   }
 
   const [orders, ledger] = await Promise.all([
@@ -102,11 +107,7 @@ export async function POST(req: NextRequest) {
       orderNote: `Tolee Ads Wallet recharge for ${customerName}`,
     });
 
-    const payRes = await payCashfreeUpi({
-      paymentSessionId: order.payment_session_id,
-      channel,
-    });
-
+    const cfg = getCashfreeConfig();
     await prisma.adsWalletRechargeOrder.create({
       data: {
         orderId: order.order_id,
@@ -116,32 +117,23 @@ export async function POST(req: NextRequest) {
         currency: 'INR',
         paymentSessionId: order.payment_session_id,
         cfOrderId: order.cf_order_id ? String(order.cf_order_id) : null,
-        cfPaymentId: payRes.cf_payment_id ? String(payRes.cf_payment_id) : null,
+        cfPaymentId: null,
         status: order.order_status || 'ACTIVE',
-        env: getCashfreeConfig().env,
+        env: cfg.env,
       },
     });
 
-    const payload = payRes?.data?.payload || {};
     return NextResponse.json({
       success: true,
       orderId: order.order_id,
       paymentSessionId: order.payment_session_id,
+      cashfreeEnv: cfg.env,
       amount: Number(amount.toFixed(2)),
-      channel,
-      qrCodeBase64: payload.qrcode || null,
-      upiLinks: {
-        default: payload.default || null,
-        gpay: payload.gpay || null,
-        phonepe: payload.phonepe || null,
-        paytm: payload.paytm || null,
-        bhim: payload.bhim || null,
-      },
     });
   } catch (err: any) {
     console.error('[POST /api/cashfree/ads-recharge]:', err?.message || err);
     return NextResponse.json(
-      { success: false, error: err?.message || 'Failed to initiate Ads Wallet recharge.' },
+      { success: false, error: 'Could not start wallet recharge. Please try again.' },
       { status: 500 }
     );
   }
