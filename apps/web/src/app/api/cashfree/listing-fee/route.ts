@@ -8,6 +8,7 @@ import {
   fetchCashfreeOrder,
   getCashfreeConfig,
   isCashfreeConfigured,
+  resolveCashfreeCustomerPhone,
 } from '@/lib/cashfree';
 
 export const dynamic = 'force-dynamic';
@@ -85,10 +86,10 @@ export async function POST(req: NextRequest) {
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, phone: true },
+      select: { id: true, name: true, phone: true, email: true },
     });
-    const digits = String(user?.phone || '').replace(/\D/g, '').slice(-10);
-    const customerPhone = /^[6-9]\d{9}$/.test(digits) ? digits : '9999999999';
+    const customerPhone = resolveCashfreeCustomerPhone(user?.phone, userId);
+    const customerEmail = user?.email?.trim() || undefined;
     const customerName = (user?.name || 'Tolee Business Owner').trim();
 
     const orderId = `tolee_listing_${userId.slice(-8)}_${Date.now()}`;
@@ -100,6 +101,7 @@ export async function POST(req: NextRequest) {
       customerId: userId,
       customerName,
       customerPhone,
+      customerEmail,
       returnUrl: `${origin}/expo/my-listings/create?order_id=${orderId}`,
       notifyUrl: `${origin}/api/cashfree/webhook`,
       orderNote: `Tolee Expo Listing Fee (₹${LISTING_FEE_AMOUNT})`,
