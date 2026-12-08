@@ -621,6 +621,7 @@ export async function POST(req: Request) {
           completedAt: shoot.completedAt || new Date(),
         },
       });
+      await import('@/lib/shootMediaCleanup').then((m) => m.cleanupShootAttachment(shoot.id)).catch(() => {});
       return NextResponse.json({ success: true, shoot: finalShoot });
     }
 
@@ -645,6 +646,7 @@ export async function POST(req: Request) {
           completedAt: new Date(),
         },
       });
+      await import('@/lib/shootMediaCleanup').then((m) => m.cleanupShootAttachment(shoot.id)).catch(() => {});
       return NextResponse.json({ success: true, shoot: cancelledShoot });
     }
 

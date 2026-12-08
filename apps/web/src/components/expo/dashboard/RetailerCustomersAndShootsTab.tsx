@@ -556,6 +556,7 @@ export function RetailerCustomersAndShootsTab({
             message: waCampaignForm.message,
             extraNumbers: waCampaignForm.extraNumbers,
             customerIds: waCampaignForm.selectedIds,
+            attachment: waAttachment || undefined,
           }),
         });
         const initData = await initRes.json().catch(() => null);
@@ -1024,6 +1025,9 @@ export function RetailerCustomersAndShootsTab({
                   Note: Direct Shoot (`wa.me`) includes your uploaded file as a clickable link in the message. Connect WhatsApp QR above to send the Image/PDF/Document directly as an attachment.
                 </p>
               )}
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                Note: Your attached file (Image / Video / PDF) will be delivered on WhatsApp, but to save storage it will be automatically deleted from Tolee after the shoot completes — please keep your own copy.
+              </p>
             </div>
             <div className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1167,6 +1171,11 @@ export function RetailerCustomersAndShootsTab({
               <div>
                 <strong>{s.title}</strong>
                 <span className="ml-2 text-slate-400">{new Date(s.createdAt).toLocaleString('en-IN')}</span>
+                {s.mediaType === 'DELETED' && (
+                  <span className="ml-2 px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-zinc-700 text-slate-600 dark:text-zinc-300 text-[10px] font-semibold">
+                    Attachment deleted after shoot
+                  </span>
+                )}
               </div>
               <span className="font-bold">
                 Sent: <span className="text-emerald-600">{s.sentCount}</span> • Failed: <span className="text-rose-600">{s.failedCount}</span> ({s.status})
