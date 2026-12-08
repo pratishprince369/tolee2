@@ -303,7 +303,7 @@ export default function CreateExpoListingWizard() {
 
             {!feeConfigured ? (
               <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
-                Listing fee payment is currently unavailable (Cashfree sandbox not configured). The listing form remains locked.
+                Listing fee payment is currently unavailable. Please try again later or contact support.
               </div>
             ) : !feePaySession ? (
               <Button
@@ -317,7 +317,7 @@ export default function CreateExpoListingWizard() {
             ) : (
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700 text-center space-y-3">
                 <div className="text-xs font-black text-slate-900 dark:text-white">
-                  Pay ₹{feePaySession.amount} via Cashfree UPI (Sandbox)
+                  Pay ₹{feePaySession.amount} via Cashfree UPI
                 </div>
                 <div className="text-[11px] font-mono text-slate-500">Order: {feePaySession.orderId}</div>
                 {feePaySession.qrCodeBase64 && (

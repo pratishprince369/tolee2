@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import {
   LISTING_FEE_AMOUNT,
   createCashfreeOrder,
+  getCashfreeConfig,
   isCashfreeConfigured,
   payCashfreeUpi,
 } from '@/lib/cashfree';
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
 
     if (!isCashfreeConfigured()) {
       return NextResponse.json(
-        { success: false, error: 'Listing fee payment is currently unavailable (Cashfree sandbox unconfigured).' },
+        { success: false, error: 'Listing fee payment is currently unavailable.' },
         { status: 503 }
       );
     }
@@ -114,7 +115,7 @@ export async function POST(req: NextRequest) {
         cfOrderId: order.cf_order_id ? String(order.cf_order_id) : null,
         cfPaymentId: payRes.cf_payment_id ? String(payRes.cf_payment_id) : null,
         status: order.order_status || 'ACTIVE',
-        env: 'sandbox',
+        env: getCashfreeConfig().env,
       },
     });
 

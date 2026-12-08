@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import {
   fetchCashfreeOrder,
   fetchCashfreeOrderPayments,
+  getCashfreeConfig,
   verifyCashfreeWebhookSignature,
 } from '@/lib/cashfree';
 
@@ -172,7 +173,7 @@ export async function POST(req: NextRequest) {
             pgFee: Number.isFinite(pgFee) ? Number(pgFee.toFixed(2)) : 0,
             netCredited,
             runningPaid: Number(updatedWallet.realBalance.toFixed(2)),
-            env: 'sandbox',
+            env: getCashfreeConfig().env,
           },
         });
 
@@ -231,7 +232,7 @@ export async function POST(req: NextRequest) {
           pgFee: Number.isFinite(pgFee) ? Number(pgFee.toFixed(2)) : 0,
           netCredited,
           runningBalance,
-          env: 'sandbox',
+          env: getCashfreeConfig().env,
         },
       });
 
