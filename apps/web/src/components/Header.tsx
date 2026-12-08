@@ -11,7 +11,7 @@ import { useSession, signOut } from 'next-auth/react';
 import { getSidebarDataCached } from '@/lib/sidebar-data';
 import { SearchInput } from './SearchInput';
 import { cn } from '@/lib/utils';
-import { isMobileHeaderHiddenRoute } from '@/components/MainLayoutWrapper';
+import { isMobileHeaderHiddenRoute, isStandaloneMicrositeRoute } from '@/components/MainLayoutWrapper';
 import { getDrafts } from '@/lib/draftManager';
 import { MyDraftsModal } from '@/components/MyDraftsModal';
 import {
@@ -150,7 +150,7 @@ export function Header({ initialBranding }: { initialBranding?: BrandingData }) 
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  if (isReels || isAIManager) return null;
+  if (isReels || isAIManager || isStandaloneMicrositeRoute(pathname)) return null;
 
   return (
     <div className={cn(

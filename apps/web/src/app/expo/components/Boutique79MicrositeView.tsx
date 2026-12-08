@@ -893,7 +893,7 @@ export function Boutique79MicrositeView({
           <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-2 text-xs">
             <span className="text-emerald-400 font-semibold">{listing.brandName}</span>
             <span className="text-gray-400">
-              © {new Date().getFullYear()} {listing.brandName}. Powered by Tolee Expo
+              © {new Date().getFullYear()} {listing.brandName} • Powered by Tolee
             </span>
           </div>
         </div>

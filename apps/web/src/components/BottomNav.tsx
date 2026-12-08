@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { isStandaloneMicrositeRoute } from './MainLayoutWrapper';
 import { Home, Compass, Film, MessageCircle, Menu, User, Settings, Globe, Store, LogOut, MessageSquare, Map, Radio, Briefcase, Award, Newspaper, Tv, Bot, Bell, Megaphone, Zap, HelpCircle, FileText, Wallet, Sparkles, Trophy, Music, Gamepad2, Share2, PenLine, Tent } from 'lucide-react';
 import { useSession, signOut } from 'next-auth/react';
 import { getSidebarDataCached } from '@/lib/sidebar-data';
@@ -105,8 +106,8 @@ export function BottomNav() {
     { name: 'Profile', href: '/u/me', isAvatar: true },
   ];
 
-  // Hide bottom nav strictly on Reels routes per Tolee Viral Control specification
-  if (pathname?.startsWith('/reels') || pathname?.startsWith('/reel')) {
+  // Hide bottom nav strictly on Reels routes and standalone full-page microsites
+  if (pathname?.startsWith('/reels') || pathname?.startsWith('/reel') || isStandaloneMicrositeRoute(pathname)) {
     return null;
   }
 
