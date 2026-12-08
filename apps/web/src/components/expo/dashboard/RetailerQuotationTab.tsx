@@ -241,11 +241,43 @@ export default function RetailerQuotationTab({ listing, onNavigateSection }: Pro
     }
   };
 
+  const focusQuotField = (id: string) => {
+    if (typeof document === 'undefined') return;
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.focus({ preventScroll: true });
+  };
+
   const handleCreateQuotation = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setError(null);
     setNotice(null);
+
+    if (!billToName.trim()) {
+      setError('Please enter Customer / Company Name (Bill To).');
+      focusQuotField('quot-bill-to-name');
+      return;
+    }
+
+    let phoneDigits = billToPhone.replace(/[^\d]/g, '');
+    if (phoneDigits.length === 12 && phoneDigits.startsWith('91')) phoneDigits = phoneDigits.slice(2);
+    else if (phoneDigits.length === 11 && phoneDigits.startsWith('0')) phoneDigits = phoneDigits.slice(1);
+    if (!/^[6-9]\d{9}$/.test(phoneDigits)) {
+      setError('Please enter a valid 10-digit Bill To Phone number.');
+      focusQuotField('quot-bill-to-phone');
+      return;
+    }
+
+    for (let i = 0; i < items.length; i++) {
+      if (!String(items[i].name || '').trim()) {
+        setError(`Please enter Product / Service Name for item ${i + 1}.`);
+        focusQuotField(`quot-item-name-${i}`);
+        return;
+      }
+    }
+
+    setSubmitting(true);
     try {
       const res = await fetch('/api/expo/retailer/quotations', {
         method: 'POST',
@@ -653,7 +685,7 @@ export default function RetailerQuotationTab({ listing, onNavigateSection }: Pro
 
       {/* CREATE QUOTATION FORM */}
       {viewTab === 'create' && (
-        <form onSubmit={handleCreateQuotation} className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-5">
+        <form noValidate onSubmit={handleCreateQuotation} className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-5">
           {/* Customer Details */}
           <div className="space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -681,10 +713,10 @@ export default function RetailerQuotationTab({ listing, onNavigateSection }: Pro
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Bill To Name *</label>
+                <label htmlFor="quot-bill-to-name" className="block text-xs font-semibold text-slate-600 mb-1">Bill To Name *</label>
                 <input
+                  id="quot-bill-to-name"
                   type="text"
-                  required
                   value={billToName}
                   onChange={(e) => setBillToName(e.target.value)}
                   placeholder="Customer / Company Name"
@@ -692,10 +724,10 @@ export default function RetailerQuotationTab({ listing, onNavigateSection }: Pro
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Bill To Phone (10 digits) *</label>
+                <label htmlFor="quot-bill-to-phone" className="block text-xs font-semibold text-slate-600 mb-1">Bill To Phone (10 digits) *</label>
                 <input
+                  id="quot-bill-to-phone"
                   type="tel"
-                  required
                   value={billToPhone}
                   onChange={(e) => setBillToPhone(e.target.value)}
                   placeholder="e.g. 9876543210"
@@ -807,8 +839,8 @@ export default function RetailerQuotationTab({ listing, onNavigateSection }: Pro
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                       <div className="sm:col-span-5">
                         <input
+                          id={`quot-item-name-${idx}`}
                           type="text"
-                          required
                           value={row.name}
                           onChange={(e) => updateRow(idx, { name: e.target.value })}
                           placeholder="Product / Service Name *"
