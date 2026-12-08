@@ -92,6 +92,54 @@ export function RetailerWebsiteAndCatalogTab({
   );
   const [newService, setNewService] = useState({ title: '', content: '', sectionType: 'services' });
   const [newGallery, setNewGallery] = useState({ title: '', mediaUrl: '' });
+  const [newShowcase, setNewShowcase] = useState({
+    sectionType: 'stat',
+    title: '',
+    content: '',
+    extra1: '',
+    extra2: '',
+  });
+  const [savingShowcase, setSavingShowcase] = useState(false);
+
+  const addShowcaseItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || !newShowcase.title.trim()) return;
+    setSavingShowcase(true);
+    try {
+      const metadata =
+        newShowcase.sectionType === 'review'
+          ? { rating: Number(newShowcase.extra1) || 5, timeAgo: newShowcase.extra2.trim() || undefined }
+          : newShowcase.sectionType === 'offer'
+          ? { discountText: newShowcase.extra1.trim() || undefined }
+          : undefined;
+      const res = await fetch(`/api/expo/listings/${listing.id}/sections`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sectionType: newShowcase.sectionType,
+          title: newShowcase.title.trim(),
+          content: newShowcase.content.trim() || undefined,
+          metadata,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) alert(data.error || 'Failed to add showcase item.');
+      else {
+        setNewShowcase((p) => ({ ...p, title: '', content: '', extra1: '', extra2: '' }));
+        onReload();
+      }
+    } finally {
+      setSavingShowcase(false);
+    }
+  };
+
+  const deleteShowcaseItem = async (sectionId: string) => {
+    if (!canEdit) return;
+    const res = await fetch(`/api/expo/listings/${listing.id}/sections?sectionId=${encodeURIComponent(sectionId)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) onReload();
+  };
 
   const saveListingPatch = async (extra: Record<string, any> = {}) => {
     if (!canEdit) return alert('Package expired/suspended — microsite is read-only.');
@@ -300,6 +348,110 @@ export function RetailerWebsiteAndCatalogTab({
           <Save className="w-3.5 h-3.5 mr-1.5" />
           {savingSite ? 'Saving...' : canEdit ? 'Publish Micro-Website Updates' : 'Read-Only (Package Expired)'}
         </Button>
+
+        {listing?.microsite?.template === 'boutique-79bakers' && (
+          <div className="pt-5 mt-5 border-t border-slate-200 dark:border-zinc-800 space-y-4">
+            <div>
+              <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                Showcase Sections (Stats, Customer Reviews, Special Offers & Story Badges)
+              </h3>
+              <p className="text-xs text-slate-500">
+                Sections with no items stay hidden on your public micro-site until you add real data here.
+              </p>
+            </div>
+
+            <form onSubmit={addShowcaseItem} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
+              <select
+                value={newShowcase.sectionType}
+                onChange={(e) => setNewShowcase({ ...newShowcase, sectionType: e.target.value, title: '', content: '', extra1: '', extra2: '' })}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+              >
+                <option value="stat">Stat Card (up to 4)</option>
+                <option value="review">Customer Review</option>
+                <option value="offer">Special Offer Banner</option>
+                <option value="about_badge">About Highlight Badge (up to 2)</option>
+              </select>
+              <input
+                type="text"
+                required
+                value={newShowcase.title}
+                onChange={(e) => setNewShowcase({ ...newShowcase, title: e.target.value })}
+                placeholder={
+                  newShowcase.sectionType === 'stat'
+                    ? 'Value (e.g. 39+) *'
+                    : newShowcase.sectionType === 'review'
+                    ? 'Customer Name *'
+                    : newShowcase.sectionType === 'offer'
+                    ? 'Offer Title *'
+                    : 'Badge Value (e.g. 1 Year) *'
+                }
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+              />
+              <input
+                type="text"
+                value={newShowcase.content}
+                onChange={(e) => setNewShowcase({ ...newShowcase, content: e.target.value })}
+                placeholder={
+                  newShowcase.sectionType === 'stat'
+                    ? 'Label (e.g. Happy Customers)'
+                    : newShowcase.sectionType === 'review'
+                    ? 'Review Text'
+                    : newShowcase.sectionType === 'offer'
+                    ? 'Condition / Details'
+                    : 'Badge Label (e.g. Warranty)'
+                }
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+              />
+              <Button type="submit" disabled={!canEdit || savingShowcase} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs">
+                <Plus className="w-3.5 h-3.5 mr-1" /> {savingShowcase ? 'Adding...' : 'Add Section Item'}
+              </Button>
+              {(newShowcase.sectionType === 'review' || newShowcase.sectionType === 'offer') && (
+                <input
+                  type="text"
+                  value={newShowcase.extra1}
+                  onChange={(e) => setNewShowcase({ ...newShowcase, extra1: e.target.value })}
+                  placeholder={newShowcase.sectionType === 'review' ? 'Rating (1-5, default 5)' : 'Discount Label (e.g. 15% OFF)'}
+                  className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+                />
+              )}
+              {newShowcase.sectionType === 'review' && (
+                <input
+                  type="text"
+                  value={newShowcase.extra2}
+                  onChange={(e) => setNewShowcase({ ...newShowcase, extra2: e.target.value })}
+                  placeholder="Time Ago (e.g. 2 weeks ago)"
+                  className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+                />
+              )}
+            </form>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {(listing?.microsite?.sections || [])
+                .filter((s: any) => ['stat', 'review', 'offer', 'about_badge'].includes(s.sectionType))
+                .map((s: any) => (
+                  <div
+                    key={s.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="uppercase font-bold text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 mr-1.5">
+                        {s.sectionType}
+                      </span>
+                      <span className="font-bold text-slate-900 dark:text-white">{s.title}</span>
+                      {s.content && <span className="text-slate-500 ml-1.5 truncate">— {s.content}</span>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteShowcaseItem(s.id)}
+                      className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

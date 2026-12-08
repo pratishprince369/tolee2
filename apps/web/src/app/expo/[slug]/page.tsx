@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { Metadata } from 'next';
 import { ExpoMicrositeView } from '../components/ExpoMicrositeView';
+import { Boutique79MicrositeView } from '../components/Boutique79MicrositeView';
 import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 import { isCashfreeConfigured } from '@/lib/cashfree';
 
@@ -97,6 +98,19 @@ export default async function ExpoBusinessMicrositePage({ params, searchParams }
 
   const isCounterScan = searchParams?.scan === '1';
   const cashfreeActive = Boolean((listing as any).cashfreeEnabled && isCashfreeConfigured());
+
+  if (listing.microsite?.template === 'boutique-79bakers') {
+    return (
+      <Boutique79MicrositeView
+        listing={listing}
+        isOwner={isOwner}
+        qrStandeeCode={qrStandeeCode}
+        qrStandeeId={listing.qrStandee?.id || null}
+        isCounterScan={isCounterScan}
+        cashfreeActive={cashfreeActive}
+      />
+    );
+  }
 
   return (
     <ExpoMicrositeView
