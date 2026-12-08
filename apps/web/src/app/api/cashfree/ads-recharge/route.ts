@@ -78,10 +78,10 @@ export async function POST(req: NextRequest) {
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, phoneNumber: true },
+      select: { id: true, name: true, phone: true },
     });
     const wallet = await getOrCreateWallet(userId);
-    const digits = String(user?.phoneNumber || '').replace(/\D/g, '').slice(-10);
+    const digits = String(user?.phone || '').replace(/\D/g, '').slice(-10);
     const customerPhone = /^[6-9]\d{9}$/.test(digits) ? digits : '9999999999';
     const customerName = (user?.name || 'Tolee Advertiser').trim();
 
