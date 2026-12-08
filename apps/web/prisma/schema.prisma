@@ -3493,6 +3493,12 @@ model ExpoListing {
   gstin             String?
   upiId             String?
   gstInvoiceTerms   String?           @db.Text
+  quotationPrefix      String?
+  quotationBankName    String?
+  quotationBankAccount String?
+  quotationBankIfsc    String?
+  quotationProprietor  String?
+  quotationTerms       String?        @db.Text
 
   // Branding Visual Assets
   logoUrl           String?
@@ -3552,6 +3558,7 @@ model ExpoListing {
   externalServices  ExternalServiceTask[]
   whatsappConfig    RetailerWhatsappConfig?
   gstInvoices       GstInvoice[]
+  quotations        ExpoQuotation[]
   aiMessages        RetailerAiMessage[]
   cashfreeOrders    CashfreeOrder[]
   walletLedger      ShopWalletLedger[]
@@ -3716,6 +3723,69 @@ model GstInvoice {
   @@index([listingId, invoiceDate])
   @@index([ownerUserId])
   @@index([enquiryId])
+}
+
+model ExpoQuotation {
+  id                String              @id @default(cuid())
+  listingId         String
+  ownerUserId       String
+  quotationNumber   String
+  quotationDate     DateTime            @default(now())
+
+  sellerName        String
+  sellerAddress     String?
+  sellerPhone       String?
+  sellerEmail       String?
+  sellerWebsite     String?
+  sellerGstin       String?
+  sellerLogoUrl     String?
+
+  billToName        String
+  billToAddress     String?
+  billToPhone       String
+  shipToName        String?
+  shipToPhone       String?
+
+  subtotal          Float               @default(0)
+  grandTotal        Float               @default(0)
+  amountInWords     String
+  pleaseNote        String?             @db.Text
+  bankName          String?
+  bankAccount       String?
+  bankIfsc          String?
+  proprietorName    String?
+
+  pdfToken          String              @unique @default(cuid())
+  whatsappStatus    String              @default("CREATED")
+  whatsappSentAt    DateTime?
+  whatsappMessageId String?
+  whatsappError     String?
+
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  listing           ExpoListing         @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  items             ExpoQuotationItem[]
+
+  @@unique([listingId, quotationNumber])
+  @@index([listingId, quotationDate])
+  @@index([ownerUserId])
+}
+
+model ExpoQuotationItem {
+  id          String        @id @default(cuid())
+  quotationId String
+  sortOrder   Int           @default(0)
+  name        String
+  description String?
+  quantity    Float         @default(1)
+  unit        String        @default("Pcs")
+  rate        Float         @default(0)
+  amount      Float         @default(0)
+
+  quotation   ExpoQuotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+
+  @@index([quotationId])
 }
 
 model GstInvoiceItem {

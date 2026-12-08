@@ -31,12 +31,14 @@ import {
   X,
   CheckCircle2,
   Receipt,
+  ClipboardList,
 } from 'lucide-react';
 import { RetailerWebsiteAndCatalogTab } from './dashboard/RetailerWebsiteAndCatalogTab';
 import { RetailerCustomersAndShootsTab } from './dashboard/RetailerCustomersAndShootsTab';
 import { RetailerQrAndScratchTab } from './dashboard/RetailerQrAndScratchTab';
 import { RetailerAnalyticsAndPackageTab } from './dashboard/RetailerAnalyticsAndPackageTab';
 import { RetailerGstBillingTab } from './dashboard/RetailerGstBillingTab';
+import RetailerQuotationTab from './dashboard/RetailerQuotationTab';
 import { RetailerAiManagerDrawer } from './dashboard/RetailerAiManagerDrawer';
 import { EXPO_GUIDED_TOUR_STEPS, ExpoGuidedDemoTour } from './dashboard/ExpoGuidedDemoTour';
 
@@ -57,13 +59,14 @@ const SECTIONS: Array<{
   { id: 'qr-standee', label: '9. QR Code Standee', icon: QrCode, entitlementKey: 'qrStandee' },
   { id: 'scratch-cards', label: '10. Scratch Card Mgmt', icon: Gift, entitlementKey: 'scratchCard' },
   { id: 'gst-billing', label: '11. GST Billing', icon: Receipt },
-  { id: 'enquiries', label: '12. Enquiries & Leads', icon: Inbox },
-  { id: 'website-analytics', label: '13. Website Analytics', icon: BarChart3 },
-  { id: 'qr-analytics', label: '14. QR Scan Analytics', icon: QrCode, entitlementKey: 'qrStandee' },
-  { id: 'campaign-reports', label: '15. Campaign Reports', icon: FileText, entitlementKey: 'monthlyReport' },
-  { id: 'package-details', label: '16. Package Details', icon: Package },
-  { id: 'package-expiry', label: '17. Package Expiry', icon: Clock },
-  { id: 'support', label: '18. Support & Help', icon: LifeBuoy },
+  { id: 'quotation', label: '12. Quotation', icon: ClipboardList },
+  { id: 'enquiries', label: '13. Enquiries & Leads', icon: Inbox },
+  { id: 'website-analytics', label: '14. Website Analytics', icon: BarChart3 },
+  { id: 'qr-analytics', label: '15. QR Scan Analytics', icon: QrCode, entitlementKey: 'qrStandee' },
+  { id: 'campaign-reports', label: '16. Campaign Reports', icon: FileText, entitlementKey: 'monthlyReport' },
+  { id: 'package-details', label: '17. Package Details', icon: Package },
+  { id: 'package-expiry', label: '18. Package Expiry', icon: Clock },
+  { id: 'support', label: '19. Support & Help', icon: LifeBuoy },
 ];
 
 export function RetailerDashboardClient() {
@@ -507,6 +510,13 @@ export function RetailerDashboardClient() {
 
             {activeSection === 'gst-billing' && (
               <RetailerGstBillingTab
+                listing={listing}
+                onNavigateSection={selectSection}
+              />
+            )}
+
+            {activeSection === 'quotation' && (
+              <RetailerQuotationTab
                 listing={listing}
                 onNavigateSection={selectSection}
               />
