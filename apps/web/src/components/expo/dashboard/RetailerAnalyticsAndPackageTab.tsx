@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { BarChart3, QrCode, FileText, Package, Clock, LifeBuoy, ExternalLink, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { SHOW_PACKAGES } from '@/lib/expoFlags';
 
 export function RetailerAnalyticsAndPackageTab({
   section,
@@ -234,6 +235,22 @@ export function RetailerAnalyticsAndPackageTab({
     );
   }
 
+  if (section === 'package-details' || section === 'package-expiry') {
+    if (!SHOW_PACKAGES) {
+      return (
+        <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-6 space-y-3 text-xs">
+          <h2 className="text-base font-black flex items-center gap-2">
+            <Package className="w-4 h-4 text-teal-600" />
+            <span>CRM Dashboard &amp; Store Status</span>
+          </h2>
+          <p className="text-slate-500 leading-relaxed">
+            Your Retailer CRM Dashboard, Micro-Website, QR Standee, GST Billing, Quotation, and WhatsApp tools are active.
+          </p>
+        </div>
+      );
+    }
+  }
+
   if (section === 'package-details') {
     const a = entitlementState?.assignment;
     const ent = entitlementState?.entitlements || {};
@@ -385,7 +402,7 @@ export function RetailerAnalyticsAndPackageTab({
         <span>Retailer Support &amp; Help</span>
       </h2>
       <p className="text-slate-500">
-        Need help updating your offline payment, renewing your package, or verifying Meta WhatsApp Cloud API credentials?
+        Need help managing your store, micro-website, or verifying Meta WhatsApp Cloud API credentials?
       </p>
       <div className="flex flex-wrap gap-3">
         <Link href="/ai-manager" className="px-4 py-2 rounded-xl bg-teal-600 text-white font-bold">

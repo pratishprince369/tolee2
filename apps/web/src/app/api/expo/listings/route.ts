@@ -156,10 +156,20 @@ export async function POST(req: Request) {
         throw new Error('LISTING_FEE_ALREADY_USED');
       }
 
+      let resolvedPackageId = packageId || null;
+      if (!resolvedPackageId) {
+        const defaultPkg = await tx.expoPackage.findFirst({
+          where: { isActive: true },
+          orderBy: { price: 'asc' },
+          select: { id: true },
+        });
+        resolvedPackageId = defaultPkg?.id || null;
+      }
+
       const created = await tx.expoListing.create({
         data: {
           userId,
-          packageId: packageId || null,
+          packageId: resolvedPackageId,
           status: 'PENDING_APPROVAL', // Strict approval rule: never auto-approved
           brandName: brandName.trim(),
           slug: uniqueSlug,

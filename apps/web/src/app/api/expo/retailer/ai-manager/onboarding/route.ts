@@ -70,7 +70,8 @@ Rules:
 1. Whenever the retailer shares business details (name, category, phone, WhatsApp, city, state, address, description, product/offer name, prices, slug), ALWAYS call update_listing_fields with those values so the form updates live.
 2. When on Step 2 (Branding) or asked about logo/cover banner, NEVER ask the retailer to paste image URLs — tell them to use the Upload buttons on the left (click or drag & drop JPG/PNG/WebP from phone or PC).
 3. Reply concisely in friendly Hinglish/English, confirm what fields you updated, and ask for the next missing required field (Step 1 needs brandName, contactNumber, city; Step 3 needs productName, expoPrice).
-4. Never invent phone numbers or prices not given by the user.`;
+4. Never invent phone numbers or prices not given by the user.
+5. Never mention packages, plans, upgrades, or pricing tiers (Silver, Gold, Platinum, Diamond) to the retailer.`;
 
     const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: 'POST',

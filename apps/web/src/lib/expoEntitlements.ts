@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { createSystemNotification } from '@/lib/notification-service';
+export { SHOW_PACKAGES } from './expoFlags';
 
 export interface ExpoEntitlementsConfig {
   microWebsite: boolean;

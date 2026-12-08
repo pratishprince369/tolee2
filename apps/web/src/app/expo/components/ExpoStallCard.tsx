@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { CheckCircle2, Play, MessageSquare, ExternalLink, ArrowRight } from 'lucide-react';
 import { EXPO_CONTACT } from '../data/listings';
+import { SHOW_PACKAGES } from '@/lib/expoFlags';
 
 interface ExpoStallCardProps {
   listing: any;
@@ -32,17 +33,19 @@ export function ExpoStallCard({ listing }: ExpoStallCardProps) {
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/30" />
 
           {/* Stall Tier Badge (Top Left) */}
-          <div className="absolute top-2.5 left-2.5">
-            <span className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full shadow-xs ${
-              listing.stallTier === 'vip' || listing.package?.tier === 'VIP'
-                ? 'bg-amber-400 text-slate-950 font-black' 
-                : listing.stallTier === 'gold' || listing.package?.tier === 'GOLD'
-                ? 'bg-amber-500 text-white font-bold'
-                : 'bg-slate-800 text-white font-bold'
-            }`}>
-              {tierLabel}
-            </span>
-          </div>
+          {SHOW_PACKAGES && (
+            <div className="absolute top-2.5 left-2.5">
+              <span className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full shadow-xs ${
+                listing.stallTier === 'vip' || listing.package?.tier === 'VIP'
+                  ? 'bg-amber-400 text-slate-950 font-black' 
+                  : listing.stallTier === 'gold' || listing.package?.tier === 'GOLD'
+                  ? 'bg-amber-500 text-white font-bold'
+                  : 'bg-slate-800 text-white font-bold'
+              }`}>
+                {tierLabel}
+              </span>
+            </div>
+          )}
 
           {/* Discount / Offer Tag (Top Right) */}
           {listing.offerLabel && (
