@@ -15,7 +15,9 @@ import {
   Send,
   UploadCloud,
   ExternalLink,
-  ShieldCheck
+  ShieldCheck,
+  X,
+  Loader2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { OnboardingAiPanel } from '@/components/expo/OnboardingAiPanel';
@@ -30,6 +32,9 @@ export default function CreateExpoListingWizard() {
   const [gmbBusy, setGmbBusy] = useState(false);
   const [gmbError, setGmbError] = useState<string | null>(null);
   const [gmbNotice, setGmbNotice] = useState<string | null>(null);
+  const [uploadingField, setUploadingField] = useState<'logoUrl' | 'coverUrl' | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [showUrlInput, setShowUrlInput] = useState<{ logoUrl?: boolean; coverUrl?: boolean }>({});
 
   // Cashfree Listing Fee Gate State
   const [feeLoading, setFeeLoading] = useState(true);
@@ -267,6 +272,39 @@ export default function CreateExpoListingWizard() {
     } catch (err: any) {
       setErrorMsg(err.message || 'Error submitting listing');
       setSubmitting(false);
+    }
+  };
+
+  const handleBrandingUpload = async (field: 'logoUrl' | 'coverUrl', file?: File | null) => {
+    if (!file) return;
+    setUploadError(null);
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type) && !/\.(jpg|jpeg|png|webp)$/i.test(file.name)) {
+      setUploadError('Unsupported format. Please upload a JPG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setUploadError('Image size exceeds the 10MB limit.');
+      return;
+    }
+    setUploadingField(field);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/upload', { method: 'POST', body: fd });
+      const d = await res.json().catch(() => null);
+      if (!res.ok || !d?.success || !d?.url) {
+        setUploadError(d?.error || 'Failed to upload image. Please try again.');
+        return;
+      }
+      setFormData((prev) => ({
+        ...prev,
+        [field]: d.url,
+        ...(field === 'coverUrl' ? { bannerUrl: d.url } : {}),
+      }));
+    } catch {
+      setUploadError('Network error while uploading image.');
+    } finally {
+      setUploadingField(null);
     }
   };
 
@@ -668,35 +706,132 @@ export default function CreateExpoListingWizard() {
             <div className="space-y-4">
               <div>
                 <h2 className="text-xl font-black text-slate-900 dark:text-white">Branding &amp; Visual Assets</h2>
-                <p className="text-xs text-slate-500">Provide logo and cover banner URLs (Cloudinary, Unsplash, or direct image links).</p>
+                <p className="text-xs text-slate-500">Upload your business logo and cover banner (JPG, PNG, or WebP, max 10MB).</p>
               </div>
 
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Business Logo / Avatar Image URL
-                  </label>
-                  <input
-                    type="url"
-                    value={formData.logoUrl}
-                    onChange={(e) => setFormData({ ...formData, logoUrl: e.target.value })}
-                    placeholder="https://images.unsplash.com/photo-..."
-                    className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-900 dark:text-white"
-                  />
+              {uploadError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+                  {uploadError}
                 </div>
+              )}
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Cover Banner Image URL (Top header of your micro-website)
-                  </label>
-                  <input
-                    type="url"
-                    value={formData.coverUrl}
-                    onChange={(e) => setFormData({ ...formData, coverUrl: e.target.value })}
-                    placeholder="https://images.unsplash.com/photo-..."
-                    className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-900 dark:text-white"
-                  />
-                </div>
+              <div className="space-y-4">
+                {([
+                  { field: 'logoUrl' as const, label: 'Business Logo / Avatar', hint: 'Square logo recommended · JPG, PNG, WebP (max 10MB)' },
+                  { field: 'coverUrl' as const, label: 'Cover Banner Image', hint: 'Top header of your micro-website · JPG, PNG, WebP (max 10MB)' },
+                ]).map((item) => {
+                  const val = formData[item.field];
+                  const isBusy = uploadingField === item.field;
+                  const urlOpen = Boolean(showUrlInput[item.field]);
+                  return (
+                    <div key={item.field} className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300">
+                          {item.label}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setShowUrlInput((p) => ({ ...p, [item.field]: !urlOpen }))}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-teal-600 underline underline-offset-2"
+                        >
+                          {urlOpen ? 'Hide URL input' : 'Paste image URL instead'}
+                        </button>
+                      </div>
+
+                      {val ? (
+                        <div className="flex items-center justify-between gap-3 p-3 rounded-2xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/40 dark:bg-zinc-800/60">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img
+                              src={val}
+                              alt={item.label}
+                              className={`${item.field === 'logoUrl' ? 'w-14 h-14' : 'w-24 h-14'} rounded-xl object-cover border bg-white shrink-0`}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 dark:text-white">Image uploaded ✓</div>
+                              <div className="text-[11px] text-slate-500 truncate">{val}</div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <label className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-100 text-[11px] font-bold cursor-pointer">
+                              {isBusy ? 'Uploading...' : 'Replace'}
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                                disabled={Boolean(uploadingField)}
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  handleBrandingUpload(item.field, f);
+                                }}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${item.label}`}
+                              onClick={() =>
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  [item.field]: '',
+                                  ...(item.field === 'coverUrl' ? { bannerUrl: '' } : {}),
+                                }))
+                              }
+                              className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-50"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <label
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            handleBrandingUpload(item.field, e.dataTransfer.files?.[0]);
+                          }}
+                          className="flex flex-col items-center justify-center gap-1.5 p-5 rounded-2xl border-2 border-dashed border-slate-300 dark:border-zinc-700 bg-slate-50/70 dark:bg-zinc-800/40 hover:border-teal-500 hover:bg-teal-50/30 transition-colors cursor-pointer text-center"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-6 h-6 animate-spin text-teal-600" />
+                          ) : (
+                            <UploadCloud className="w-6 h-6 text-teal-600" />
+                          )}
+                          <span className="text-xs font-bold text-slate-800 dark:text-zinc-100">
+                            {isBusy ? 'Uploading image...' : `Click to upload or drag & drop ${item.label}`}
+                          </span>
+                          <span className="text-[11px] text-slate-500">{item.hint}</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                            disabled={Boolean(uploadingField)}
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              handleBrandingUpload(item.field, f);
+                            }}
+                          />
+                        </label>
+                      )}
+
+                      {urlOpen && (
+                        <input
+                          type="url"
+                          value={val}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              [item.field]: e.target.value,
+                              ...(item.field === 'coverUrl' ? { bannerUrl: e.target.value } : {}),
+                            }))
+                          }
+                          placeholder="https://..."
+                          className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-900 dark:text-white"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
