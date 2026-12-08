@@ -247,8 +247,9 @@ export function calculateGstInvoice(params: {
     getStateCode(params.customerState || '') ||
     sellerStateCode;
 
-  const isInterstate = sellerStateCode !== customerStateCode;
-  const isIntraUT = !isInterstate && isUnionTerritoryWithoutLegislature(sellerStateCode);
+  // Mandatory intra-state CGST (9%) + SGST (9%) split for GST invoices
+  const isInterstate = false;
+  const isIntraUT = false;
 
   let oddRows = 0;
   let subtotal = 0;
@@ -743,7 +744,7 @@ export async function generateGstInvoicePdfBase64(invoice: {
   // Compact 2-line mobile rows per item
   for (let idx = 0; idx < invoice.items.length; idx++) {
     const it = invoice.items[idx];
-    const lineTax = r2(it.cgstAmount + it.sgstAmount + it.utgstAmount + it.igstAmount);
+    const halfRate = (r2((Number(it.taxPercent) || 18) / 2)).toFixed(2);
     doc.setDrawColor(226, 232, 240);
     doc.rect(M, y, innerW, 13.5);
     doc.setFont('helvetica', 'bold');
@@ -753,32 +754,29 @@ export async function generateGstInvoicePdfBase64(invoice: {
     doc.text(`INR ${it.lineTotal.toFixed(2)}`, W - M - 2.5, y + 5, { align: 'right' });
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.2);
+    doc.setFontSize(6.8);
     doc.setTextColor(71, 85, 105);
-    const meta = `HSN: ${it.hsnSac || '-'} | ${it.quantity} ${it.unit} x ${it.rate.toFixed(2)} | Taxbl: ${it.taxableValue.toFixed(2)} | GST ${it.taxPercent}%: ${lineTax.toFixed(2)}`;
-    doc.text(meta.slice(0, 68), M + 2.5, y + 10.2);
+    const meta = `HSN: ${it.hsnSac || '-'} | ${it.quantity} ${it.unit} x ${it.rate.toFixed(2)} | CGST ${halfRate}%: ${it.cgstAmount.toFixed(2)} | SGST ${halfRate}%: ${it.sgstAmount.toFixed(2)}`;
+    doc.text(meta.slice(0, 96), M + 2.5, y + 10.2);
     y += 13.5;
   }
 
   y += 4;
 
-  // Totals block
+  // Totals block (reference format: Base Amount -> (+) CGST 9.00% -> (+) SGST 9.00% -> Total -> Grand Total)
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(8);
+  const preRoundTotal = r2(invoice.taxableAmount + invoice.cgstTotal + invoice.sgstTotal);
   const rows: Array<[string, string]> = [
     ['Subtotal', `INR ${invoice.subtotal.toFixed(2)}`],
-    ['Discount', `- INR ${invoice.totalDiscount.toFixed(2)}`],
-    ['Taxable Value', `INR ${invoice.taxableAmount.toFixed(2)}`],
   ];
-  if (invoice.isInterstate) {
-    rows.push(['IGST', `INR ${invoice.igstTotal.toFixed(2)}`]);
-  } else if (invoice.isIntraUT) {
-    rows.push(['CGST', `INR ${invoice.cgstTotal.toFixed(2)}`]);
-    rows.push(['UTGST', `INR ${invoice.utgstTotal.toFixed(2)}`]);
-  } else {
-    rows.push(['CGST', `INR ${invoice.cgstTotal.toFixed(2)}`]);
-    rows.push(['SGST', `INR ${invoice.sgstTotal.toFixed(2)}`]);
+  if (invoice.totalDiscount > 0) {
+    rows.push(['Discount', `- INR ${invoice.totalDiscount.toFixed(2)}`]);
   }
+  rows.push(['Base Amount / Taxable Value', `INR ${invoice.taxableAmount.toFixed(2)}`]);
+  rows.push(['(+) CGST: 9.00%', `INR ${invoice.cgstTotal.toFixed(2)}`]);
+  rows.push(['(+) SGST: 9.00%', `INR ${invoice.sgstTotal.toFixed(2)}`]);
+  rows.push(['Total', `INR ${preRoundTotal.toFixed(2)}`]);
   if (invoice.roundOff !== 0) {
     rows.push(['Round Off', `INR ${invoice.roundOff.toFixed(2)}`]);
   }

@@ -396,9 +396,10 @@ export async function POST(req: Request) {
 
       const safeFileName = `${invoice.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
       const payLink = buildUpiPayLink(invoice);
+      const taxBreakup = `Base Amount: ₹${invoice.taxableAmount.toFixed(2)} | (+) CGST (9.00%): ₹${invoice.cgstTotal.toFixed(2)} | (+) SGST (9.00%): ₹${invoice.sgstTotal.toFixed(2)}`;
       const caption = payLink
-        ? `Your bill from ${invoice.sellerName} — ₹${invoice.grandTotal.toFixed(2)} (${invoice.invoiceNumber}).\nPay Now: ${payLink}\nUPI ID: ${String(invoice.sellerUpiId).trim()} (or scan the QR in the PDF)`
-        : `Your bill from ${invoice.sellerName} — ₹${invoice.grandTotal.toFixed(2)} (${invoice.invoiceNumber}).\nYour GST bill PDF is attached.`;
+        ? `Your bill from ${invoice.sellerName} — ₹${invoice.grandTotal.toFixed(2)} (${invoice.invoiceNumber}).\n${taxBreakup}\nPay Now: ${payLink}\nUPI ID: ${String(invoice.sellerUpiId).trim()} (or scan the QR in the PDF)`
+        : `Your bill from ${invoice.sellerName} — ₹${invoice.grandTotal.toFixed(2)} (${invoice.invoiceNumber}).\n${taxBreakup}\nYour GST bill PDF is attached.`;
       const baseSite = (process.env.NEXT_PUBLIC_APP_URL || 'https://www.tolee.in').replace(/\/+$/, '');
       const signedPdfUrl = `${baseSite}/api/expo/gst-invoices/${invoice.id}/pdf?token=${invoice.pdfToken}`;
 

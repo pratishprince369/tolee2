@@ -649,27 +649,41 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                     )}
                   </div>
                 </div>
+                {liveCalc?.items[idx] && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 dark:text-zinc-400 pt-1">
+                    <span>
+                      Base: ₹{liveCalc.items[idx].taxableValue.toFixed(2)} | CGST {(liveCalc.items[idx].taxPercent / 2).toFixed(2)}%: ₹{liveCalc.items[idx].cgstAmount.toFixed(2)} | SGST {(liveCalc.items[idx].taxPercent / 2).toFixed(2)}%: ₹{liveCalc.items[idx].sgstAmount.toFixed(2)}
+                    </span>
+                    <strong className="text-slate-900 dark:text-white">Line Total: ₹{liveCalc.items[idx].lineTotal.toFixed(2)}</strong>
+                  </div>
+                )}
               </div>
             ))}
           </div>
 
-          {liveCalc && (
-            <div className="p-3.5 rounded-2xl bg-teal-50/70 dark:bg-teal-950/20 border border-teal-200 space-y-1 text-[11px]">
-              <div className="flex justify-between"><span>Taxable Value:</span><strong>₹{liveCalc.taxableAmount.toFixed(2)}</strong></div>
-              {liveCalc.isInterstate ? (
-                <div className="flex justify-between"><span>IGST:</span><strong>₹{liveCalc.igstTotal.toFixed(2)}</strong></div>
-              ) : (
-                <>
-                  <div className="flex justify-between"><span>CGST:</span><strong>₹{liveCalc.cgstTotal.toFixed(2)}</strong></div>
-                  <div className="flex justify-between"><span>{liveCalc.isIntraUT ? 'UTGST' : 'SGST'}:</span><strong>₹{(liveCalc.isIntraUT ? liveCalc.utgstTotal : liveCalc.sgstTotal).toFixed(2)}</strong></div>
-                </>
-              )}
-              <div className="flex justify-between text-sm font-black pt-1 border-t border-teal-200">
-                <span>Grand Total:</span><span>₹{liveCalc.grandTotal.toFixed(2)}</span>
-              </div>
-              <div className="text-[10px] text-slate-600">{liveCalc.amountInWords}</div>
+          <div className="p-3.5 rounded-2xl bg-teal-50/70 dark:bg-teal-950/20 border border-teal-200 space-y-1 text-[11px]">
+            <div className="flex justify-between">
+              <span>Base Amount / Taxable Value:</span>
+              <strong>₹{(liveCalc?.taxableAmount ?? 0).toFixed(2)}</strong>
             </div>
-          )}
+            <div className="flex justify-between">
+              <span>(+) CGST: 9.00%:</span>
+              <strong>₹{(liveCalc?.cgstTotal ?? 0).toFixed(2)}</strong>
+            </div>
+            <div className="flex justify-between">
+              <span>(+) SGST: 9.00%:</span>
+              <strong>₹{(liveCalc?.sgstTotal ?? 0).toFixed(2)}</strong>
+            </div>
+            <div className="flex justify-between pt-1 border-t border-teal-200/70">
+              <span>Total:</span>
+              <strong>₹{(((liveCalc?.taxableAmount ?? 0) + (liveCalc?.cgstTotal ?? 0) + (liveCalc?.sgstTotal ?? 0))).toFixed(2)}</strong>
+            </div>
+            <div className="flex justify-between text-sm font-black pt-1 border-t border-teal-200">
+              <span>Grand Total:</span>
+              <span>₹{(liveCalc?.grandTotal ?? 0).toFixed(2)}</span>
+            </div>
+            <div className="text-[10px] text-slate-600">{liveCalc?.amountInWords || 'Zero Rupees Only'}</div>
+          </div>
 
           <Button type="submit" disabled={creatingBill} className="w-full sm:w-auto bg-teal-600 hover:bg-teal-500 text-white font-black rounded-xl text-xs px-5">
             {creatingBill ? 'Generating GST Bill...' : 'Generate GST Bill'}
