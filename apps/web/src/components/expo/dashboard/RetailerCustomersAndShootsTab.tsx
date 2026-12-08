@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Users, Send, MessageSquare, Plus, ShieldCheck, CheckCircle2, AlertTriangle, Lock } from 'lucide-react';
+import { Users, Send, MessageSquare, Plus, ShieldCheck, CheckCircle2, AlertTriangle, Lock, Image as ImageIcon, FileText, X, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 export function RetailerCustomersAndShootsTab({
@@ -47,6 +47,14 @@ export function RetailerCustomersAndShootsTab({
   const [aiSamples, setAiSamples] = useState<string[]>([]);
   const [aiSamplesBusy, setAiSamplesBusy] = useState(false);
   const [aiSamplesError, setAiSamplesError] = useState<string | null>(null);
+  const [waAttachment, setWaAttachment] = useState<{
+    url: string;
+    type: 'image' | 'document';
+    fileName: string;
+    size: number;
+  } | null>(null);
+  const [waUploading, setWaUploading] = useState(false);
+  const [waAttachError, setWaAttachError] = useState<string | null>(null);
   const [shootProgress, setShootProgress] = useState<{
     current: number;
     total: number;
@@ -587,6 +595,7 @@ export function RetailerCustomersAndShootsTab({
               usedVariants,
               delaySec: nextDelaySec,
               variationSeed: idx,
+              attachment: waAttachment || undefined,
             }),
           });
           const stepData = await stepRes.json().catch(() => null);
@@ -656,6 +665,7 @@ export function RetailerCustomersAndShootsTab({
 
         setStatusMsg(`Campaign finished: ${sentCount} Sent, ${failedCount} Failed.`);
         setWaCampaignForm({ title: '', message: '', extraNumbers: '', selectedIds: [] });
+        setWaAttachment(null);
         setAiSamples([]);
         loadWhatsapp();
         return;
@@ -672,6 +682,7 @@ export function RetailerCustomersAndShootsTab({
           message: waCampaignForm.message,
           extraNumbers: waCampaignForm.extraNumbers,
           customerIds: waCampaignForm.selectedIds,
+          attachment: waAttachment || undefined,
         }),
       });
       const data = await res.json();
@@ -684,6 +695,7 @@ export function RetailerCustomersAndShootsTab({
           data.message || `Campaign finished: ${data.sentCount} Sent, ${data.failedCount} Failed.`
         );
         setWaCampaignForm({ title: '', message: '', extraNumbers: '', selectedIds: [] });
+        setWaAttachment(null);
         loadWhatsapp();
       }
     } finally {
@@ -885,6 +897,134 @@ export function RetailerCustomersAndShootsTab({
               }}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
             />
+
+            {/* Attach Image / PDF / Document */}
+            <div className="p-3 rounded-2xl border border-slate-200 dark:border-zinc-700 bg-slate-50/70 dark:bg-zinc-800/40 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700 dark:text-zinc-200">
+                  Attach Media (Optional — Image / PDF / Document)
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-100 text-xs font-bold cursor-pointer">
+                    {waUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" /> : <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />}
+                    <span>Attach Image</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
+                      disabled={waUploading || waBusy}
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setWaAttachError(null);
+                        if (!/^image\/(jpeg|png|webp|gif)$/i.test(file.type) && !/\.(jpg|jpeg|png|webp|gif)$/i.test(file.name)) {
+                          setWaAttachError('Unsupported image format. Please choose JPG, PNG, WebP, or GIF.');
+                          return;
+                        }
+                        if (file.size > 10 * 1024 * 1024) {
+                          setWaAttachError('Image size exceeds the 10MB limit.');
+                          return;
+                        }
+                        setWaUploading(true);
+                        try {
+                          const fd = new FormData();
+                          fd.append('file', file);
+                          const res = await fetch('/api/upload', { method: 'POST', body: fd });
+                          const d = await res.json().catch(() => null);
+                          if (!res.ok || !d?.success || !d?.url) {
+                            setWaAttachError(d?.error || 'Failed to upload image.');
+                            return;
+                          }
+                          setWaAttachment({ url: d.url, type: 'image', fileName: file.name, size: file.size });
+                        } finally {
+                          setWaUploading(false);
+                        }
+                      }}
+                    />
+                  </label>
+
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-100 text-xs font-bold cursor-pointer">
+                    {waUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" /> : <FileText className="w-3.5 h-3.5 text-blue-600" />}
+                    <span>Attach PDF / Document</span>
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                      disabled={waUploading || waBusy}
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setWaAttachError(null);
+                        if (!/\.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|csv)$/i.test(file.name)) {
+                          setWaAttachError('Unsupported document format. Allowed: PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX, TXT, CSV.');
+                          return;
+                        }
+                        if (file.size > 15 * 1024 * 1024) {
+                          setWaAttachError('Document size exceeds the 15MB limit.');
+                          return;
+                        }
+                        setWaUploading(true);
+                        try {
+                          const fd = new FormData();
+                          fd.append('file', file);
+                          const res = await fetch('/api/upload', { method: 'POST', body: fd });
+                          const d = await res.json().catch(() => null);
+                          if (!res.ok || !d?.success || !d?.url) {
+                            setWaAttachError(d?.error || 'Failed to upload document.');
+                            return;
+                          }
+                          setWaAttachment({ url: d.url, type: 'document', fileName: file.name, size: file.size });
+                        } finally {
+                          setWaUploading(false);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {waAttachError && (
+                <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                  {waAttachError}
+                </div>
+              )}
+
+              {waAttachment && (
+                <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-900">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {waAttachment.type === 'image' ? (
+                      <img src={waAttachment.url} alt={waAttachment.fileName} className="w-12 h-12 rounded-lg object-cover border shrink-0" />
+                    ) : (
+                      <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                        <FileText className="w-5 h-5" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{waAttachment.fileName}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {waAttachment.type === 'image' ? 'Image' : 'Document'} • {(waAttachment.size / 1024).toFixed(1)} KB
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWaAttachment(null)}
+                    aria-label="Remove attachment"
+                    className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {waAttachment && waConfig?.connectionStatus !== 'CONNECTED' && (
+                <p className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                  Note: Direct Shoot (`wa.me`) includes your uploaded file as a clickable link in the message. Connect WhatsApp QR above to send the Image/PDF/Document directly as an attachment.
+                </p>
+              )}
+            </div>
             <div className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-2 cursor-pointer">

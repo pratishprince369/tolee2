@@ -34,8 +34,9 @@ async function dispatchSingleWhatsappMessage(params: {
   personalized: string;
   templateName?: string;
   languageCode?: string;
+  media?: { url: string; type: 'image' | 'document'; fileName?: string };
 }): Promise<{ delivered: boolean; msgId: string | null; errText: string | null }> {
-  const { listingId, config, instanceName, cleanPhone, recipientName, personalized, templateName, languageCode } = params;
+  const { listingId, config, instanceName, cleanPhone, recipientName, personalized, templateName, languageCode, media } = params;
   if (!cleanPhone || cleanPhone.length < 10) {
     return { delivered: false, msgId: null, errText: 'Invalid phone number' };
   }
@@ -93,6 +94,14 @@ async function dispatchSingleWhatsappMessage(params: {
     owner: { kind: 'retailer', listingId },
     toPhone: cleanPhone,
     text: personalized,
+    media: media?.url
+      ? {
+          urlOrBase64: media.url,
+          type: media.type,
+          caption: personalized,
+          fileName: media.fileName,
+        }
+      : undefined,
   });
   return {
     delivered: sendRes.success && Boolean(sendRes.messageId),
@@ -575,6 +584,16 @@ export async function POST(req: Request) {
         rewriteMode = rewritten.mode;
       }
 
+      const rawAttachment = body.attachment && typeof body.attachment === 'object' ? body.attachment : null;
+      const media =
+        rawAttachment?.url && (rawAttachment.type === 'image' || rawAttachment.type === 'document')
+          ? {
+              url: String(rawAttachment.url).trim(),
+              type: rawAttachment.type as 'image' | 'document',
+              fileName: rawAttachment.fileName ? String(rawAttachment.fileName).trim() : undefined,
+            }
+          : undefined;
+
       const personalized = variantText.replace(/\{\{name\}\}/gi, msg.recipientName || 'Customer');
       const { instanceName } = await resolveRetailerInstance(resolved.listing.id);
       const sendRes = await dispatchSingleWhatsappMessage({
@@ -584,6 +603,7 @@ export async function POST(req: Request) {
         cleanPhone: msg.recipient,
         recipientName: msg.recipientName,
         personalized,
+        media,
       });
 
       const fatalStop = !sendRes.delivered && isBlockOrAuthError(sendRes.errText);
@@ -789,15 +809,20 @@ export async function POST(req: Request) {
           },
         });
 
+        const rawAtt = body.attachment && typeof body.attachment === 'object' ? body.attachment : null;
+        const attUrl = rawAtt?.url ? String(rawAtt.url).trim() : '';
+        const attName = rawAtt?.fileName ? String(rawAtt.fileName).trim() : 'Attachment';
+
         const directQueue = [];
         for (let idx = 0; idx < customers.length; idx++) {
           const cust = customers[idx];
           const rawPhone = String(cust.phone || '').replace(/[^0-9]/g, '');
           const cleanPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
-          const personalized = (messageText || `Hello {{name}}, check out ${resolved.listing.brandName}!`).replace(
+          const baseText = (messageText || `Hello {{name}}, check out ${resolved.listing.brandName}!`).replace(
             /\{\{name\}\}/gi,
             cust.name || 'Customer'
           );
+          const personalized = attUrl ? `${baseText}\n\n${attName}: ${attUrl}` : baseText;
           const createdMsg = await prisma.whatsAppShootMessage.create({
             data: {
               shootId: directShoot.id,
