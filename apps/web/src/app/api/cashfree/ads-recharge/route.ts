@@ -2,7 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { createCashfreeOrder, fetchCashfreeOrder, getCashfreeConfig, isCashfreeConfigured } from '@/lib/cashfree';
+import {
+  createCashfreeOrder,
+  fetchCashfreeOrder,
+  getCashfreeConfig,
+  isCashfreeConfigured,
+  resolveCashfreeCustomerPhone,
+} from '@/lib/cashfree';
 
 export const dynamic = 'force-dynamic';
 const MIN_RECHARGE_INR = 10;
@@ -82,15 +88,15 @@ export async function POST(req: NextRequest) {
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, phone: true },
+      select: { id: true, name: true, phone: true, email: true },
     });
     const wallet = await prisma.wallet.upsert({
       where: { userId },
       update: {},
       create: { userId },
     });
-    const digits = String(user?.phone || '').replace(/\D/g, '').slice(-10);
-    const customerPhone = /^[6-9]\d{9}$/.test(digits) ? digits : '9999999999';
+    const customerPhone = resolveCashfreeCustomerPhone(user?.phone, userId);
+    const customerEmail = user?.email?.trim() || undefined;
     const customerName = (user?.name || 'Tolee Advertiser').trim();
 
     const orderId = `tolee_ads_${userId.slice(-8)}_${Date.now()}`;
@@ -102,6 +108,7 @@ export async function POST(req: NextRequest) {
       customerId: userId,
       customerName,
       customerPhone,
+      customerEmail,
       returnUrl: `${origin}/ads-manager?tab=wallet&order_id=${orderId}`,
       notifyUrl: `${origin}/api/cashfree/webhook`,
       orderNote: `Tolee Ads Wallet recharge for ${customerName}`,

@@ -28,7 +28,7 @@ export default function CreateExpoListingWizard() {
   // Cashfree Listing Fee Gate State
   const [feeLoading, setFeeLoading] = useState(true);
   const [feeConfigured, setFeeConfigured] = useState(false);
-  const [feeAmount, setFeeAmount] = useState(1);
+  const [feeAmount, setFeeAmount] = useState(999);
   const [paidFeeOrder, setPaidFeeOrder] = useState<{ orderId: string; amount: number } | null>(null);
   const [feePayBusy, setFeePayBusy] = useState(false);
   const [feePayError, setFeePayError] = useState<string | null>(null);
@@ -105,9 +105,9 @@ export default function CreateExpoListingWizard() {
       .then((d) => {
         if (d?.success) {
           setFeeConfigured(Boolean(d.isSandboxConfigured));
-          setFeeAmount(Number(d.feeAmount || 1));
+          setFeeAmount(Number(d.feeAmount || 999));
           if (d.paidPayment?.orderId) {
-            setPaidFeeOrder({ orderId: d.paidPayment.orderId, amount: Number(d.paidPayment.amount || 1) });
+            setPaidFeeOrder({ orderId: d.paidPayment.orderId, amount: Number(d.paidPayment.amount || 999) });
             setFeePaySession(null);
           }
         }

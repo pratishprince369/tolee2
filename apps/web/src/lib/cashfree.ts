@@ -3,8 +3,22 @@ import crypto from 'node:crypto';
 export const CASHFREE_API_VERSION = '2023-08-01';
 export const CASHFREE_SANDBOX_BASE_URL = 'https://sandbox.cashfree.com/pg';
 export const CASHFREE_PRODUCTION_BASE_URL = 'https://api.cashfree.com/pg';
-// Single source of truth for Expo Listing Fee (₹1)
-export const LISTING_FEE_AMOUNT = 1;
+// Single source of truth for Expo Listing Fee (₹999)
+export const LISTING_FEE_AMOUNT = 999;
+
+export function resolveCashfreeCustomerPhone(rawPhone?: string | null, seed?: string): string {
+  const digits = String(rawPhone || '').replace(/\D/g, '').slice(-10);
+  if (/^[6-9]\d{9}$/.test(digits) && digits !== '9999999999') {
+    return digits;
+  }
+  const hash = crypto.createHash('sha256').update(String(seed || 'tolee-user')).digest();
+  let suffix = '';
+  for (let i = 0; i < 9; i++) {
+    suffix += String(hash[i] % 10);
+  }
+  if (suffix === '999999999') suffix = '888888888';
+  return `9${suffix}`;
+}
 
 export function getCashfreeConfig() {
   const clientId = (process.env.CASHFREE_CLIENT_ID || '').trim();
@@ -48,6 +62,7 @@ export async function createCashfreeOrder(params: {
   customerId: string;
   customerName: string;
   customerPhone: string;
+  customerEmail?: string;
   returnUrl?: string;
   notifyUrl?: string;
   orderNote?: string;
@@ -68,6 +83,7 @@ export async function createCashfreeOrder(params: {
         customer_id: params.customerId,
         customer_name: params.customerName,
         customer_phone: params.customerPhone,
+        ...(params.customerEmail ? { customer_email: params.customerEmail } : {}),
       },
       order_meta: {
         ...(params.returnUrl ? { return_url: params.returnUrl } : {}),
