@@ -137,18 +137,25 @@ export async function POST(req: NextRequest) {
           },
         });
 
-        const updatedWallet = await tx.wallet.update({
-          where: { id: adsOrder.walletId },
-          data: {
+        const updatedWallet = await tx.wallet.upsert({
+          where: { userId: adsOrder.userId },
+          update: {
             realBalance: { increment: grossAmount },
             balance: { increment: grossAmount },
             totalEarned: { increment: grossAmount },
+          },
+          create: {
+            userId: adsOrder.userId,
+            realBalance: grossAmount,
+            promoBalance: 2500,
+            balance: 2500 + grossAmount,
+            totalEarned: 2500 + grossAmount,
           },
         });
 
         await tx.walletTransaction.create({
           data: {
-            walletId: adsOrder.walletId,
+            walletId: updatedWallet.id,
             amount: grossAmount,
             type: 'deposit',
             description: `Cashfree UPI Ads Recharge (${orderId})`,
@@ -158,7 +165,7 @@ export async function POST(req: NextRequest) {
         const createdAdsLedger = await tx.adsWalletLedger.create({
           data: {
             userId: adsOrder.userId,
-            walletId: adsOrder.walletId,
+            walletId: updatedWallet.id,
             orderId,
             creditType: 'PAID',
             grossAmount,

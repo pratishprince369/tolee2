@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { getOrCreateWallet } from '@/modules/tolee-credit';
 import { createCashfreeOrder, isCashfreeConfigured, payCashfreeUpi } from '@/lib/cashfree';
 
 export const dynamic = 'force-dynamic';
@@ -80,7 +79,11 @@ export async function POST(req: NextRequest) {
       where: { id: userId },
       select: { id: true, name: true, phone: true },
     });
-    const wallet = await getOrCreateWallet(userId);
+    const wallet = await prisma.wallet.upsert({
+      where: { userId },
+      update: {},
+      create: { userId },
+    });
     const digits = String(user?.phone || '').replace(/\D/g, '').slice(-10);
     const customerPhone = /^[6-9]\d{9}$/.test(digits) ? digits : '9999999999';
     const customerName = (user?.name || 'Tolee Advertiser').trim();
