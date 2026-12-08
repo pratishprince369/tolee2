@@ -14,6 +14,7 @@ import { fetchMetaMessageTemplates, sendWhatomateCloudMessage } from '@/lib/what
 import { getExpoRetailerActor } from '@/lib/expoListingAuth';
 import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
 import { generateRewriteSamples, rewriteWhatsAppTemplate } from '@/lib/whatsappAiRewrite';
+import { cleanupShootAttachment } from '@/lib/shootMediaCleanup';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -514,7 +515,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'Message not found' }, { status: 404 });
       }
       if (msg.status !== 'SENT') {
-        await prisma.$transaction([
+        const [, updatedShoot] = await prisma.$transaction([
           prisma.whatsAppShootMessage.update({
             where: { id: msgId },
             data: { status: 'SENT', sentAt: new Date() },
@@ -524,6 +525,9 @@ export async function POST(req: Request) {
             data: { sentCount: { increment: 1 }, pendingCount: { decrement: 1 }, status: 'COMPLETED' },
           }),
         ]);
+        if (updatedShoot.pendingCount <= 0) {
+          await cleanupShootAttachment(shootId);
+        }
       }
       return NextResponse.json({ success: true });
     }
@@ -665,6 +669,7 @@ export async function POST(req: Request) {
           completedAt: new Date(),
         },
       });
+      await cleanupShootAttachment(shoot.id);
       return NextResponse.json({ success: true, shoot: finalShoot });
     }
 
@@ -792,6 +797,10 @@ export async function POST(req: Request) {
         );
       }
 
+      const reqAtt = body.attachment && typeof body.attachment === 'object' ? body.attachment : null;
+      const reqAttUrl = reqAtt?.url ? String(reqAtt.url).trim() : null;
+      const reqAttType = reqAtt?.type ? String(reqAtt.type).trim() : null;
+
       // Direct WhatsApp Shoot Queue (No Cloud API / OpenWA server required — generates wa.me links per customer)
       if (action === 'SEND_DIRECT_CAMPAIGN' || !config || config.connectionStatus !== 'CONNECTED') {
         const directShoot = await prisma.whatsAppShoot.create({
@@ -800,6 +809,8 @@ export async function POST(req: Request) {
             sessionId: `retail:${resolved.listing.id}`,
             title: `[Direct Shoot] ${title}`,
             templateMessage: messageText || `[Template: ${templateName}]`,
+            mediaUrl: reqAttUrl,
+            mediaType: reqAttType,
             totalMessages: customers.length,
             sentCount: 0,
             failedCount: 0,
@@ -858,6 +869,8 @@ export async function POST(req: Request) {
           sessionId: `retail:${resolved.listing.id}`,
           title,
           templateMessage: messageText || `[Template: ${templateName}]`,
+          mediaUrl: reqAttUrl,
+          mediaType: reqAttType,
           totalMessages: customers.length,
           pendingCount: customers.length,
           status: 'RUNNING',

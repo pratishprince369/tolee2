@@ -810,6 +810,9 @@ export const WhatomateStudio: React.FC<WhatomateStudioProps> = ({ initialTemplat
                         }
                       }}
                     />
+                    <p className="text-[11px] text-gray-400 leading-relaxed">
+                      Note: Attached media (Image / Video / PDF) will be delivered on WhatsApp, then automatically deleted from Tolee after the shoot completes — please keep your own copy.
+                    </p>
                   </div>
                 </div>
 

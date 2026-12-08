@@ -288,14 +288,17 @@ export const WhatomateCampaignEngine = {
           status: 'COMPLETED',
           completedAt: new Date(),
           currentProcessingNum: 0,
+          pendingCount: 0,
         },
       });
+      await import('@/lib/shootMediaCleanup').then((m) => m.cleanupShootAttachment(shootId)).catch(() => {});
     } catch (err) {
       console.error('[WhatomateCampaignEngine] Execution error:', err);
       await (prismaAI as any).whatsAppShoot.update({
         where: { id: shootId },
-        data: { status: 'FAILED' },
+        data: { status: 'FAILED', pendingCount: 0, completedAt: new Date() },
       });
+      await import('@/lib/shootMediaCleanup').then((m) => m.cleanupShootAttachment(shootId)).catch(() => {});
     } finally {
       this.activeCampaigns.delete(shootId);
     }
