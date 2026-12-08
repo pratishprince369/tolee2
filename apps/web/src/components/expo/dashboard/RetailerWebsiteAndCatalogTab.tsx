@@ -111,6 +111,8 @@ export function RetailerWebsiteAndCatalogTab({
           ? { rating: Number(newShowcase.extra1) || 5, timeAgo: newShowcase.extra2.trim() || undefined }
           : newShowcase.sectionType === 'offer'
           ? { discountText: newShowcase.extra1.trim() || undefined }
+          : newShowcase.sectionType === 'hero_slide'
+          ? { imageUrl: newShowcase.content.trim() || undefined }
           : undefined;
       const res = await fetch(`/api/expo/listings/${listing.id}/sections`, {
         method: 'POST',
@@ -366,6 +368,7 @@ export function RetailerWebsiteAndCatalogTab({
                 onChange={(e) => setNewShowcase({ ...newShowcase, sectionType: e.target.value, title: '', content: '', extra1: '', extra2: '' })}
                 className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
               >
+                <option value="hero_slide">Hero Banner Creative</option>
                 <option value="stat">Stat Card (up to 4)</option>
                 <option value="review">Customer Review</option>
                 <option value="offer">Special Offer Banner</option>
@@ -377,7 +380,9 @@ export function RetailerWebsiteAndCatalogTab({
                 value={newShowcase.title}
                 onChange={(e) => setNewShowcase({ ...newShowcase, title: e.target.value })}
                 placeholder={
-                  newShowcase.sectionType === 'stat'
+                  newShowcase.sectionType === 'hero_slide'
+                    ? 'Creative Title (e.g. Dell Offer) *'
+                    : newShowcase.sectionType === 'stat'
                     ? 'Value (e.g. 39+) *'
                     : newShowcase.sectionType === 'review'
                     ? 'Customer Name *'
@@ -387,21 +392,27 @@ export function RetailerWebsiteAndCatalogTab({
                 }
                 className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
               />
-              <input
-                type="text"
-                value={newShowcase.content}
-                onChange={(e) => setNewShowcase({ ...newShowcase, content: e.target.value })}
-                placeholder={
-                  newShowcase.sectionType === 'stat'
-                    ? 'Label (e.g. Happy Customers)'
-                    : newShowcase.sectionType === 'review'
-                    ? 'Review Text'
-                    : newShowcase.sectionType === 'offer'
-                    ? 'Condition / Details'
-                    : 'Badge Label (e.g. Warranty)'
-                }
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newShowcase.content}
+                  onChange={(e) => setNewShowcase({ ...newShowcase, content: e.target.value })}
+                  placeholder={
+                    newShowcase.sectionType === 'hero_slide'
+                      ? 'Creative Image URL *'
+                      : newShowcase.sectionType === 'stat'
+                      ? 'Label (e.g. Happy Customers)'
+                      : newShowcase.sectionType === 'review'
+                      ? 'Review Text'
+                      : newShowcase.sectionType === 'offer'
+                      ? 'Condition / Details'
+                      : 'Badge Label (e.g. Warranty)'
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+                />
+                {newShowcase.sectionType === 'hero_slide' &&
+                  renderUploadButton('showcase-hero-slide', (url) => setNewShowcase((p) => ({ ...p, content: url })))}
+              </div>
               <Button type="submit" disabled={!canEdit || savingShowcase} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs">
                 <Plus className="w-3.5 h-3.5 mr-1" /> {savingShowcase ? 'Adding...' : 'Add Section Item'}
               </Button>
@@ -427,7 +438,7 @@ export function RetailerWebsiteAndCatalogTab({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {(listing?.microsite?.sections || [])
-                .filter((s: any) => ['stat', 'review', 'offer', 'about_badge'].includes(s.sectionType))
+                .filter((s: any) => ['hero_slide', 'stat', 'review', 'offer', 'about_badge'].includes(s.sectionType))
                 .map((s: any) => (
                   <div
                     key={s.id}

@@ -5,6 +5,8 @@ import Link from 'next/link';
 import {
   Award,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Facebook,
   Instagram,
@@ -82,12 +84,58 @@ export function Boutique79MicrositeView({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [visibleCount, setVisibleCount] = useState(9);
+  const [heroIndex, setHeroIndex] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
+  const [heroTouchStartX, setHeroTouchStartX] = useState<number | null>(null);
 
   const microsite = listing.microsite || {};
   const products: any[] = microsite.products || [];
   const gallery: any[] = microsite.gallery || [];
   const sections: any[] = microsite.sections || [];
   const socialLinks = microsite.socialLinks || {};
+
+  const heroCreatives = useMemo(() => {
+    const items: Array<{ url: string; alt: string }> = [];
+    const seen = new Set<string>();
+    const push = (url?: string | null, alt?: string | null) => {
+      const clean = String(url || '').trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      items.push({ url: clean, alt: String(alt || listing.brandName) });
+    };
+
+    sections
+      .filter((s) => s.sectionType === 'hero_slide' && s.isVisible !== false)
+      .forEach((s) => push((s.metadata as any)?.imageUrl || s.content, s.title));
+    push(listing.coverUrl, listing.brandName);
+    gallery
+      .filter((g) => g.mediaUrl && (!g.mediaType || g.mediaType === 'image'))
+      .forEach((g) => push(g.mediaUrl, g.title || listing.brandName));
+    push(listing.thumbnailUrl, listing.brandName);
+
+    return items;
+  }, [sections, listing.coverUrl, listing.thumbnailUrl, listing.brandName, gallery]);
+
+  useEffect(() => {
+    if (heroIndex >= heroCreatives.length) setHeroIndex(0);
+  }, [heroCreatives.length, heroIndex]);
+
+  useEffect(() => {
+    if (heroCreatives.length <= 1 || heroPaused) return;
+    const id = window.setInterval(() => {
+      setHeroIndex((prev) => (prev + 1) % heroCreatives.length);
+    }, 3500);
+    return () => window.clearInterval(id);
+  }, [heroCreatives.length, heroPaused]);
+
+  const goHeroPrev = () => {
+    if (heroCreatives.length <= 1) return;
+    setHeroIndex((prev) => (prev - 1 + heroCreatives.length) % heroCreatives.length);
+  };
+  const goHeroNext = () => {
+    if (heroCreatives.length <= 1) return;
+    setHeroIndex((prev) => (prev + 1) % heroCreatives.length);
+  };
 
   // Parse owner-editable showcase sections from ExpoMicrositeSection
   const stats = useMemo(
@@ -394,12 +442,73 @@ export function Boutique79MicrositeView({
             </div>
 
             <div className="flex justify-center lg:justify-end">
-              <div className="w-full max-w-md h-56 sm:h-72 lg:h-80 rounded-2xl overflow-hidden shadow-2xl border-4 border-white/20 bg-white/10">
-                <SafeImage
-                  src={listing.coverUrl || listing.thumbnailUrl}
-                  alt={listing.brandName}
-                  className="w-full h-full object-cover"
-                />
+              <div
+                className="relative w-full max-w-lg h-60 sm:h-72 lg:h-80 rounded-2xl overflow-hidden shadow-2xl border-4 border-white/25 bg-slate-950/35 select-none"
+                onMouseEnter={() => setHeroPaused(true)}
+                onMouseLeave={() => setHeroPaused(false)}
+                onTouchStart={(e) => {
+                  setHeroPaused(true);
+                  setHeroTouchStartX(e.touches[0]?.clientX ?? null);
+                }}
+                onTouchEnd={(e) => {
+                  const endX = e.changedTouches[0]?.clientX ?? null;
+                  if (heroTouchStartX !== null && endX !== null) {
+                    const dx = endX - heroTouchStartX;
+                    if (dx > 40) goHeroPrev();
+                    else if (dx < -40) goHeroNext();
+                  }
+                  setHeroTouchStartX(null);
+                  setHeroPaused(false);
+                }}
+              >
+                {heroCreatives.length > 0 ? (
+                  <SafeImage
+                    key={heroCreatives[heroIndex]?.url}
+                    src={heroCreatives[heroIndex]?.url}
+                    alt={heroCreatives[heroIndex]?.alt || listing.brandName}
+                    className="w-full h-full object-contain p-1.5 transition-opacity duration-300"
+                  />
+                ) : (
+                  <SafeImage
+                    src={null}
+                    alt={listing.brandName}
+                    className="w-full h-full object-contain"
+                  />
+                )}
+
+                {heroCreatives.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={goHeroPrev}
+                      aria-label="Previous slide"
+                      className="absolute left-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-gray-800 shadow-lg flex items-center justify-center transition"
+                    >
+                      <ChevronLeft className="w-5 h-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={goHeroNext}
+                      aria-label="Next slide"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-gray-800 shadow-lg flex items-center justify-center transition"
+                    >
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                    <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-black/40 backdrop-blur-sm px-2.5 py-1 rounded-full">
+                      {heroCreatives.map((c, idx) => (
+                        <button
+                          key={c.url}
+                          type="button"
+                          onClick={() => setHeroIndex(idx)}
+                          aria-label={`Slide ${idx + 1}`}
+                          className={`h-2 rounded-full transition-all ${
+                            idx === heroIndex ? 'w-5 bg-white' : 'w-2 bg-white/55 hover:bg-white/80'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
