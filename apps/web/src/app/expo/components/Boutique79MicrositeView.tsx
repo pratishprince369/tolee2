@@ -262,7 +262,7 @@ export function Boutique79MicrositeView({
   };
 
   return (
-    <div className="min-h-screen bg-white text-gray-900 font-sans overflow-x-hidden">
+    <div className="min-h-screen pt-20 bg-white text-gray-900 font-sans overflow-x-hidden">
       {/* Keep Counter QR Scan & Standee Lead CRM Popup intact */}
       {isCounterScan ? (
         <CounterScanPayPopup
@@ -281,8 +281,8 @@ export function Boutique79MicrositeView({
         />
       )}
 
-      {/* NAVBAR */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-gray-100 shadow-sm">
+      {/* NAVBAR (Fixed at top) */}
+      <header className="fixed top-0 left-0 right-0 z-40 bg-white/95 backdrop-blur border-b border-gray-100 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 h-20 flex items-center justify-between gap-3">
           <Link href="#home" className="flex items-center gap-3 min-w-0">
             <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border border-emerald-100 bg-white shrink-0 shadow-sm">
