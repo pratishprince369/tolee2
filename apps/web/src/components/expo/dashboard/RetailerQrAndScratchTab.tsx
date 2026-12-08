@@ -259,13 +259,13 @@ export function RetailerQrAndScratchTab({
               </div>
             )}
 
-            {/* Cashfree Sandbox Payment & Earnings Ledger (§5: record of earnings only, no payouts) */}
+            {/* Cashfree Payment & Earnings Ledger */}
             {cfState.isSandboxConfigured && (
               <div className="md:col-span-2 pt-5 border-t border-slate-200 dark:border-zinc-800 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-black text-slate-900 dark:text-white">
-                      Cashfree Sandbox Payments (Dynamic Counter QR + Auto-Paid)
+                      Cashfree Payments (Dynamic Counter QR + Auto-Paid)
                     </div>
                     <div className="text-[11px] text-slate-500">
                       When enabled, Counter QR generates an amount-locked Cashfree QR and marks CRM Paid on verified webhook.
@@ -292,13 +292,13 @@ export function RetailerQrAndScratchTab({
                     }}
                     className="rounded-xl text-xs font-bold"
                   >
-                    {cfState.cashfreeEnabled ? 'Cashfree Enabled ✓ (Click to Disable)' : 'Enable Cashfree Sandbox'}
+                    {cfState.cashfreeEnabled ? 'Cashfree Enabled ✓ (Click to Disable)' : 'Enable Cashfree Payments'}
                   </Button>
                 </div>
 
                 <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700 space-y-2">
                   <div className="flex items-center justify-between text-xs font-black">
-                    <span>Shop Earnings Ledger (Sandbox Record Only)</span>
+                    <span>Shop Earnings Ledger</span>
                     <span className="text-emerald-600">Running Balance: ₹{Number(cfState.runningBalance || 0).toFixed(2)}</span>
                   </div>
                   {cfState.ledger.length === 0 ? (

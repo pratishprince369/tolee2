@@ -2,22 +2,26 @@ import crypto from 'node:crypto';
 
 export const CASHFREE_API_VERSION = '2023-08-01';
 export const CASHFREE_SANDBOX_BASE_URL = 'https://sandbox.cashfree.com/pg';
-// Single source of truth for Expo Listing Fee (₹1 sandbox test; change to 999 for production)
+export const CASHFREE_PRODUCTION_BASE_URL = 'https://api.cashfree.com/pg';
+// Single source of truth for Expo Listing Fee (₹1)
 export const LISTING_FEE_AMOUNT = 1;
 
 export function getCashfreeConfig() {
   const clientId = (process.env.CASHFREE_CLIENT_ID || '').trim();
   const clientSecret = (process.env.CASHFREE_CLIENT_SECRET || '').trim();
-  const env = (process.env.CASHFREE_ENV || '').trim().toLowerCase();
+  const rawEnv = (process.env.CASHFREE_ENV || '').trim().toLowerCase();
 
-  // Safety guard (§0 & §3): only sandbox is permitted in this phase
-  const configured = Boolean(clientId && clientSecret && env === 'sandbox');
+  const isProduction = rawEnv === 'production' || rawEnv === 'prod';
+  const isSandbox = rawEnv === 'sandbox';
+  const configured = Boolean(clientId && clientSecret && (isSandbox || isProduction));
+  const env = isProduction ? 'production' : isSandbox ? 'sandbox' : 'unconfigured';
+
   return {
     configured,
-    env: env || 'unconfigured',
+    env,
     clientId,
     clientSecret,
-    baseUrl: CASHFREE_SANDBOX_BASE_URL,
+    baseUrl: isProduction ? CASHFREE_PRODUCTION_BASE_URL : CASHFREE_SANDBOX_BASE_URL,
   };
 }
 
@@ -50,7 +54,7 @@ export async function createCashfreeOrder(params: {
 }) {
   const cfg = getCashfreeConfig();
   if (!cfg.configured) {
-    throw new Error('Cashfree sandbox is not configured.');
+    throw new Error('Cashfree payment gateway is not configured.');
   }
 
   const res = await fetch(`${cfg.baseUrl}/orders`, {
@@ -94,7 +98,7 @@ export async function payCashfreeUpi(params: {
 }) {
   const cfg = getCashfreeConfig();
   if (!cfg.configured) {
-    throw new Error('Cashfree sandbox is not configured.');
+    throw new Error('Cashfree payment gateway is not configured.');
   }
 
   const res = await fetch(`${cfg.baseUrl}/orders/sessions`, {
@@ -136,7 +140,7 @@ export async function payCashfreeUpi(params: {
 export async function fetchCashfreeOrder(orderId: string) {
   const cfg = getCashfreeConfig();
   if (!cfg.configured) {
-    throw new Error('Cashfree sandbox is not configured.');
+    throw new Error('Cashfree payment gateway is not configured.');
   }
 
   const res = await fetch(`${cfg.baseUrl}/orders/${encodeURIComponent(orderId)}`, {

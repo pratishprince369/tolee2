@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { prisma } from '@/lib/prisma';
-import { createCashfreeOrder, isCashfreeConfigured, payCashfreeUpi } from '@/lib/cashfree';
+import { createCashfreeOrder, getCashfreeConfig, isCashfreeConfigured, payCashfreeUpi } from '@/lib/cashfree';
 
 export const dynamic = 'force-dynamic';
 
@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
         cfOrderId: order.cf_order_id ? String(order.cf_order_id) : null,
         cfPaymentId: payRes.cf_payment_id ? String(payRes.cf_payment_id) : null,
         status: order.order_status || 'ACTIVE',
-        env: 'sandbox',
+        env: getCashfreeConfig().env,
       },
     });
 

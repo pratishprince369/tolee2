@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { createCashfreeOrder, isCashfreeConfigured, payCashfreeUpi } from '@/lib/cashfree';
+import { createCashfreeOrder, getCashfreeConfig, isCashfreeConfigured, payCashfreeUpi } from '@/lib/cashfree';
 
 export const dynamic = 'force-dynamic';
 const MIN_RECHARGE_INR = 10;
@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
 
     if (!isCashfreeConfigured()) {
       return NextResponse.json(
-        { success: false, error: 'Cashfree sandbox payments are not configured.' },
+        { success: false, error: 'Cashfree payments are not configured.' },
         { status: 503 }
       );
     }
@@ -118,7 +118,7 @@ export async function POST(req: NextRequest) {
         cfOrderId: order.cf_order_id ? String(order.cf_order_id) : null,
         cfPaymentId: payRes.cf_payment_id ? String(payRes.cf_payment_id) : null,
         status: order.order_status || 'ACTIVE',
-        env: 'sandbox',
+        env: getCashfreeConfig().env,
       },
     });
 
