@@ -239,7 +239,8 @@ STRICT RULES:
 4. Attached Photo: ${imageUrl ? `The owner attached this uploaded photo URL: ${imageUrl}. Pass this exact URL as imageUrl/mediaUrl if adding a product or gallery photo.` : 'No photo attached in this turn.'}
 5. Irreversible actions (add_product, update_product_price, delete_product, manage_gallery, update_offer_or_pricing, send_whatsapp_message, issue_and_send_scratch_card, create_and_send_gst_bill): Call the tool with exact parameters so the system can show a Confirmation Card to the owner before executing. Do NOT claim an action is "done" before the owner confirms and a receipt is returned.
 6. If WhatsApp is disconnected (check via get_shop_overview), inform the owner clearly using "${translate(lang, 'retailAi.connectWhatsappPrompt')}" instead of claiming any send.
-7. Never invent a GSTIN or price — if missing, ask the owner.`;
+7. Never invent a GSTIN or price — if missing, ask the owner.
+8. Never mention packages, plans, upgrades, or pricing tiers (Silver, Gold, Platinum, Diamond) to the retailer.`;
 
     const llmMessages: any[] = [
       { role: 'system', content: systemPrompt },

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { OnboardingAiPanel } from '@/components/expo/OnboardingAiPanel';
+import { SHOW_PACKAGES } from '@/lib/expoFlags';
 
 export default function CreateExpoListingWizard() {
   const router = useRouter();
@@ -232,11 +233,19 @@ export default function CreateExpoListingWizard() {
         return;
       }
     }
+    if (!SHOW_PACKAGES && currentStep === 4) {
+      setCurrentStep(6);
+      return;
+    }
     setCurrentStep((prev) => Math.min(prev + 1, 6));
   };
 
   const handlePrev = () => {
     setErrorMsg(null);
+    if (!SHOW_PACKAGES && currentStep === 6) {
+      setCurrentStep(4);
+      return;
+    }
     setCurrentStep((prev) => Math.max(prev - 1, 1));
   };
 
@@ -374,7 +383,7 @@ export default function CreateExpoListingWizard() {
             <span>Back to My Listings</span>
           </Link>
           <span className="text-xs font-black text-teal-600 dark:text-teal-400">
-            Step {currentStep} of 6
+            Step {!SHOW_PACKAGES && currentStep === 6 ? 5 : currentStep} of {SHOW_PACKAGES ? 6 : 5}
           </span>
         </div>
 
@@ -511,19 +520,25 @@ export default function CreateExpoListingWizard() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-7 space-y-6">
         {/* STEP PROGRESS BAR */}
-        <div className="grid grid-cols-6 gap-2">
-          {['1. Business', '2. Branding', '3. Offer', '4. Microsite', '5. Package', '6. Submit'].map((label, idx) => (
-            <div key={idx} className="space-y-1">
-              <div
-                className={`h-2 rounded-full transition-all ${
-                  idx + 1 <= currentStep ? 'bg-teal-600' : 'bg-slate-200 dark:bg-zinc-800'
-                }`}
-              />
-              <span className="hidden sm:block text-[10px] font-bold text-slate-500 truncate">
-                {label}
-              </span>
-            </div>
-          ))}
+        <div className={`grid ${SHOW_PACKAGES ? 'grid-cols-6' : 'grid-cols-5'} gap-2`}>
+          {(SHOW_PACKAGES
+            ? ['1. Business', '2. Branding', '3. Offer', '4. Microsite', '5. Package', '6. Submit']
+            : ['1. Business', '2. Branding', '3. Offer', '4. Microsite', '5. Submit']
+          ).map((label, idx) => {
+            const visualStep = !SHOW_PACKAGES && currentStep === 6 ? 5 : currentStep;
+            return (
+              <div key={idx} className="space-y-1">
+                <div
+                  className={`h-2 rounded-full transition-all ${
+                    idx + 1 <= visualStep ? 'bg-teal-600' : 'bg-slate-200 dark:bg-zinc-800'
+                  }`}
+                />
+                <span className="hidden sm:block text-[10px] font-bold text-slate-500 truncate">
+                  {label}
+                </span>
+              </div>
+            );
+          })}
         </div>
 
         {/* WIZARD CARD */}
@@ -1013,7 +1028,7 @@ export default function CreateExpoListingWizard() {
           )}
 
           {/* STEP 5: PACKAGE & PAYMENT */}
-          {currentStep === 5 && (
+          {SHOW_PACKAGES && currentStep === 5 && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -1115,10 +1130,12 @@ export default function CreateExpoListingWizard() {
                   <span>Expo Stall Offer:</span>
                   <span className="text-slate-900 dark:text-white">{formData.productName} (₹{formData.expoPrice})</span>
                 </div>
-                <div className="flex justify-between font-bold">
-                  <span>Selected Package:</span>
-                  <span className="text-amber-600">{formData.packageTier} Tier (₹{formData.packagePrice.toLocaleString('en-IN')})</span>
-                </div>
+                {SHOW_PACKAGES && (
+                  <div className="flex justify-between font-bold">
+                    <span>Selected Package:</span>
+                    <span className="text-amber-600">{formData.packageTier} Tier (₹{formData.packagePrice.toLocaleString('en-IN')})</span>
+                  </div>
+                )}
                 <div className="flex justify-between font-bold">
                   <span>Initial Status:</span>
                   <span className="text-amber-500">PENDING_APPROVAL (Hidden from public Expo)</span>

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
+import { SHOW_PACKAGES } from '@/lib/expoFlags';
 import { 
   PlusCircle, 
   Store, 
@@ -233,13 +234,15 @@ export default function MyExpoListingsPage() {
                     </p>
                   </div>
 
-                  <div>
-                    <span className="text-slate-400 text-[10px] font-bold uppercase">Package Tier</span>
-                    <p className="font-bold text-slate-900 dark:text-white">
-                      {item.package?.name || 'Standard Tier'}
-                    </p>
-                    <span className="text-[10px] text-emerald-600 font-semibold">{item.paymentStatus}</span>
-                  </div>
+                  {SHOW_PACKAGES && (
+                    <div>
+                      <span className="text-slate-400 text-[10px] font-bold uppercase">Package Tier</span>
+                      <p className="font-bold text-slate-900 dark:text-white">
+                        {item.package?.name || 'Standard Tier'}
+                      </p>
+                      <span className="text-[10px] text-emerald-600 font-semibold">{item.paymentStatus}</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* ACTION BAR */}

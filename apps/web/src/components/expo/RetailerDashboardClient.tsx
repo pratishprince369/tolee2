@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { SHOW_PACKAGES } from '@/lib/expoFlags';
 import {
   LayoutDashboard,
   Globe,
@@ -267,7 +268,7 @@ export function RetailerDashboardClient() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                {packagesList.length > 0 && (
+                {SHOW_PACKAGES && packagesList.length > 0 && (
                   <select
                     disabled={switchingPkg}
                     value={listing.package?.slug || ''}
@@ -308,13 +309,15 @@ export function RetailerDashboardClient() {
                   <span>Record Shop Lead</span>
                 </button>
 
-                <Link
-                  href="/expo/packages"
-                  target="_blank"
-                  className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black"
-                >
-                  Book Real Package
-                </Link>
+                {SHOW_PACKAGES && (
+                  <Link
+                    href="/expo/packages"
+                    target="_blank"
+                    className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black"
+                  >
+                    Book Real Package
+                  </Link>
+                )}
 
                 <button
                   type="button"
@@ -334,7 +337,11 @@ export function RetailerDashboardClient() {
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300">
-                {assign ? `${assign.packageNameSnapshot} (${assign.status})` : 'No Package Assigned'}
+                {SHOW_PACKAGES
+                  ? assign
+                    ? `${assign.packageNameSnapshot} (${assign.status})`
+                    : 'No Package Assigned'
+                  : 'CRM Dashboard Active'}
               </span>
               {isDemoMode && (
                 <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
@@ -389,7 +396,7 @@ export function RetailerDashboardClient() {
           </div>
         </div>
 
-        {(entitlementState.isExpired || entitlementState.isSuspended || entitlementState.isInGracePeriod) && (
+        {SHOW_PACKAGES && (entitlementState.isExpired || entitlementState.isSuspended || entitlementState.isInGracePeriod) && (
           <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>
@@ -405,7 +412,7 @@ export function RetailerDashboardClient() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* 17-Section Sidebar (responsive horizontal pills on mobile + vertical sidebar on lg) */}
           <aside className="lg:col-span-3 bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-3 h-fit flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
-            {SECTIONS.map((s) => {
+            {(SHOW_PACKAGES ? SECTIONS : SECTIONS.filter((s) => s.id !== 'package-details' && s.id !== 'package-expiry')).map((s) => {
               const Icon = s.icon;
               const locked = isSectionLocked(s.entitlementKey);
               const active = activeSection === s.id;

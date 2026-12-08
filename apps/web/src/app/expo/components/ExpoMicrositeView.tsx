@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { SHOW_PACKAGES } from '@/lib/expoFlags';
 import { 
   ArrowLeft, 
   CheckCircle2, 
@@ -322,11 +323,13 @@ export function ExpoMicrositeView({
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
             
             {/* Top Right Stall Tier Badge */}
-            <div className="absolute top-4 right-4">
-              <span className="text-xs font-black uppercase px-3 py-1 rounded-full bg-amber-400 text-slate-950 shadow-md">
-                {listing.package?.name || 'Exclusive Expo Stall'}
-              </span>
-            </div>
+            {SHOW_PACKAGES && (
+              <div className="absolute top-4 right-4">
+                <span className="text-xs font-black uppercase px-3 py-1 rounded-full bg-amber-400 text-slate-950 shadow-md">
+                  {listing.package?.name || 'Exclusive Expo Stall'}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* AVATAR & HEADER DETAILS */}
@@ -421,7 +424,7 @@ export function ExpoMicrositeView({
                 </a>
               )}
             </div>
-            {isOwner && isPackageExpired && (
+            {SHOW_PACKAGES && isOwner && isPackageExpired && (
               <div className="mt-4 p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs font-bold inline-flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>Your package has expired (Read-Only mode). <Link href="/expo/dashboard?section=package-expiry" className="underline">Renew in Dashboard</Link></span>
