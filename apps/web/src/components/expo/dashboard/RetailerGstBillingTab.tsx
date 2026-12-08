@@ -85,6 +85,21 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
     { name: '', hsnSac: '', quantity: 1, unit: 'PCS', rate: 0, discount: 0, taxPercent: 18 },
   ]);
   const [creatingBill, setCreatingBill] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{
+    custName?: string;
+    custPhone?: string;
+    itemIdx?: number;
+    itemField?: 'name' | 'quantity' | 'rate';
+    itemMsg?: string;
+  }>({});
+
+  const focusGstField = (id: string) => {
+    if (typeof document === 'undefined') return;
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.focus({ preventScroll: true });
+  };
 
   // History & WhatsApp send
   const [billSearch, setBillSearch] = useState('');
@@ -237,6 +252,52 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
     e.preventDefault();
     setErrorMsg(null);
     setStatusMsg(null);
+    setFieldErrors({});
+
+    if (!custName.trim()) {
+      const msg = 'Please enter Customer Name.';
+      setFieldErrors({ custName: msg });
+      setErrorMsg(msg);
+      focusGstField('gst-cust-name');
+      return;
+    }
+
+    let phoneDigits = custPhone.replace(/[^\d]/g, '');
+    if (phoneDigits.length === 12 && phoneDigits.startsWith('91')) phoneDigits = phoneDigits.slice(2);
+    else if (phoneDigits.length === 11 && phoneDigits.startsWith('0')) phoneDigits = phoneDigits.slice(1);
+    if (!/^[6-9]\d{9}$/.test(phoneDigits)) {
+      const msg = 'Please enter a valid 10-digit Customer Mobile number.';
+      setFieldErrors({ custPhone: msg });
+      setErrorMsg(msg);
+      focusGstField('gst-cust-phone');
+      return;
+    }
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!String(it.name || '').trim()) {
+        const msg = `Please enter Item Name for row ${i + 1}.`;
+        setFieldErrors({ itemIdx: i, itemField: 'name', itemMsg: msg });
+        setErrorMsg(msg);
+        focusGstField(`gst-item-name-${i}`);
+        return;
+      }
+      if (!(Number(it.quantity) > 0)) {
+        const msg = `Please enter a valid Quantity (> 0) for row ${i + 1}.`;
+        setFieldErrors({ itemIdx: i, itemField: 'quantity', itemMsg: msg });
+        setErrorMsg(msg);
+        focusGstField(`gst-item-qty-${i}`);
+        return;
+      }
+      if (!Number.isFinite(Number(it.rate)) || Number(it.rate) < 0) {
+        const msg = `Please enter a valid Rate for row ${i + 1}.`;
+        setFieldErrors({ itemIdx: i, itemField: 'rate', itemMsg: msg });
+        setErrorMsg(msg);
+        focusGstField(`gst-item-rate-${i}`);
+        return;
+      }
+    }
+
     if (!shop?.gstin || !gstinChecksumOk(shop.gstin)) {
       setSettingsOpen(true);
       setErrorMsg(t('gst.missingGstin'));
@@ -497,16 +558,42 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
 
       {/* New GST Invoice (full width) */}
       <div>
-        <form onSubmit={handleCreateBill} className="w-full bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-4 sm:p-6 space-y-5">
+        <form noValidate onSubmit={handleCreateBill} className="w-full bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-4 sm:p-6 space-y-5">
           <div className="font-black text-base">New GST Invoice</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer Name *</label>
-              <input type="text" required placeholder="Customer Name *" value={custName} onChange={(e) => setCustName(e.target.value)} className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+              <label htmlFor="gst-cust-name" className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer Name *</label>
+              <input
+                id="gst-cust-name"
+                type="text"
+                placeholder="Customer Name *"
+                value={custName}
+                onChange={(e) => {
+                  setCustName(e.target.value);
+                  if (fieldErrors.custName) setFieldErrors((p) => ({ ...p, custName: undefined }));
+                }}
+                className={`w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border bg-slate-50 dark:bg-zinc-800 ${
+                  fieldErrors.custName ? 'border-rose-500 ring-2 ring-rose-200' : 'border-slate-200 dark:border-zinc-700'
+                }`}
+              />
+              {fieldErrors.custName && <p className="text-[11px] font-semibold text-rose-600 mt-1">{fieldErrors.custName}</p>}
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer Mobile *</label>
-              <input type="tel" required placeholder="10-digit Mobile *" value={custPhone} onChange={(e) => setCustPhone(e.target.value)} className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+              <label htmlFor="gst-cust-phone" className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer Mobile *</label>
+              <input
+                id="gst-cust-phone"
+                type="tel"
+                placeholder="10-digit Mobile *"
+                value={custPhone}
+                onChange={(e) => {
+                  setCustPhone(e.target.value);
+                  if (fieldErrors.custPhone) setFieldErrors((p) => ({ ...p, custPhone: undefined }));
+                }}
+                className={`w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border bg-slate-50 dark:bg-zinc-800 ${
+                  fieldErrors.custPhone ? 'border-rose-500 ring-2 ring-rose-200' : 'border-slate-200 dark:border-zinc-700'
+                }`}
+              />
+              {fieldErrors.custPhone && <p className="text-[11px] font-semibold text-rose-600 mt-1">{fieldErrors.custPhone}</p>}
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer GSTIN (optional)</label>
@@ -552,15 +639,22 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
                   <div className="sm:col-span-2 lg:col-span-4">
-                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Item Name *</label>
+                    <label htmlFor={`gst-item-name-${idx}`} className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Item Name *</label>
                     <input
+                      id={`gst-item-name-${idx}`}
                       type="text"
-                      required
                       placeholder="Enter product or service name *"
                       value={it.name}
                       onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))}
-                      className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                      className={`w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border bg-white dark:bg-zinc-900 ${
+                        fieldErrors.itemIdx === idx && fieldErrors.itemField === 'name'
+                          ? 'border-rose-500 ring-2 ring-rose-200'
+                          : 'border-slate-200 dark:border-zinc-700'
+                      }`}
                     />
+                    {fieldErrors.itemIdx === idx && fieldErrors.itemField === 'name' && (
+                      <p className="text-[11px] font-semibold text-rose-600 mt-1">{fieldErrors.itemMsg}</p>
+                    )}
                   </div>
                   <div className="lg:col-span-2">
                     <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">HSN / SAC</label>
@@ -573,12 +667,12 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                     />
                   </div>
                   <div className="lg:col-span-2">
-                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Qty *</label>
+                    <label htmlFor={`gst-item-qty-${idx}`} className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Qty *</label>
                     <input
+                      id={`gst-item-qty-${idx}`}
                       type="number"
                       min="0.01"
                       step="any"
-                      required
                       placeholder="Qty"
                       value={it.quantity}
                       onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, quantity: Number(e.target.value) } : x)))}
@@ -586,12 +680,12 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                     />
                   </div>
                   <div className="lg:col-span-2">
-                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Rate (₹) *</label>
+                    <label htmlFor={`gst-item-rate-${idx}`} className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Rate (₹) *</label>
                     <input
+                      id={`gst-item-rate-${idx}`}
                       type="number"
                       min="0"
                       step="any"
-                      required
                       placeholder="Rate (₹)"
                       value={it.rate}
                       onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, rate: Number(e.target.value) } : x)))}
