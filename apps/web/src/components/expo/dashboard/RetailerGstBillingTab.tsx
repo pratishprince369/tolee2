@@ -495,158 +495,125 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
         )}
       </div>
 
-      {/* Live Customers (Leads single source of truth) + New Bill */}
-      <div className="grid lg:grid-cols-5 gap-5">
-        {/* Left: Live Customers from Leads */}
-        <div className="lg:col-span-2 bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-4 sm:p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="font-black text-sm">Live Customers ({leads.length})</div>
-            <Button type="button" variant="outline" onClick={() => setManualOpen((v) => !v)} className="h-7 px-2.5 rounded-lg text-[11px] font-bold gap-1">
-              <UserPlus className="w-3 h-3" /> Add
-            </Button>
-          </div>
-          <p className="text-[10px] text-slate-500">Auto-refreshes every 5s from Enquiries &amp; Leads (Standee QR scans appear live).</p>
-
-          {manualOpen && (
-            <form onSubmit={handleAddManualCustomer} className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 space-y-2">
-              <input type="text" required placeholder="Customer Name *" value={manualName} onChange={(e) => setManualName(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-zinc-900" />
-              <input type="tel" required placeholder="10-digit Mobile *" value={manualPhone} onChange={(e) => setManualPhone(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-zinc-900" />
-              <input type="text" placeholder="Customer GSTIN (optional)" value={manualGstin} onChange={(e) => setManualGstin(e.target.value.toUpperCase())} className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-zinc-900 font-mono" />
-              <select value={manualState} onChange={(e) => setManualState(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-zinc-900">
-                <option value="">State (default: {shop?.state || 'Shop State'})</option>
+      {/* New GST Invoice (full width) */}
+      <div>
+        <form onSubmit={handleCreateBill} className="w-full bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-4 sm:p-6 space-y-5">
+          <div className="font-black text-base">New GST Invoice</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer Name *</label>
+              <input type="text" required placeholder="Customer Name *" value={custName} onChange={(e) => setCustName(e.target.value)} className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer Mobile *</label>
+              <input type="tel" required placeholder="10-digit Mobile *" value={custPhone} onChange={(e) => setCustPhone(e.target.value)} className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer GSTIN (optional)</label>
+              <input type="text" maxLength={15} placeholder="Customer GSTIN (for B2B)" value={custGstin} onChange={(e) => setCustGstin(e.target.value.toUpperCase())} className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 font-mono" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Place of Supply (State)</label>
+              <select value={custState} onChange={(e) => setCustState(e.target.value)} className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800">
                 {INDIAN_STATES.map((st) => <option key={st} value={st}>{st}</option>)}
               </select>
-              <Button type="submit" disabled={savingManual} className="w-full h-8 rounded-lg bg-teal-600 text-white font-black text-[11px]">
-                {savingManual ? 'Saving...' : 'Save to Leads & Select'}
-              </Button>
-            </form>
-          )}
-
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              placeholder="Search name or mobile..."
-              value={leadSearch}
-              onChange={(e) => setLeadSearch(e.target.value)}
-              className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
-            />
+            </div>
           </div>
 
-          <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800">
-            {filteredLeads.map((l) => (
-              <button
-                key={l.id}
-                type="button"
-                onClick={() => selectLeadForBilling(l)}
-                className={`w-full text-left py-2.5 px-2 rounded-xl transition cursor-pointer ${
-                  selectedEnquiryId === l.id ? 'bg-teal-50 dark:bg-teal-950/30 border border-teal-300' : 'hover:bg-slate-50 dark:hover:bg-zinc-800/50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold truncate">{l.customerName}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 shrink-0">
-                    {l.source || 'ENQUIRY'}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-500 flex items-center justify-between">
-                  <span>{l.mobileNumber}</span>
-                  <span>{new Date(l.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
-                </div>
-              </button>
-            ))}
-            {filteredLeads.length === 0 && <p className="text-slate-500 py-6 text-center">No leads found yet.</p>}
-          </div>
-        </div>
-
-        {/* Right: New GST Bill Form */}
-        <form onSubmit={handleCreateBill} className="lg:col-span-3 bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-4 sm:p-5 space-y-4">
-          <div className="font-black text-sm">New GST Invoice</div>
-          <div className="grid sm:grid-cols-2 gap-2.5">
-            <input type="text" required placeholder="Customer Name *" value={custName} onChange={(e) => setCustName(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
-            <input type="tel" required placeholder="Customer Mobile *" value={custPhone} onChange={(e) => setCustPhone(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800" />
-            <input type="text" maxLength={15} placeholder="Customer GSTIN (optional, for B2B)" value={custGstin} onChange={(e) => setCustGstin(e.target.value.toUpperCase())} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 font-mono" />
-            <select value={custState} onChange={(e) => setCustState(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800">
-              {INDIAN_STATES.map((st) => <option key={st} value={st}>{st}</option>)}
-            </select>
-          </div>
-
-          <div className="space-y-2">
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="font-bold">Line Items</span>
+              <span className="font-bold text-sm">Line Items</span>
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setItems((prev) => [...prev, { name: '', hsnSac: '', quantity: 1, unit: 'PCS', rate: 0, discount: 0, taxPercent: 18 }])}
-                className="h-7 px-2.5 rounded-lg text-[11px] font-bold gap-1"
+                className="h-9 px-3.5 rounded-xl text-xs font-bold gap-1.5"
               >
-                <Plus className="w-3 h-3" /> Add Item
+                <Plus className="w-4 h-4" /> Add Item
               </Button>
             </div>
 
             {items.map((it, idx) => (
-              <div key={idx} className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-200 dark:border-zinc-700 space-y-2">
+              <div key={idx} className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-200 dark:border-zinc-700 space-y-3">
                 {products.length > 0 && (
-                  <select
-                    value={it.productId || ''}
-                    onChange={(e) => handlePickProduct(idx, e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg border bg-white dark:bg-zinc-900 text-[11px]"
-                  >
-                    <option value="">-- Pick from Products &amp; Services (optional) --</option>
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name} (₹{p.price})</option>
-                    ))}
-                  </select>
-                )}
-                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Item Name *"
-                    value={it.name}
-                    onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))}
-                    className="col-span-2 px-2.5 py-1.5 rounded-lg border bg-white dark:bg-zinc-900"
-                  />
-                  <input
-                    type="text"
-                    placeholder="HSN/SAC"
-                    value={it.hsnSac}
-                    onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, hsnSac: e.target.value } : x)))}
-                    className="px-2.5 py-1.5 rounded-lg border bg-white dark:bg-zinc-900"
-                  />
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="any"
-                    required
-                    placeholder="Qty"
-                    value={it.quantity}
-                    onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, quantity: Number(e.target.value) } : x)))}
-                    className="px-2.5 py-1.5 rounded-lg border bg-white dark:bg-zinc-900"
-                  />
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    required
-                    placeholder="Rate"
-                    value={it.rate}
-                    onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, rate: Number(e.target.value) } : x)))}
-                    className="px-2.5 py-1.5 rounded-lg border bg-white dark:bg-zinc-900"
-                  />
-                  <div className="flex items-center gap-1">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 mb-1">Quick Pick from Products &amp; Services (optional)</label>
                     <select
-                      value={it.taxPercent}
-                      onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, taxPercent: Number(e.target.value) } : x)))}
-                      className="w-full px-2 py-1.5 rounded-lg border bg-white dark:bg-zinc-900"
+                      value={it.productId || ''}
+                      onChange={(e) => handlePickProduct(idx, e.target.value)}
+                      className="w-full h-10 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm"
                     >
-                      {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
+                      <option value="">-- Pick from Products &amp; Services (optional) --</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name} (₹{p.price})</option>
+                      ))}
                     </select>
-                    {items.length > 1 && (
-                      <button type="button" onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))} className="p-1 text-rose-600">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Item Name *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Enter product or service name *"
+                      value={it.name}
+                      onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))}
+                      className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                    />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">HSN / SAC</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 8471"
+                      value={it.hsnSac}
+                      onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, hsnSac: e.target.value } : x)))}
+                      className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                    />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Qty *</label>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="any"
+                      required
+                      placeholder="Qty"
+                      value={it.quantity}
+                      onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, quantity: Number(e.target.value) } : x)))}
+                      className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                    />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Rate (₹) *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      required
+                      placeholder="Rate (₹)"
+                      value={it.rate}
+                      onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, rate: Number(e.target.value) } : x)))}
+                      className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                    />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">GST %</label>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={it.taxPercent}
+                        onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, taxPercent: Number(e.target.value) } : x)))}
+                        className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                      >
+                        {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
+                      </select>
+                      {items.length > 1 && (
+                        <button type="button" aria-label="Remove item" onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))} className="h-11 w-11 shrink-0 flex items-center justify-center rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
                 {liveCalc?.items[idx] && (
