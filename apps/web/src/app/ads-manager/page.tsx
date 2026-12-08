@@ -69,38 +69,78 @@ export default function AdsManagerPage() {
   const [authMethod, setAuthMethod] = useState<'pin' | 'password'>('pin');
   const [confirmPin, setConfirmPin] = useState('');
 
-  // Real Money Bank Deposit States
+  // Real Money Bank Deposit States (Cashfree Sandbox)
   const [showDepositModal, setShowDepositModal] = useState(false);
-  const [depositAmount, setDepositAmount] = useState('1000');
+  const [depositAmount, setDepositAmount] = useState('100');
   const [depositMethod, setDepositMethod] = useState<'upi' | 'bank_transfer' | 'card' | 'netbanking'>('upi');
   const [depositLoading, setDepositLoading] = useState(false);
   const [depositError, setDepositError] = useState('');
   const [depositSuccess, setDepositSuccess] = useState('');
+  const [cfRechargeConfig, setCfRechargeConfig] = useState<{
+    isSandboxConfigured: boolean;
+    minAmount: number;
+    orders: any[];
+  }>({ isSandboxConfigured: false, minAmount: 10, orders: [] });
+  const [cfPayData, setCfPayData] = useState<{
+    orderId: string;
+    amount: number;
+    qrCodeBase64?: string | null;
+    upiIntent?: string | null;
+    paidConfirmed?: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!showDepositModal || !cfPayData?.orderId || cfPayData.paidConfirmed) return;
+    const iv = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/cashfree/ads-recharge?orderId=${encodeURIComponent(cfPayData.orderId)}`);
+        const d = await res.json().catch(() => null);
+        if (d?.success && d?.order?.status === 'PAID') {
+          setCfPayData((prev) => (prev ? { ...prev, paidConfirmed: true } : prev));
+          setDepositSuccess(`₹${cfPayData.amount.toFixed(2)} added to your Paid Ads Balance!`);
+          await loadData();
+        }
+      } catch {}
+    }, 3000);
+    return () => clearInterval(iv);
+  }, [showDepositModal, cfPayData?.orderId, cfPayData?.paidConfirmed]);
 
   const handleDepositFunds = async () => {
     try {
       setDepositLoading(true);
       setDepositError('');
       setDepositSuccess('');
+      setCfPayData(null);
       const amountNum = parseFloat(depositAmount);
-      if (isNaN(amountNum) || amountNum <= 0) {
-        setDepositError('Please enter a valid amount greater than ₹0.');
+      if (isNaN(amountNum) || amountNum < (cfRechargeConfig.minAmount || 10)) {
+        setDepositError(`Minimum recharge amount is ₹${cfRechargeConfig.minAmount || 10}.`);
         setDepositLoading(false);
         return;
       }
-      const res = await depositRealFundsToWalletAction({
-        amount: amountNum,
-        paymentMethod: depositMethod
+      const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+      const res = await fetch('/api/cashfree/ads-recharge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount: amountNum,
+          channel: isMobile ? 'link' : 'qrcode',
+        }),
       });
-      if (res.success) {
-        setDepositSuccess(res.message || 'Funds successfully deposited!');
-        await loadData();
-        setTimeout(() => {
-          setShowDepositModal(false);
-          setDepositSuccess('');
-        }, 1500);
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        const intentUrl = data.upiLinks?.gpay || data.upiLinks?.default || data.upiLinks?.bhim || null;
+        setCfPayData({
+          orderId: data.orderId,
+          amount: data.amount,
+          qrCodeBase64: data.qrCodeBase64 || null,
+          upiIntent: intentUrl,
+          paidConfirmed: false,
+        });
+        if (isMobile && intentUrl) {
+          window.location.href = intentUrl;
+        }
       } else {
-        setDepositError(res.error || 'Failed to deposit funds');
+        setDepositError(data?.error || 'Failed to initiate Cashfree recharge');
       }
     } catch (err: any) {
       setDepositError(err.message || 'Deposit error occurred');
@@ -196,9 +236,10 @@ export default function AdsManagerPage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [walletRes, dbRes] = await Promise.all([
+      const [walletRes, dbRes, cfRes] = await Promise.all([
         getUserWallet(),
-        getAdCampaignsDashboard()
+        getAdCampaignsDashboard(),
+        fetch('/api/cashfree/ads-recharge').then((r) => r.json()).catch(() => null),
       ]);
 
       if (walletRes.success) {
@@ -208,6 +249,13 @@ export default function AdsManagerPage() {
       }
       if (dbRes.success) {
         setDashboardData(dbRes);
+      }
+      if (cfRes?.success) {
+        setCfRechargeConfig({
+          isSandboxConfigured: Boolean(cfRes.isSandboxConfigured),
+          minAmount: Number(cfRes.minAmount || 10),
+          orders: Array.isArray(cfRes.orders) ? cfRes.orders : [],
+        });
       }
     } catch (err: any) {
       console.error('Failed to load Ads Manager data', err);
@@ -647,7 +695,7 @@ export default function AdsManagerPage() {
               </div>
               <p className="mt-2 text-xs text-[#00ba88] font-bold flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5" />
-                100% Promotional Credits
+                Paid: ₹{(wallet?.realBalance ?? 0).toLocaleString('en-IN')} • Promo: ₹{(wallet?.promoBalance ?? (wallet?.balance ?? 2500)).toLocaleString('en-IN')}
               </p>
             </div>
 
@@ -1075,8 +1123,9 @@ export default function AdsManagerPage() {
                   <div className="flex items-center gap-1.5 ml-auto">
                     <button
                       onClick={() => {
-                        setDepositError('');
+                        setDepositError(cfRechargeConfig.isSandboxConfigured ? '' : 'Cashfree recharge is currently unavailable.');
                         setDepositSuccess('');
+                        setCfPayData(null);
                         setShowDepositModal(true);
                       }}
                       className="px-2.5 py-1.5 bg-[#00ba88] hover:bg-[#00ba88]/90 text-white text-xs font-bold rounded-xl shadow-md transition-all hover:scale-105 active:scale-95 shrink-0 flex items-center gap-1"
@@ -2185,7 +2234,7 @@ export default function AdsManagerPage() {
               <div>
                 <label className="text-xs font-bold text-[#0a1530] mb-2 block">Select or Enter Amount (₹)</label>
                 <div className="grid grid-cols-4 gap-2 mb-3">
-                  {['500', '1000', '2500', '5000'].map((amt) => (
+                  {['100', '500', '1000', '2500'].map((amt) => (
                     <button
                       key={amt}
                       type="button"
@@ -2242,6 +2291,33 @@ export default function AdsManagerPage() {
                 </div>
               </div>
 
+              {cfPayData && !cfPayData.paidConfirmed && (
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-2.5">
+                  <div className="text-xs font-extrabold text-[#0a1530]">
+                    Pay ₹{cfPayData.amount.toFixed(2)} via Cashfree UPI (Sandbox)
+                  </div>
+                  <div className="text-[11px] font-mono text-zinc-500">Order: {cfPayData.orderId}</div>
+                  {cfPayData.qrCodeBase64 ? (
+                    <div className="bg-white p-2.5 rounded-xl border border-zinc-200 inline-block">
+                      <img
+                        src={cfPayData.qrCodeBase64.startsWith('data:') ? cfPayData.qrCodeBase64 : `data:image/png;base64,${cfPayData.qrCodeBase64}`}
+                        alt="Cashfree Ads Recharge QR"
+                        className="w-40 h-40 mx-auto"
+                      />
+                    </div>
+                  ) : null}
+                  {cfPayData.upiIntent ? (
+                    <a
+                      href={cfPayData.upiIntent}
+                      className="w-full h-10 rounded-xl bg-[#00ba88] text-white font-bold text-xs inline-flex items-center justify-center"
+                    >
+                      Open UPI App (₹{cfPayData.amount.toFixed(2)})
+                    </a>
+                  ) : null}
+                  <p className="text-[11px] text-zinc-500">Waiting for Cashfree webhook confirmation...</p>
+                </div>
+              )}
+
               {/* Action Buttons */}
               <div className="flex items-center gap-3 pt-2">
                 <button
@@ -2249,20 +2325,22 @@ export default function AdsManagerPage() {
                   onClick={() => setShowDepositModal(false)}
                   className="flex-1 border border-zinc-200 bg-white hover:bg-slate-50 text-zinc-600 font-bold h-11 rounded-xl text-xs"
                 >
-                  Cancel
+                  {cfPayData?.paidConfirmed ? 'Done' : 'Cancel'}
                 </button>
-                <button
-                  type="button"
-                  disabled={depositLoading || !depositAmount || parseFloat(depositAmount) <= 0}
-                  onClick={handleDepositFunds}
-                  className="flex-1 bg-gradient-to-r from-[#00ba88] to-[#10b981] hover:opacity-95 text-white font-bold h-11 rounded-xl text-xs flex items-center justify-center gap-2 select-none shadow-md"
-                >
-                  {depositLoading ? (
-                    <><RefreshCw className="h-4 w-4 animate-spin" /> Processing Deposit...</>
-                  ) : (
-                    <><Check className="h-4 w-4 stroke-[3]" /> Add ₹{parseFloat(depositAmount || '0').toLocaleString('en-IN')}</>
-                  )}
-                </button>
+                {!cfPayData && cfRechargeConfig.isSandboxConfigured && (
+                  <button
+                    type="button"
+                    disabled={depositLoading || !depositAmount}
+                    onClick={handleDepositFunds}
+                    className="flex-1 bg-gradient-to-r from-[#00ba88] to-[#10b981] hover:opacity-95 text-white font-bold h-11 rounded-xl text-xs flex items-center justify-center gap-2 select-none shadow-md"
+                  >
+                    {depositLoading ? (
+                      <><RefreshCw className="h-4 w-4 animate-spin" /> Creating Order...</>
+                    ) : (
+                      <><Check className="h-4 w-4 stroke-[3]" /> Pay ₹{parseFloat(depositAmount || '0').toLocaleString('en-IN')}</>
+                    )}
+                  </button>
+                )}
               </div>
             </div>
           </div>

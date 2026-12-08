@@ -4364,3 +4364,39 @@ model ListingFeePayment {
 
   @@index([userId, status, createdAt])
 }
+
+model AdsWalletRechargeOrder {
+  id                String    @id @default(cuid())
+  orderId           String    @unique
+  userId            String
+  walletId          String
+  amount            Float
+  currency          String    @default("INR")
+  paymentSessionId  String
+  cfOrderId         String?
+  cfPaymentId       String?
+  status            String    @default("ACTIVE")
+  env               String    @default("sandbox")
+  webhookVerifiedAt DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+model AdsWalletLedger {
+  id             String   @id @default(cuid())
+  userId         String
+  walletId       String
+  orderId        String   @unique
+  creditType     String   @default("PAID") // Always "PAID" for Cashfree recharges, separate from PROMO
+  grossAmount    Float
+  pgFee          Float    @default(0)
+  netCredited    Float
+  runningPaid    Float
+  env            String   @default("sandbox")
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
+}

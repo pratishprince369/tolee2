@@ -116,6 +116,63 @@ export async function POST(req: NextRequest) {
         return { duplicate: false, paymentId: feePayment.id, listingFeePaid: true };
       }
 
+      if (orderId.startsWith('tolee_ads_')) {
+        // Ads Wallet Recharge order (§2: separate paid balance, never touch promoBalance)
+        const existingAdsLedger = await tx.adsWalletLedger.findUnique({ where: { orderId } });
+        if (existingAdsLedger) {
+          return { duplicate: true, ledgerId: existingAdsLedger.id };
+        }
+
+        const adsOrder = await tx.adsWalletRechargeOrder.findUnique({ where: { orderId } });
+        if (!adsOrder) {
+          return { missingOrder: true };
+        }
+
+        await tx.adsWalletRechargeOrder.update({
+          where: { orderId },
+          data: {
+            status: 'PAID',
+            cfPaymentId: cfPaymentId || adsOrder.cfPaymentId,
+            webhookVerifiedAt: new Date(),
+          },
+        });
+
+        const updatedWallet = await tx.wallet.update({
+          where: { id: adsOrder.walletId },
+          data: {
+            realBalance: { increment: grossAmount },
+            balance: { increment: grossAmount },
+            totalEarned: { increment: grossAmount },
+          },
+        });
+
+        await tx.walletTransaction.create({
+          data: {
+            walletId: adsOrder.walletId,
+            amount: grossAmount,
+            type: 'deposit',
+            description: `Cashfree UPI Ads Recharge (${orderId})`,
+          },
+        });
+
+        const createdAdsLedger = await tx.adsWalletLedger.create({
+          data: {
+            userId: adsOrder.userId,
+            walletId: adsOrder.walletId,
+            orderId,
+            creditType: 'PAID',
+            grossAmount,
+            pgFee: Number.isFinite(pgFee) ? Number(pgFee.toFixed(2)) : 0,
+            netCredited,
+            runningPaid: Number(updatedWallet.realBalance.toFixed(2)),
+            env: 'sandbox',
+          },
+        });
+
+        return { duplicate: false, ledgerId: createdAdsLedger.id, runningPaid: updatedWallet.realBalance };
+      }
+
+      // Counter QR Shop Payment order
       // Idempotency check: skip if ledger entry already exists for this orderId
       const existingLedger = await tx.shopWalletLedger.findUnique({ where: { orderId } });
       if (existingLedger) {
