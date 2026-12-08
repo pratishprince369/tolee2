@@ -5,6 +5,29 @@ import Link from 'next/link';
 import { Globe, ShoppingBag, Image as ImageIcon, Tag, Save, Plus, Trash2, Pencil, X, Upload, ExternalLink, Lock, Megaphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
+function ProductThumb({ src, alt, sizeClass = 'w-12 h-12' }: { src?: string | null; alt: string; sizeClass?: string }) {
+  const [failed, setFailed] = useState(false);
+  const cleanSrc = String(src || '').trim();
+  if (!cleanSrc || failed) {
+    return (
+      <div
+        aria-label={`${alt} placeholder`}
+        className={`${sizeClass} rounded-xl bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 flex items-center justify-center text-slate-400 shrink-0`}
+      >
+        <ImageIcon className="w-5 h-5" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={cleanSrc}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className={`${sizeClass} rounded-xl object-cover border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shrink-0`}
+    />
+  );
+}
+
 export function RetailerWebsiteAndCatalogTab({
   section,
   listing,
@@ -379,15 +402,23 @@ export function RetailerWebsiteAndCatalogTab({
                       className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
                     />
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      placeholder="Product Image URL"
-                      value={editingProd.imageUrl}
-                      onChange={(e) => setEditingProd({ ...editingProd, imageUrl: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  <div className="flex items-center gap-2">
+                    <ProductThumb
+                      key={editingProd.imageUrl || 'empty'}
+                      src={editingProd.imageUrl}
+                      alt={editingProd.name || 'Product preview'}
+                      sizeClass="w-14 h-14"
                     />
-                    {renderUploadButton(`edit-prod-${editingProd.id}`, (url) => setEditingProd((prev) => (prev ? { ...prev, imageUrl: url } : prev)))}
+                    <div className="flex-1 min-w-0 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="Product Image URL"
+                        value={editingProd.imageUrl}
+                        onChange={(e) => setEditingProd({ ...editingProd, imageUrl: e.target.value })}
+                        className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                      />
+                      {renderUploadButton(`edit-prod-${editingProd.id}`, (url) => setEditingProd((prev) => (prev ? { ...prev, imageUrl: url } : prev)))}
+                    </div>
                   </div>
                   <input
                     type="text"
@@ -415,9 +446,12 @@ export function RetailerWebsiteAndCatalogTab({
                 </form>
               ) : (
                 <div key={p.id} className="p-3 rounded-2xl border border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-3 text-xs">
-                  <div className="min-w-0">
-                    <div className="font-bold truncate">{p.name}</div>
-                    <div className="text-teal-600 font-black">₹{p.price}</div>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ProductThumb key={p.imageUrl || 'empty'} src={p.imageUrl} alt={p.name} sizeClass="w-12 h-12" />
+                    <div className="min-w-0">
+                      <div className="font-bold truncate">{p.name}</div>
+                      <div className="text-teal-600 font-black">₹{p.price}</div>
+                    </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
