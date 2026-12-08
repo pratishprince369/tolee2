@@ -18,12 +18,18 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { OnboardingAiPanel } from '@/components/expo/OnboardingAiPanel';
 
 export default function CreateExpoListingWizard() {
   const router = useRouter();
   const [currentStep, setCurrentStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [gmbStepDone, setGmbStepDone] = useState(false);
+  const [gmbUrlInput, setGmbUrlInput] = useState('');
+  const [gmbBusy, setGmbBusy] = useState(false);
+  const [gmbError, setGmbError] = useState<string | null>(null);
+  const [gmbNotice, setGmbNotice] = useState<string | null>(null);
 
   // Cashfree Listing Fee Gate State
   const [feeLoading, setFeeLoading] = useState(true);
@@ -256,17 +262,69 @@ export default function CreateExpoListingWizard() {
         throw new Error(data.error || 'Failed to submit listing');
       }
 
-      // Success -> navigate to My Listings
-      router.push('/expo/my-listings?created=true');
+      // Success -> redirect to Retail Dashboard
+      router.push(data.listing?.id ? `/expo/dashboard?listingId=${encodeURIComponent(data.listing.id)}` : '/expo/dashboard');
     } catch (err: any) {
       setErrorMsg(err.message || 'Error submitting listing');
       setSubmitting(false);
     }
   };
 
+  const handleGmbImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const url = gmbUrlInput.trim();
+    if (!url || !/^https?:\/\//i.test(url)) {
+      setGmbError('Please paste a valid Google Business Profile link (starting with https://).');
+      return;
+    }
+    setGmbBusy(true);
+    setGmbError(null);
+    setGmbNotice(null);
+    try {
+      const res = await fetch('/api/expo/gmb-import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      const d = await res.json().catch(() => null);
+      if (res.ok && d?.success && d?.fields) {
+        setFormData((prev) => {
+          const next = { ...prev };
+          for (const [k, v] of Object.entries(d.fields)) {
+            if (typeof v === 'string' && v.trim() && k in next) {
+              (next as any)[k] = v.trim();
+            }
+          }
+          return next;
+        });
+        if (d.warning) setGmbNotice(d.warning);
+        setGmbStepDone(true);
+      } else {
+        setGmbError(d?.error || 'Could not read that link. You can try again or click Skip.');
+      }
+    } catch {
+      setGmbNotice('Could not reach Google right now. You can fill in the form manually or chat with AI Manager.');
+      setGmbStepDone(true);
+    } finally {
+      setGmbBusy(false);
+    }
+  };
+
+  const handleApplyAiFields = (updates: Record<string, any>) => {
+    setFormData((prev) => {
+      const next = { ...prev };
+      for (const [k, v] of Object.entries(updates)) {
+        if (v !== undefined && v !== null && k in next) {
+          (next as any)[k] = String(v);
+        }
+      }
+      return next;
+    });
+  };
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-black py-8 px-4 sm:px-6 lg:px-8 text-slate-800 dark:text-zinc-100">
-      <div className="max-w-4xl mx-auto space-y-6">
+      <div className={`${paidFeeOrder && gmbStepDone ? 'max-w-6xl' : 'max-w-4xl'} mx-auto space-y-6`}>
 
         {/* TOP BAR */}
         <div className="flex items-center justify-between">
@@ -340,6 +398,62 @@ export default function CreateExpoListingWizard() {
               </div>
             )}
           </div>
+        ) : !gmbStepDone ? (
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-6 sm:p-8 shadow-sm space-y-5 max-w-xl mx-auto">
+            <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+              <span className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                Fee paid (₹{paidFeeOrder.amount}) — Ready to build your microsite
+              </span>
+            </div>
+
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-2xl bg-teal-50 dark:bg-teal-950/50 text-teal-600">
+                <Sparkles className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-lg font-black text-slate-900 dark:text-white">
+                  Auto-Create from Google Business Profile
+                </h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  Paste your Google Business Profile / Maps / share.google link and our Retail AI Manager will pre-fill your microsite details automatically.
+                </p>
+              </div>
+            </div>
+
+            {gmbError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+                {gmbError}
+              </div>
+            )}
+
+            <form onSubmit={handleGmbImport} className="space-y-3">
+              <input
+                type="url"
+                value={gmbUrlInput}
+                onChange={(e) => setGmbUrlInput(e.target.value)}
+                placeholder="Paste your Google Business Profile link (URL)"
+                className="w-full px-4 py-3 text-xs rounded-2xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-900 dark:text-white"
+              />
+              <Button
+                type="submit"
+                disabled={gmbBusy}
+                className="w-full h-12 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-black text-sm"
+              >
+                {gmbBusy ? 'Fetching Business Profile...' : 'Create my microsite'}
+              </Button>
+            </form>
+
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => setGmbStepDone(true)}
+                className="text-xs font-bold text-slate-500 hover:text-teal-600 underline underline-offset-4"
+              >
+                Skip — I&apos;ll fill details manually or with AI Manager
+              </button>
+            </div>
+          </div>
         ) : (
           <>
             <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300">
@@ -350,6 +464,14 @@ export default function CreateExpoListingWizard() {
               <span className="font-mono text-[11px] opacity-80">{paidFeeOrder.orderId}</span>
             </div>
 
+            {gmbNotice && (
+              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
+                {gmbNotice}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-7 space-y-6">
         {/* STEP PROGRESS BAR */}
         <div className="grid grid-cols-6 gap-2">
           {['1. Business', '2. Branding', '3. Offer', '4. Microsite', '5. Package', '6. Submit'].map((label, idx) => (
@@ -905,6 +1027,20 @@ export default function CreateExpoListingWizard() {
           </div>
 
         </div>
+              </div>
+              <div className="lg:col-span-5">
+                <OnboardingAiPanel
+                  formData={formData}
+                  currentStep={currentStep}
+                  onApplyFields={handleApplyAiFields}
+                  initialGreeting={
+                    formData.brandName
+                      ? `Maine "${formData.brandName}" ki details pre-fill kar di hain! Jo missing ya update karna ho (jaise phone number, offer price, ya description) mujhe batayein.`
+                      : undefined
+                  }
+                />
+              </div>
+            </div>
           </>
         )}
 
