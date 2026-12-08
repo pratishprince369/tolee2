@@ -139,7 +139,7 @@ export default function CreateExpoListingWizard() {
           setFeePaySession(null);
         }
       } catch {}
-    }, 3000);
+    }, 5000);
     return () => clearInterval(iv);
   }, [feePaySession?.orderId, paidFeeOrder, feeAmount]);
 

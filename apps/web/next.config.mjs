@@ -10,8 +10,19 @@ const nextConfig = {
   },
   experimental: {
     optimizePackageImports: ['lucide-react'],
+    outputFileTracingExcludes: {
+      '*': [
+        '**/@playwright/**',
+        '**/playwright/**',
+        '**/.cache/**',
+        '**/.git/**',
+        '**/node_modules/@swc/core-*',
+        '**/node_modules/typescript/**',
+      ],
+    },
   },
   images: {
+    unoptimized: true,
     formats: ['image/avif', 'image/webp'],
     remotePatterns: [
       { protocol: 'https', hostname: 'i.pravatar.cc' },

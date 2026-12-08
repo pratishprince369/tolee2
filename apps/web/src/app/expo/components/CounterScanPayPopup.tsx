@@ -57,7 +57,7 @@ export function CounterScanPayPopup({ listingId, brandName, upiId, cashfreeActiv
           );
         }
       } catch {}
-    }, 3000);
+    }, 5000);
     return () => clearInterval(iv);
   }, [step, cfData?.orderId, cfData?.paidConfirmed]);
 
