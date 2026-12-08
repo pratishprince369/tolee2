@@ -359,12 +359,17 @@ export function Boutique79MicrositeView({
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-[60] bg-black/50 md:hidden flex justify-end">
+        <div className="fixed inset-0 z-[70] bg-black/50 md:hidden flex justify-end">
           <div className="w-72 max-w-[85vw] bg-white h-full p-5 pb-6 flex flex-col justify-between shadow-2xl overflow-y-auto">
             <div className="space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-gray-100">
                 <span className="font-bold text-emerald-700 truncate">{listing.brandName}</span>
-                <button type="button" onClick={() => setMobileMenuOpen(false)} className="p-1.5 rounded-lg hover:bg-gray-100">
+                <button
+                  type="button"
+                  aria-label="Close menu"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="p-1.5 rounded-lg hover:bg-gray-100"
+                >
                   <X className="w-5 h-5" />
                 </button>
               </div>
@@ -408,109 +413,114 @@ export function Boutique79MicrositeView({
         </div>
       )}
 
-      {/* 1. HERO SECTION */}
-      <section id="home" className="pt-6 pb-8 md:pt-8 md:pb-12 px-4">
-        <div className="max-w-7xl mx-auto rounded-3xl shadow-2xl overflow-hidden bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 md:gap-10 items-center p-6 sm:p-10 lg:p-14 min-h-[380px] md:min-h-[460px]">
-            <div className="text-white space-y-4 md:space-y-6 text-center lg:text-left">
-              <div className="inline-flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-full px-3.5 py-1.5 text-xs md:text-sm font-semibold uppercase tracking-wide max-w-full">
-                <Zap className="w-4 h-4 text-yellow-300 shrink-0" />
-                <span className="truncate">{listing.subcategory || listing.category || 'Official Storefront'}</span>
-              </div>
-              <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold leading-tight break-words">
-                {listing.brandName}
-              </h1>
-              {listing.shortDescription && (
-                <p className="text-sm sm:text-base md:text-lg text-white/90 max-w-xl mx-auto lg:mx-0">
-                  {listing.shortDescription}
-                </p>
-              )}
-              <div className="pt-1 flex flex-wrap items-center justify-center lg:justify-start gap-3">
-                <a
-                  href="#products"
-                  className="inline-flex items-center gap-2 rounded-full bg-white text-emerald-700 hover:bg-emerald-50 font-semibold px-6 md:px-8 py-2.5 md:py-3 text-sm md:text-base shadow-lg transition-colors"
-                >
-                  Explore Collection
-                </a>
-                {listing.isVerified && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 backdrop-blur-sm px-4 py-2 text-xs font-semibold text-white">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-200" />
-                    Verified Store
-                  </span>
-                )}
-              </div>
-            </div>
+      {/* 1. HERO FULL-BLEED SLIDER (arkadeairr.com style) */}
+      <section id="home" className="w-full overflow-hidden bg-slate-950">
+        <div
+          className="relative w-full aspect-[16/9] min-h-[210px] max-h-[300px] md:aspect-auto md:max-h-none md:h-[480px] lg:h-[560px] overflow-hidden select-none"
+          onMouseEnter={() => setHeroPaused(true)}
+          onMouseLeave={() => setHeroPaused(false)}
+          onTouchStart={(e) => {
+            setHeroPaused(true);
+            setHeroTouchStartX(e.touches[0]?.clientX ?? null);
+          }}
+          onTouchEnd={(e) => {
+            const endX = e.changedTouches[0]?.clientX ?? null;
+            if (heroTouchStartX !== null && endX !== null) {
+              const dx = endX - heroTouchStartX;
+              if (dx > 40) goHeroPrev();
+              else if (dx < -40) goHeroNext();
+            }
+            setHeroTouchStartX(null);
+            setHeroPaused(false);
+          }}
+        >
+          {heroCreatives.length > 0 ? (
+            <>
+              {/* Blurred full-bleed ambient backdrop so edge-to-edge fills cleanly */}
+              <img
+                src={heroCreatives[heroIndex]?.url}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45 pointer-events-none"
+              />
+              {/* Full creative rendered uncropped */}
+              <SafeImage
+                key={heroCreatives[heroIndex]?.url}
+                src={heroCreatives[heroIndex]?.url}
+                alt={heroCreatives[heroIndex]?.alt || listing.brandName}
+                className="relative z-[1] w-full h-full object-contain transition-opacity duration-500"
+              />
+            </>
+          ) : (
+            <SafeImage src={null} alt={listing.brandName} className="w-full h-full object-contain" />
+          )}
 
-            <div className="flex justify-center lg:justify-end">
-              <div
-                className="relative w-full max-w-lg h-60 sm:h-72 lg:h-80 rounded-2xl overflow-hidden shadow-2xl border-4 border-white/25 bg-slate-950/35 select-none"
-                onMouseEnter={() => setHeroPaused(true)}
-                onMouseLeave={() => setHeroPaused(false)}
-                onTouchStart={(e) => {
-                  setHeroPaused(true);
-                  setHeroTouchStartX(e.touches[0]?.clientX ?? null);
-                }}
-                onTouchEnd={(e) => {
-                  const endX = e.changedTouches[0]?.clientX ?? null;
-                  if (heroTouchStartX !== null && endX !== null) {
-                    const dx = endX - heroTouchStartX;
-                    if (dx > 40) goHeroPrev();
-                    else if (dx < -40) goHeroNext();
-                  }
-                  setHeroTouchStartX(null);
-                  setHeroPaused(false);
-                }}
+          {/* Subtle bottom contrast scrim + compact readable shop overlay (desktop/tablet) */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-28 md:h-40 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
+          <div className="hidden sm:flex absolute inset-x-0 bottom-8 md:bottom-10 z-[3] max-w-7xl mx-auto px-6 items-end justify-between gap-4">
+            <div className="text-white space-y-1.5 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 bg-white/20 backdrop-blur-sm rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide">
+                <Zap className="w-3.5 h-3.5 text-yellow-300 shrink-0" />
+                <span>{listing.subcategory || listing.category || 'Official Storefront'}</span>
+              </div>
+              <h1 className="text-2xl md:text-4xl font-bold leading-tight drop-shadow">{listing.brandName}</h1>
+            </div>
+            <a
+              href="#products"
+              className="shrink-0 inline-flex items-center gap-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-6 py-2.5 text-sm shadow-lg transition-colors"
+            >
+              Explore Collection
+            </a>
+          </div>
+
+          {heroCreatives.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={goHeroPrev}
+                aria-label="Previous slide"
+                className="absolute left-2 md:left-4 top-1/2 -translate-y-1/2 z-[4] w-8 h-8 md:w-11 md:h-11 rounded-full bg-black/55 hover:bg-black/80 text-white shadow-lg flex items-center justify-center transition"
               >
-                {heroCreatives.length > 0 ? (
-                  <SafeImage
-                    key={heroCreatives[heroIndex]?.url}
-                    src={heroCreatives[heroIndex]?.url}
-                    alt={heroCreatives[heroIndex]?.alt || listing.brandName}
-                    className="w-full h-full object-contain p-1.5 transition-opacity duration-300"
+                <ChevronLeft className="w-4 h-4 md:w-5 md:h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={goHeroNext}
+                aria-label="Next slide"
+                className="absolute right-2 md:right-4 top-1/2 -translate-y-1/2 z-[4] w-8 h-8 md:w-11 md:h-11 rounded-full bg-black/55 hover:bg-black/80 text-white shadow-lg flex items-center justify-center transition"
+              >
+                <ChevronRight className="w-4 h-4 md:w-5 md:h-5" />
+              </button>
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-[4] flex items-center gap-2">
+                {heroCreatives.map((c, idx) => (
+                  <button
+                    key={c.url}
+                    type="button"
+                    onClick={() => setHeroIndex(idx)}
+                    aria-label={`Slide ${idx + 1}`}
+                    className={`h-[3px] transition-all ${
+                      idx === heroIndex ? 'w-10 bg-emerald-400' : 'w-7 bg-white/60 hover:bg-white/90'
+                    }`}
                   />
-                ) : (
-                  <SafeImage
-                    src={null}
-                    alt={listing.brandName}
-                    className="w-full h-full object-contain"
-                  />
-                )}
-
-                {heroCreatives.length > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={goHeroPrev}
-                      aria-label="Previous slide"
-                      className="absolute left-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-gray-800 shadow-lg flex items-center justify-center transition"
-                    >
-                      <ChevronLeft className="w-5 h-5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={goHeroNext}
-                      aria-label="Next slide"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-gray-800 shadow-lg flex items-center justify-center transition"
-                    >
-                      <ChevronRight className="w-5 h-5" />
-                    </button>
-                    <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-black/40 backdrop-blur-sm px-2.5 py-1 rounded-full">
-                      {heroCreatives.map((c, idx) => (
-                        <button
-                          key={c.url}
-                          type="button"
-                          onClick={() => setHeroIndex(idx)}
-                          aria-label={`Slide ${idx + 1}`}
-                          className={`h-2 rounded-full transition-all ${
-                            idx === heroIndex ? 'w-5 bg-white' : 'w-2 bg-white/55 hover:bg-white/80'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </>
-                )}
+                ))}
               </div>
-            </div>
+            </>
+          )}
+        </div>
+
+        {/* Full-width announcement strip directly beneath slider (arkadeairr.com style) */}
+        <div className="w-full bg-emerald-700 text-white py-3 px-4 text-center">
+          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-4">
+            <h1 className="sm:hidden text-base font-bold leading-snug">{listing.brandName}</h1>
+            <p className="text-xs sm:text-sm font-medium text-white/95 line-clamp-2">
+              {listing.shortDescription || `${listing.brandName} — ${listing.subcategory || 'Official Storefront'}`}
+            </p>
+            <a
+              href="#products"
+              className="sm:hidden inline-flex items-center rounded-full bg-white text-emerald-700 font-semibold px-4 py-1.5 text-xs shadow"
+            >
+              Explore Collection
+            </a>
           </div>
         </div>
       </section>
@@ -1008,7 +1018,7 @@ export function Boutique79MicrositeView({
         </div>
       </footer>
 
-      {/* Floating WhatsApp FAB */}
+      {/* Floating WhatsApp FAB (left side so it never collides with Follow karo on right) */}
       {waDigits && (
         <a
           href={waHref}
@@ -1016,7 +1026,7 @@ export function Boutique79MicrositeView({
           rel="noopener noreferrer"
           aria-label="Chat on WhatsApp"
           onClick={() => trackMicrositeEvent('whatsapp_click')}
-          className="fixed bottom-5 right-5 z-40 w-12 h-12 flex items-center justify-center rounded-full bg-green-500 hover:bg-green-600 text-white shadow-xl transition-transform hover:scale-105"
+          className="fixed bottom-4 left-4 z-40 w-12 h-12 flex items-center justify-center rounded-full bg-green-500 hover:bg-green-600 text-white shadow-xl transition-transform hover:scale-105"
         >
           <MessageCircle className="w-6 h-6" />
         </a>
