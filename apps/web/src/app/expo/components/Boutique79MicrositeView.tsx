@@ -302,7 +302,7 @@ export function Boutique79MicrositeView({
             type="button"
             onClick={() => setMobileMenuOpen(true)}
             aria-label="Open menu"
-            className="md:hidden p-2.5 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50"
+            className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 shrink-0"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -311,8 +311,8 @@ export function Boutique79MicrositeView({
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 md:hidden flex justify-end">
-          <div className="w-72 max-w-[85vw] bg-white h-full p-5 flex flex-col justify-between shadow-2xl">
+        <div className="fixed inset-0 z-[60] bg-black/50 md:hidden flex justify-end">
+          <div className="w-72 max-w-[85vw] bg-white h-full p-5 pb-6 flex flex-col justify-between shadow-2xl overflow-y-auto">
             <div className="space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-gray-100">
                 <span className="font-bold text-emerald-700 truncate">{listing.brandName}</span>
@@ -365,11 +365,11 @@ export function Boutique79MicrositeView({
         <div className="max-w-7xl mx-auto rounded-3xl shadow-2xl overflow-hidden bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 md:gap-10 items-center p-6 sm:p-10 lg:p-14 min-h-[380px] md:min-h-[460px]">
             <div className="text-white space-y-4 md:space-y-6 text-center lg:text-left">
-              <div className="inline-flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-full px-4 py-1.5 text-xs md:text-sm font-semibold uppercase tracking-wide">
+              <div className="inline-flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-full px-3.5 py-1.5 text-xs md:text-sm font-semibold uppercase tracking-wide max-w-full">
                 <Zap className="w-4 h-4 text-yellow-300 shrink-0" />
-                <span>{listing.subcategory || listing.category || 'Official Storefront'}</span>
+                <span className="truncate">{listing.subcategory || listing.category || 'Official Storefront'}</span>
               </div>
-              <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold leading-tight">
+              <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold leading-tight break-words">
                 {listing.brandName}
               </h1>
               {listing.shortDescription && (
@@ -889,8 +889,8 @@ export function Boutique79MicrositeView({
         </div>
 
         {/* Copyright Bar */}
-        <div className="bg-gray-900 text-white py-4 px-4">
-          <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-2 text-xs">
+        <div className="bg-gray-900 text-white pt-4 pb-20 md:pb-4 px-4">
+          <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-2 text-xs text-center md:text-left">
             <span className="text-emerald-400 font-semibold">{listing.brandName}</span>
             <span className="text-gray-400">
               © {new Date().getFullYear()} {listing.brandName} • Powered by Tolee
@@ -907,7 +907,7 @@ export function Boutique79MicrositeView({
           rel="noopener noreferrer"
           aria-label="Chat on WhatsApp"
           onClick={() => trackMicrositeEvent('whatsapp_click')}
-          className="fixed bottom-5 right-5 z-40 w-13 h-13 p-3.5 rounded-full bg-green-500 hover:bg-green-600 text-white shadow-xl transition-transform hover:scale-105"
+          className="fixed bottom-5 right-5 z-40 w-12 h-12 flex items-center justify-center rounded-full bg-green-500 hover:bg-green-600 text-white shadow-xl transition-transform hover:scale-105"
         >
           <MessageCircle className="w-6 h-6" />
         </a>
