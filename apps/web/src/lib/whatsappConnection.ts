@@ -622,10 +622,21 @@ export async function requestWhatsAppQr(owner: WhatsAppOwner): Promise<WhatsAppQ
       .catch(() => {});
   }
 
+  const appBase = (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.NEXTAUTH_URL ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '')
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const webhookUrl = appBase ? `${appBase}/api/whatsapp/webhook` : '';
+
   const conn = await evolutionFetch('connectInstance POST /instance/connect', '/instance/connect', {
     method: 'POST',
     token: activeToken,
-    body: {},
+    body: webhookUrl
+      ? { webhookUrl, subscribe: ['MESSAGE', 'READ_RECEIPT', 'CONNECTION'] }
+      : {},
     timeoutMs: 8000,
     wakeRetry: false,
   });

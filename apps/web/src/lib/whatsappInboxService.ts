@@ -466,7 +466,14 @@ async function upsertRetailerCustomerFromMessage(params: {
  */
 export async function ingestEvolutionWebhook(payload: any): Promise<{ ok: boolean; processed: number }> {
   const event = String(payload?.event || payload?.type || '').toUpperCase();
-  const instanceName = String(payload?.instance || payload?.instanceName || payload?.data?.instance || '').trim();
+  const instanceName = String(
+    payload?.instance ||
+      payload?.instanceName ||
+      payload?.Instance ||
+      payload?.data?.instance ||
+      payload?.data?.instanceName ||
+      ''
+  ).trim();
   const userMatch = instanceName.match(/^tolee_user_(.+)$/);
   const retailerOwner = userMatch ? null : await resolveRetailerWebhookOwner(instanceName);
   const userId = userMatch ? userMatch[1] : retailerOwner?.userId || null;

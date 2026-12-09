@@ -42,6 +42,21 @@ export class EvolutionInboxService {
   async setWebhook(instanceName: string, webhookUrl: string): Promise<boolean> {
     if (!this.baseUrl || !webhookUrl) return false;
     const instToken = this.getInstanceToken(instanceName);
+    // Evolution Go configures webhookUrl + subscribe inside POST /instance/connect
+    try {
+      const res = await fetch(`${this.baseUrl}/instance/connect`, {
+        method: 'POST',
+        headers: this.getHeaders(instToken),
+        body: JSON.stringify({
+          webhookUrl,
+          subscribe: ['MESSAGE', 'READ_RECEIPT', 'CONNECTION'],
+          immediate: true,
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (res.ok) return true;
+    } catch {}
+
     const events = ['MESSAGES_UPSERT', 'MESSAGES_UPDATE', 'CONNECTION_UPDATE'];
     const attempts = [
       { url: `${this.baseUrl}/webhook/set`, headers: this.getHeaders(instToken), body: { url: webhookUrl, webhook: webhookUrl, enabled: true, events } },
@@ -199,54 +214,66 @@ export class EvolutionInboxService {
 
 export function extractWhatsAppTextAndMedia(msgObj: any): { text: string; mediaType: string } {
   const m = msgObj?.message || msgObj?.Message || msgObj || {};
-  if (typeof m?.conversation === 'string' && m.conversation.trim()) {
-    return { text: m.conversation.trim(), mediaType: 'text' };
+  const conv = m?.conversation ?? m?.Conversation;
+  if (typeof conv === 'string' && conv.trim()) {
+    return { text: conv.trim(), mediaType: 'text' };
   }
-  if (typeof m?.extendedTextMessage?.text === 'string' && m.extendedTextMessage.text.trim()) {
-    return { text: m.extendedTextMessage.text.trim(), mediaType: 'text' };
+  const ext = m?.extendedTextMessage || m?.ExtendedTextMessage;
+  const extText = ext?.text ?? ext?.Text;
+  if (typeof extText === 'string' && extText.trim()) {
+    return { text: extText.trim(), mediaType: 'text' };
   }
-  if (m?.imageMessage) {
-    return { text: String(m.imageMessage.caption || '[Image]').trim(), mediaType: 'image' };
+  const img = m?.imageMessage || m?.ImageMessage;
+  if (img) {
+    return { text: String(img.caption || img.Caption || '[Image]').trim(), mediaType: 'image' };
   }
-  if (m?.videoMessage) {
-    return { text: String(m.videoMessage.caption || '[Video]').trim(), mediaType: 'video' };
+  const vid = m?.videoMessage || m?.VideoMessage;
+  if (vid) {
+    return { text: String(vid.caption || vid.Caption || '[Video]').trim(), mediaType: 'video' };
   }
-  if (m?.audioMessage) {
+  if (m?.audioMessage || m?.AudioMessage) {
     return { text: '[Voice / Audio message]', mediaType: 'audio' };
   }
-  if (m?.documentMessage) {
-    return { text: String(m.documentMessage.caption || m.documentMessage.fileName || '[Document]').trim(), mediaType: 'document' };
+  const doc = m?.documentMessage || m?.DocumentMessage;
+  if (doc) {
+    return {
+      text: String(doc.caption || doc.Caption || doc.fileName || doc.FileName || '[Document]').trim(),
+      mediaType: 'document',
+    };
   }
-  if (m?.stickerMessage) {
+  if (m?.stickerMessage || m?.StickerMessage) {
     return { text: '[Sticker]', mediaType: 'sticker' };
   }
-  if (typeof msgObj?.text === 'string' && msgObj.text.trim()) {
-    return { text: msgObj.text.trim(), mediaType: 'text' };
+  const directText = msgObj?.text ?? msgObj?.Text;
+  if (typeof directText === 'string' && directText.trim()) {
+    return { text: directText.trim(), mediaType: 'text' };
   }
   return { text: '', mediaType: 'text' };
 }
 
 export function normalizeEvolutionMessage(m: any, fallbackJid?: string) {
   const key = m?.key || m?.Info || {};
-  const remoteJid = String(key?.remoteJid || m?.remoteJid || fallbackJid || '').trim();
-  const waMessageId = String(key?.id || m?.id || m?.messageId || '').trim();
+  const remoteJid = String(
+    key?.remoteJid || key?.Chat || m?.remoteJid || m?.Chat || fallbackJid || ''
+  ).trim();
+  const waMessageId = String(key?.id || key?.ID || m?.id || m?.ID || m?.messageId || '').trim();
   if (!remoteJid || !waMessageId) return null;
   const { text, mediaType } = extractWhatsAppTextAndMedia(m);
   if (!text) return null;
-  const tsRaw = m?.messageTimestamp || m?.timestamp || m?.Info?.Timestamp;
+  const tsRaw = m?.messageTimestamp || m?.timestamp || m?.Info?.Timestamp || m?.Timestamp;
   const tsNum = Number(tsRaw);
   const timestamp = tsRaw
     ? Number.isFinite(tsNum) && tsNum > 0
       ? new Date(tsNum < 1e12 ? tsNum * 1000 : tsNum)
       : new Date(tsRaw)
     : new Date();
-  const fromMe = Boolean(key?.fromMe ?? key?.IsFromMe ?? m?.fromMe ?? false);
-  const senderJid = String(key?.participant || m?.participant || remoteJid);
+  const fromMe = Boolean(key?.fromMe ?? key?.IsFromMe ?? m?.fromMe ?? m?.IsFromMe ?? false);
+  const senderJid = String(key?.participant || key?.Sender || m?.participant || remoteJid);
   return {
     waMessageId,
     remoteJid,
     fromMe,
-    senderName: m?.pushName || m?.PushName || null,
+    senderName: m?.pushName || m?.PushName || key?.PushName || null,
     senderPhone: formatWhatsAppJidToPhone(senderJid),
     text,
     mediaType,
