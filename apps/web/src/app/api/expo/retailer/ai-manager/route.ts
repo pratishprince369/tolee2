@@ -137,7 +137,11 @@ export async function GET(req: Request) {
     });
     return NextResponse.json({ success: true, messages }, { headers: NO_STORE_HEADERS });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err?.message || 'Failed to load chat' }, { status: 500 });
+    console.error('[GET /api/expo/retailer/ai-manager]:', err?.message || err);
+    return NextResponse.json(
+      { success: false, error: 'Unable to load Retail AI Manager chat right now. Please try again.' },
+      { status: 500 }
+    );
   }
 }
 
@@ -153,7 +157,11 @@ export async function DELETE(req: Request) {
     await prisma.retailerAiMessage.deleteMany({ where: { listingId } });
     return NextResponse.json({ success: true });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err?.message || 'Failed to clear chat' }, { status: 500 });
+    console.error('[DELETE /api/expo/retailer/ai-manager]:', err?.message || err);
+    return NextResponse.json(
+      { success: false, error: 'Unable to clear chat right now. Please try again.' },
+      { status: 500 }
+    );
   }
 }
 
@@ -167,8 +175,14 @@ export async function POST(req: Request) {
     if (!access.allowed || !access.listing) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
     }
-    const userId = access.userId;
-    const lang = await getUserPreferredLanguage(userId);
+    const effectiveUserId = access.userId || (access.isSuperAdmin ? access.listing.userId : null);
+    if (!effectiveUserId) {
+      return NextResponse.json(
+        { success: false, error: 'Please sign in again to use Retail AI Manager.' },
+        { status: 401 }
+      );
+    }
+    const lang = await getUserPreferredLanguage(effectiveUserId);
 
     // 1. Handle explicit Confirm / Cancel of a pendingAction
     if (body.cancelMessageId) {
@@ -177,7 +191,12 @@ export async function POST(req: Request) {
         data: { pendingAction: null as any },
       });
       const reply = await prisma.retailerAiMessage.create({
-        data: { listingId, userId, role: 'assistant', content: translate(lang, 'retailAi.cancelled') },
+        data: {
+          listing: { connect: { id: listingId } },
+          userId: effectiveUserId,
+          role: 'assistant',
+          content: translate(lang, 'retailAi.cancelled'),
+        },
       });
       return NextResponse.json({ success: true, message: reply });
     }
@@ -197,8 +216,8 @@ export async function POST(req: Request) {
       });
       const receiptMsg = await prisma.retailerAiMessage.create({
         data: {
-          listingId,
-          userId,
+          listing: { connect: { id: listingId } },
+          userId: effectiveUserId,
           role: 'assistant',
           content: formatReceiptText(pending.toolName, result),
           toolCalls: [{ name: pending.toolName, args: pending.args, receipt: result }],
@@ -216,8 +235,8 @@ export async function POST(req: Request) {
 
     await prisma.retailerAiMessage.create({
       data: {
-        listingId,
-        userId,
+        listing: { connect: { id: listingId } },
+        userId: effectiveUserId,
         role: 'user',
         content: userText || '[Photo attached]',
         imageUrl,
@@ -335,8 +354,8 @@ STRICT RULES:
 
     const savedAssistant = await prisma.retailerAiMessage.create({
       data: {
-        listingId,
-        userId,
+        listing: { connect: { id: listingId } },
+        userId: effectiveUserId,
         role: 'assistant',
         content: finalText,
         toolCalls: executedTools.length > 0 ? executedTools : undefined,
@@ -347,6 +366,9 @@ STRICT RULES:
     return NextResponse.json({ success: true, message: savedAssistant }, { headers: NO_STORE_HEADERS });
   } catch (err: any) {
     console.error('[POST /api/expo/retailer/ai-manager]:', err?.message || err);
-    return NextResponse.json({ success: false, error: err?.message || 'Retail AI Manager error' }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: 'Retail AI Manager could not process your request right now. Please try again.' },
+      { status: 500 }
+    );
   }
 }
