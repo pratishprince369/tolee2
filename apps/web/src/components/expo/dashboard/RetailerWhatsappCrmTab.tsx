@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -8,7 +8,9 @@ import {
   MessageSquare,
   Pencil,
   Phone,
+  RefreshCw,
   Search,
+  Send,
   StickyNote,
   Trash2,
   User,
@@ -26,9 +28,25 @@ interface CrmCustomer {
   tags: string[];
   whatsappOptIn: boolean;
   notes: string | null;
+  chatId: string | null;
+  lastMessageText: string | null;
+  lastMessageAt: string | null;
+  lastMessageFromMe: boolean;
+  unreadCount: number;
   lastInteractionAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+interface CrmMessage {
+  id: string;
+  waMessageId: string;
+  fromMe: boolean;
+  senderName: string | null;
+  text: string;
+  mediaType: string;
+  timestamp: string;
+  isRead: boolean;
 }
 
 interface WhatsappStatusInfo {
@@ -42,56 +60,154 @@ interface Props {
   entitlementState?: unknown;
 }
 
+const POLL_INTERVAL_MS = 9000;
+
+function formatShortTime(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  return sameDay
+    ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString([], { day: '2-digit', month: 'short' });
+}
+
 export function RetailerWhatsappCrmTab({ listing }: Props) {
   const [customers, setCustomers] = useState<CrmCustomer[]>([]);
+  const [messages, setMessages] = useState<CrmMessage[]>([]);
   const [whatsappStatus, setWhatsappStatus] = useState<WhatsappStatusInfo>({
     connectionStatus: 'DISCONNECTED',
     displayPhone: null,
     mode: null,
   });
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const [replyText, setReplyText] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
 
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
   const [savingNote, setSavingNote] = useState(false);
   const [noteFeedback, setNoteFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const fetchCrmData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/expo/retailer/whatsapp-crm?listingId=${encodeURIComponent(listing.id)}`,
-        { cache: 'no-store' }
-      );
-      const data = await res.json();
-      if (!res.ok || !data?.success) {
-        setError(data?.error || 'Failed to load WhatsApp CRM customers');
-        setCustomers([]);
-        return;
+  const webhookEnsuredRef = useRef(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const fetchCrmData = useCallback(
+    async (opts?: { silent?: boolean; sync?: boolean; targetCustomerId?: string | null }) => {
+      const silent = Boolean(opts?.silent);
+      const doSync = Boolean(opts?.sync);
+      const activeCustomerId = opts?.targetCustomerId !== undefined ? opts.targetCustomerId : selectedId;
+
+      if (doSync) {
+        setSyncing(true);
+        setSyncNotice(null);
+      } else if (!silent) {
+        setLoading(true);
       }
-      const list: CrmCustomer[] = Array.isArray(data.customers) ? data.customers : [];
-      setCustomers(list);
-      if (data.whatsappStatus) {
-        setWhatsappStatus(data.whatsappStatus);
+      if (!silent) setError(null);
+
+      try {
+        const params = new URLSearchParams({ listingId: listing.id });
+        if (activeCustomerId) params.set('customerId', activeCustomerId);
+        if (doSync) {
+          params.set('sync', '1');
+        } else if (!webhookEnsuredRef.current) {
+          params.set('ensureWebhook', '1');
+          webhookEnsuredRef.current = true;
+        }
+
+        const res = await fetch(`/api/expo/retailer/whatsapp-crm?${params.toString()}`, {
+          cache: 'no-store',
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.success) {
+          if (!silent) {
+            setError(data?.error || 'Failed to load WhatsApp CRM');
+            setCustomers([]);
+          }
+          return;
+        }
+
+        const list: CrmCustomer[] = Array.isArray(data.customers) ? data.customers : [];
+        setCustomers(list);
+        if (data.whatsappStatus) {
+          setWhatsappStatus(data.whatsappStatus);
+        }
+        if (Array.isArray(data.messages)) {
+          setMessages(data.messages);
+        }
+        if (doSync && data.syncSummary) {
+          setSyncNotice(
+            `Synced ${data.syncSummary.syncedChats} chats & ${data.syncSummary.syncedMessages} messages.`
+          );
+        }
+
+        setSelectedId((prev) => {
+          if (prev && list.some((c) => c.id === prev)) return prev;
+          return list.length > 0 ? list[0].id : null;
+        });
+      } catch {
+        if (!silent) {
+          setError('Network error while loading WhatsApp CRM');
+        }
+      } finally {
+        if (doSync) setSyncing(false);
+        if (!silent) setLoading(false);
       }
-      setSelectedId((prev) => {
-        if (prev && list.some((c) => c.id === prev)) return prev;
-        return list.length > 0 ? list[0].id : null;
-      });
-    } catch {
-      setError('Network error while loading WhatsApp CRM');
-    } finally {
-      setLoading(false);
-    }
+    },
+    [listing.id, selectedId]
+  );
+
+  // Initial load (no auto history sync; webhook ensured once)
+  useEffect(() => {
+    webhookEnsuredRef.current = false;
+    void fetchCrmData({ silent: false, sync: false, targetCustomerId: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listing.id]);
 
+  // Load selected customer's messages on selection change
   useEffect(() => {
-    void fetchCrmData();
+    if (!selectedId) {
+      setMessages([]);
+      return;
+    }
+    void fetchCrmData({ silent: true, sync: false, targetCustomerId: selectedId });
+  }, [selectedId, fetchCrmData]);
+
+  // DB-only polling every 9s ONLY while browser tab is visible
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void fetchCrmData({ silent: true, sync: false });
+    }, POLL_INTERVAL_MS);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchCrmData({ silent: true, sync: false });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [fetchCrmData]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, selectedId]);
 
   const filteredCustomers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -101,7 +217,8 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
         c.name.toLowerCase().includes(q) ||
         c.phone.toLowerCase().includes(q) ||
         (c.email || '').toLowerCase().includes(q) ||
-        (c.notes || '').toLowerCase().includes(q)
+        (c.notes || '').toLowerCase().includes(q) ||
+        (c.lastMessageText || '').toLowerCase().includes(q)
     );
   }, [customers, searchQuery]);
 
@@ -114,7 +231,59 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
     setIsEditingNote(false);
     setNoteDraft(selectedCustomer?.notes || '');
     setNoteFeedback(null);
-  }, [selectedCustomer?.id, selectedCustomer?.notes]);
+    setReplyError(null);
+  }, [selectedCustomer?.id]);
+
+  const handleSendReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCustomer || sendingReply) return;
+    const text = replyText.trim();
+    if (!text) return;
+
+    setSendingReply(true);
+    setReplyError(null);
+    try {
+      const res = await fetch('/api/expo/retailer/whatsapp-crm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          listingId: listing.id,
+          customerId: selectedCustomer.id,
+          messageText: text,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success || !data?.message) {
+        setReplyError(data?.error || 'Could not send WhatsApp reply');
+        return;
+      }
+
+      const savedMsg: CrmMessage = data.message;
+      setReplyText('');
+      setMessages((prev) =>
+        prev.some((m) => m.waMessageId === savedMsg.waMessageId || m.id === savedMsg.id)
+          ? prev
+          : [...prev, savedMsg]
+      );
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === selectedCustomer.id
+            ? {
+                ...c,
+                lastMessageText: savedMsg.text,
+                lastMessageAt: savedMsg.timestamp,
+                lastMessageFromMe: true,
+                unreadCount: 0,
+              }
+            : c
+        )
+      );
+    } catch {
+      setReplyError('Network error while sending reply');
+    } finally {
+      setSendingReply(false);
+    }
+  };
 
   const handleSaveNote = async (nextNotes: string | null) => {
     if (!selectedCustomer || savingNote) return;
@@ -135,8 +304,10 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
         setNoteFeedback({ type: 'err', text: data?.error || 'Could not save note' });
         return;
       }
-      const updated: CrmCustomer = data.customer;
-      setCustomers((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      const updated = data.customer as Partial<CrmCustomer> & { id: string; notes: string | null };
+      setCustomers((prev) =>
+        prev.map((c) => (c.id === updated.id ? { ...c, notes: updated.notes } : c))
+      );
       setIsEditingNote(false);
       setNoteDraft(updated.notes || '');
       setNoteFeedback({
@@ -154,43 +325,62 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
 
   return (
     <div className="space-y-4">
-      {/* Header + Read-Only Evolution Go Status */}
+      {/* Header + Sync + Read-Only Evolution Go Status */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white border border-slate-200 rounded-xl p-4">
         <div>
           <div className="flex items-center gap-2">
             <MessageSquare className="w-5 h-5 text-emerald-600" />
             <h2 className="text-lg font-bold text-slate-900">WhatsApp CRM</h2>
-            <span className="text-[11px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-              Phase 1
-            </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            View your shop customers and manage internal CRM notes. Messaging &amp; shoot stay in 8. WhatsApp Shoot.
+            Live 1-to-1 customer inbox &amp; CRM notes using your paired shop WhatsApp.
           </p>
         </div>
 
-        <div
-          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium self-start sm:self-auto ${
-            isConnected
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-amber-50 border-amber-200 text-amber-800'
-          }`}
-          title="Read-only Evolution Go WhatsApp connection status"
-        >
-          {isConnected ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-          <span>
-            WhatsApp: {isConnected ? 'Paired' : 'Not Paired'}
-            {whatsappStatus.displayPhone ? ` (${whatsappStatus.displayPhone})` : ''}
-          </span>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            disabled={syncing || !isConnected}
+            onClick={() => void fetchCrmData({ silent: true, sync: true })}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 disabled:opacity-50"
+            title="Sync recent WhatsApp chats from Evolution Go"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            {syncing ? 'Syncing...' : 'Sync'}
+          </button>
+
+          <div
+            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium ${
+              isConnected
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}
+            title="Read-only Evolution Go WhatsApp connection status"
+          >
+            {isConnected ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+            <span>
+              WhatsApp: {isConnected ? 'Paired' : 'Not Paired'}
+              {whatsappStatus.displayPhone ? ` (${whatsappStatus.displayPhone})` : ''}
+            </span>
+          </div>
         </div>
       </div>
+
+      {syncNotice && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl px-3.5 py-2 flex items-center justify-between">
+          <span>{syncNotice}</span>
+          <button type="button" onClick={() => setSyncNotice(null)} className="text-emerald-700">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl p-3 flex items-center justify-between">
           <span>{error}</span>
           <button
             type="button"
-            onClick={() => void fetchCrmData()}
+            onClick={() => void fetchCrmData({ silent: false, sync: false })}
             className="text-xs font-semibold underline ml-3"
           >
             Retry
@@ -198,9 +388,9 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
         </div>
       )}
 
-      {/* 2-Pane wacrm-inspired Workspace */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-12 min-h-[520px]">
-        {/* Left Pane: Search + Customer List (hidden on mobile when a customer is selected) */}
+      {/* 2-Pane Live Inbox + Notes Workspace */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-12 min-h-[580px]">
+        {/* Left Pane: Search + Customer List */}
         <div
           className={`md:col-span-5 lg:col-span-4 border-b md:border-b-0 md:border-r border-slate-200 flex flex-col ${
             selectedCustomer ? 'hidden md:flex' : 'flex'
@@ -213,7 +403,7 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search name, phone, or notes..."
+                placeholder="Search name, phone, or message..."
                 className="w-full pl-9 pr-8 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
               />
               {searchQuery && (
@@ -229,11 +419,11 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
             </div>
             <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500 px-0.5">
               <span>{filteredCustomers.length} customer{filteredCustomers.length === 1 ? '' : 's'}</span>
-              <span>Read-only list</span>
+              <span>Live inbox</span>
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto max-h-[480px] divide-y divide-slate-100">
+          <div className="flex-1 overflow-y-auto max-h-[540px] divide-y divide-slate-100">
             {loading ? (
               <div className="p-8 flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
                 <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
@@ -242,13 +432,14 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
             ) : filteredCustomers.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-500">
                 {customers.length === 0
-                  ? 'No customers found yet. Add customers in 6. Customer Management.'
+                  ? 'No customers found yet. Incoming WhatsApp messages or customers from 6. Customer Management will appear here.'
                   : 'No customers match your search.'}
               </div>
             ) : (
               filteredCustomers.map((customer) => {
                 const active = customer.id === selectedId;
                 const initial = (customer.name || customer.phone || '?').trim().charAt(0).toUpperCase();
+                const lastTime = formatShortTime(customer.lastMessageAt);
                 return (
                   <button
                     key={customer.id}
@@ -266,19 +457,26 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
                         <span className="font-semibold text-sm text-slate-900 truncate">
                           {customer.name || 'Unnamed Customer'}
                         </span>
-                        {customer.notes && (
-                          <StickyNote
-                            className="w-3.5 h-3.5 text-amber-500 shrink-0"
-                            aria-label="Has note"
-                          />
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {lastTime && <span className="text-[11px] text-slate-400">{lastTime}</span>}
+                          {customer.notes && (
+                            <StickyNote className="w-3 h-3 text-amber-500" aria-label="Has note" />
+                          )}
+                        </div>
                       </div>
                       <p className="text-xs text-slate-500 truncate mt-0.5">{customer.phone}</p>
-                      {customer.notes && (
-                        <p className="text-[11px] text-slate-500 truncate mt-1 bg-amber-50/70 px-1.5 py-0.5 rounded">
-                          {customer.notes}
+                      <div className="flex items-center justify-between gap-2 mt-1">
+                        <p className="text-xs text-slate-600 truncate">
+                          {customer.lastMessageText
+                            ? `${customer.lastMessageFromMe ? 'You: ' : ''}${customer.lastMessageText}`
+                            : 'No messages yet'}
                         </p>
-                      )}
+                        {customer.unreadCount > 0 && (
+                          <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                            {customer.unreadCount}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </button>
                 );
@@ -287,7 +485,7 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
           </div>
         </div>
 
-        {/* Right Pane: Customer Profile (Read-Only) + Internal Notes CRUD */}
+        {/* Right Pane: Conversation View + 1-to-1 Reply + Customer Notes */}
         <div
           className={`md:col-span-7 lg:col-span-8 flex flex-col bg-slate-50/40 ${
             selectedCustomer ? 'flex' : 'hidden md:flex'
@@ -298,66 +496,133 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
               <User className="w-10 h-10 mb-2 text-slate-300" />
               <p className="text-sm font-medium text-slate-600">Select a customer</p>
               <p className="text-xs text-slate-400 mt-1">
-                Choose a customer from the left list to view details and manage CRM notes.
+                Choose a customer from the left list to view WhatsApp chat history, reply, and manage CRM notes.
               </p>
             </div>
           ) : (
-            <div className="p-4 sm:p-6 space-y-5 flex-1">
+            <div className="p-4 sm:p-5 space-y-4 flex-1 flex flex-col">
               {/* Mobile Back Button */}
               <button
                 type="button"
                 onClick={() => setSelectedId(null)}
-                className="md:hidden inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 px-3 py-1.5 rounded-lg"
+                className="md:hidden inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 px-3 py-1.5 rounded-lg self-start"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 Back to Customer List
               </button>
 
-              {/* Read-Only Customer Header */}
-              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                      {selectedCustomer.name || 'Unnamed Customer'}
-                    </h3>
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 mt-1">
-                      <span className="inline-flex items-center gap-1">
-                        <Phone className="w-3.5 h-3.5 text-slate-400" />
-                        {selectedCustomer.phone}
-                      </span>
-                      {selectedCustomer.email && <span>{selectedCustomer.email}</span>}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {selectedCustomer.source && (
-                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                        {selectedCustomer.source}
-                      </span>
-                    )}
-                    <span
-                      className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
-                        selectedCustomer.whatsappOptIn
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-slate-100 text-slate-500'
-                      }`}
-                    >
-                      {selectedCustomer.whatsappOptIn ? 'WhatsApp Opt-In' : 'Opt-Out'}
+              {/* Customer Header */}
+              <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {selectedCustomer.name || 'Unnamed Customer'}
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 mt-0.5">
+                    <span className="inline-flex items-center gap-1">
+                      <Phone className="w-3.5 h-3.5 text-slate-400" />
+                      {selectedCustomer.phone}
                     </span>
+                    {selectedCustomer.email && <span>{selectedCustomer.email}</span>}
                   </div>
                 </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selectedCustomer.source && (
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                      {selectedCustomer.source}
+                    </span>
+                  )}
+                  <span
+                    className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                      selectedCustomer.whatsappOptIn
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {selectedCustomer.whatsappOptIn ? 'WhatsApp Opt-In' : 'Opt-Out'}
+                  </span>
+                </div>
+              </div>
 
-                {selectedCustomer.tags && selectedCustomer.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {selectedCustomer.tags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="text-[11px] px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-100"
+              {/* Conversation Thread + 1-to-1 Reply Box */}
+              <div className="bg-white border border-slate-200 rounded-xl flex flex-col overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/60 flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700">WhatsApp Conversation</span>
+                  <span className="text-[11px] text-slate-400">
+                    {messages.length} message{messages.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+
+                <div className="p-4 space-y-2.5 h-[260px] overflow-y-auto bg-slate-50/50">
+                  {messages.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center text-xs text-slate-400 px-4">
+                      <p>No synced messages for this customer yet.</p>
+                      <p className="mt-1">
+                        New incoming messages appear automatically, or click <strong>Sync</strong> above to pull recent history.
+                      </p>
+                    </div>
+                  ) : (
+                    messages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`flex ${m.fromMe ? 'justify-end' : 'justify-start'}`}
                       >
-                        {tag}
-                      </span>
-                    ))}
+                        <div
+                          className={`max-w-[82%] rounded-xl px-3 py-2 text-sm shadow-sm ${
+                            m.fromMe
+                              ? 'bg-emerald-600 text-white rounded-br-sm'
+                              : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
+                          }`}
+                        >
+                          <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                          <div
+                            className={`text-[10px] mt-1 text-right ${
+                              m.fromMe ? 'text-emerald-100' : 'text-slate-400'
+                            }`}
+                          >
+                            {formatShortTime(m.timestamp)}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                  <div ref={messagesEndRef} />
+                </div>
+
+                {replyError && (
+                  <div className="px-3.5 py-2 bg-red-50 border-t border-red-200 text-xs text-red-700">
+                    {replyError}
                   </div>
                 )}
+
+                <form
+                  onSubmit={(e) => void handleSendReply(e)}
+                  className="p-3 border-t border-slate-200 bg-white flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    disabled={!isConnected || sendingReply}
+                    placeholder={
+                      isConnected
+                        ? 'Type a 1-to-1 WhatsApp reply...'
+                        : 'Pair WhatsApp in 8. WhatsApp Shoot to reply'
+                    }
+                    className="flex-1 text-sm px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 disabled:bg-slate-100 disabled:text-slate-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!isConnected || sendingReply || !replyText.trim()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {sendingReply ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    Send
+                  </button>
+                </form>
               </div>
 
               {/* Customer Notes Card */}
@@ -416,7 +681,7 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
                       value={noteDraft}
                       onChange={(e) => setNoteDraft(e.target.value)}
                       maxLength={4000}
-                      rows={5}
+                      rows={4}
                       placeholder="Write internal shop notes about this customer (preferences, follow-up, order history)..."
                       className="w-full text-sm p-3 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
                     />

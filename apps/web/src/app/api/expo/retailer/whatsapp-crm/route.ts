@@ -2,6 +2,12 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { resolveRetailerEntitlements } from '@/lib/expoEntitlements';
 import { getExpoRetailerActor } from '@/lib/expoListingAuth';
+import { sendWhatsAppMessage } from '@/lib/whatsappConnection';
+import {
+  ensureRetailerWebhook,
+  normalizeWhatsAppDigits,
+  syncRetailerChatsOnce,
+} from '@/lib/whatsappInboxService';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,12 +25,21 @@ const CUSTOMER_SELECT = {
   updatedAt: true,
 } as const;
 
-// GET /api/expo/retailer/whatsapp-crm?listingId=...&q=...
+function phoneMatchKey(raw: string | null | undefined): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+// GET /api/expo/retailer/whatsapp-crm?listingId=...&q=...&customerId=...&sync=1&ensureWebhook=1
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const listingId = searchParams.get('listingId');
     const q = (searchParams.get('q') || '').trim();
+    const customerId = (searchParams.get('customerId') || '').trim();
+    const shouldSync = searchParams.get('sync') === '1';
+    const shouldEnsureWebhook = searchParams.get('ensureWebhook') === '1';
 
     const actor = await getExpoRetailerActor({ requestedListingId: listingId });
     const userId = actor.userId;
@@ -48,6 +63,16 @@ export async function GET(req: Request) {
       );
     }
 
+    let syncSummary: { syncedChats: number; syncedMessages: number } | null = null;
+    if (shouldSync) {
+      syncSummary = await syncRetailerChatsOnce(userId, resolved.listing.id).catch(() => ({
+        syncedChats: 0,
+        syncedMessages: 0,
+      }));
+    } else if (shouldEnsureWebhook) {
+      await ensureRetailerWebhook(userId, resolved.listing.id).catch(() => false);
+    }
+
     const where: Record<string, unknown> = {
       listingId: resolved.listing.id,
       ownerUserId: userId,
@@ -62,12 +87,26 @@ export async function GET(req: Request) {
       ];
     }
 
-    const [customers, whatsappConfig] = await Promise.all([
+    const [customers, chats, whatsappConfig] = await Promise.all([
       prisma.retailerCustomer.findMany({
         where,
         orderBy: [{ lastInteractionAt: 'desc' }, { updatedAt: 'desc' }],
         take: 200,
         select: CUSTOMER_SELECT,
+      }),
+      prisma.whatsAppChat.findMany({
+        where: { userId, isGroup: false },
+        orderBy: { lastMessageAt: 'desc' },
+        take: 250,
+        select: {
+          id: true,
+          remoteJid: true,
+          phoneNumber: true,
+          unreadCount: true,
+          lastMessageText: true,
+          lastMessageAt: true,
+          lastMessageFromMe: true,
+        },
       }),
       prisma.retailerWhatsappConfig.findUnique({
         where: { listingId: resolved.listing.id },
@@ -79,9 +118,97 @@ export async function GET(req: Request) {
       }),
     ]);
 
+    const chatByPhoneKey = new Map<string, (typeof chats)[number]>();
+    for (const ch of chats) {
+      const key = phoneMatchKey(ch.phoneNumber || ch.remoteJid.split('@')[0]);
+      if (key && !chatByPhoneKey.has(key)) {
+        chatByPhoneKey.set(key, ch);
+      }
+    }
+
+    const enrichedCustomers = customers
+      .map((c) => {
+        const key = phoneMatchKey(c.phone);
+        const chat = key ? chatByPhoneKey.get(key) : undefined;
+        return {
+          ...c,
+          chatId: chat?.id || null,
+          lastMessageText: chat?.lastMessageText || null,
+          lastMessageAt: chat?.lastMessageAt ? chat.lastMessageAt.toISOString() : null,
+          lastMessageFromMe: chat?.lastMessageFromMe ?? false,
+          unreadCount: chat?.unreadCount ?? 0,
+        };
+      })
+      .sort((a, b) => {
+        const ta = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
+        const tb = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
+        if (ta !== tb) return tb - ta;
+        return 0;
+      });
+
+    let messages: Array<{
+      id: string;
+      waMessageId: string;
+      fromMe: boolean;
+      senderName: string | null;
+      text: string;
+      mediaType: string;
+      timestamp: string;
+      isRead: boolean;
+    }> = [];
+
+    if (customerId) {
+      const selected = customers.find((c) => c.id === customerId);
+      if (selected) {
+        const selectedKey = phoneMatchKey(selected.phone);
+        const matchedChat = selectedKey ? chatByPhoneKey.get(selectedKey) : undefined;
+        if (matchedChat) {
+          const rows = await prisma.whatsAppMessage.findMany({
+            where: { chatId: matchedChat.id, userId },
+            orderBy: { timestamp: 'asc' },
+            take: 80,
+            select: {
+              id: true,
+              waMessageId: true,
+              fromMe: true,
+              senderName: true,
+              text: true,
+              mediaType: true,
+              timestamp: true,
+              isRead: true,
+            },
+          });
+
+          messages = rows.map((m) => ({
+            ...m,
+            timestamp: m.timestamp.toISOString(),
+          }));
+
+          if (matchedChat.unreadCount > 0) {
+            await Promise.all([
+              prisma.whatsAppChat.updateMany({
+                where: { id: matchedChat.id, userId },
+                data: { unreadCount: 0 },
+              }),
+              prisma.whatsAppMessage.updateMany({
+                where: { chatId: matchedChat.id, userId, isRead: false },
+                data: { isRead: true },
+              }),
+            ]);
+            const idx = enrichedCustomers.findIndex((c) => c.id === customerId);
+            if (idx !== -1) {
+              enrichedCustomers[idx].unreadCount = 0;
+            }
+          }
+        }
+      }
+    }
+
     return NextResponse.json({
       success: true,
-      customers,
+      customers: enrichedCustomers,
+      messages,
+      syncSummary,
       whatsappStatus: whatsappConfig
         ? {
             connectionStatus: whatsappConfig.connectionStatus,
@@ -97,6 +224,164 @@ export async function GET(req: Request) {
   } catch (err: unknown) {
     console.error('[whatsapp-crm GET]', err);
     return NextResponse.json({ success: false, error: 'Failed to load WhatsApp CRM data' }, { status: 500 });
+  }
+}
+
+// POST /api/expo/retailer/whatsapp-crm — manual 1-to-1 reply only
+export async function POST(req: Request) {
+  try {
+    const body = await req.json().catch(() => null);
+    const listingId = typeof body?.listingId === 'string' ? body.listingId : null;
+    const customerId = typeof body?.customerId === 'string' ? body.customerId.trim() : '';
+    const messageText = typeof body?.messageText === 'string' ? body.messageText.trim() : '';
+
+    const actor = await getExpoRetailerActor({ requestedListingId: listingId });
+    const userId = actor.userId;
+    if (!userId) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (!customerId || !messageText) {
+      return NextResponse.json(
+        { success: false, error: 'customerId and messageText are required' },
+        { status: 400 }
+      );
+    }
+
+    if (messageText.length > 4000) {
+      return NextResponse.json(
+        { success: false, error: 'Message is too long (max 4000 characters)' },
+        { status: 400 }
+      );
+    }
+
+    const resolved = await resolveRetailerEntitlements({ userId, listingId });
+    if (
+      !resolved.listing ||
+      resolved.listing.userId !== userId ||
+      Boolean(resolved.listing.isDemo) !== actor.isDemoActor
+    ) {
+      return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
+    }
+
+    if (resolved.hasAssignment && !resolved.canUseFeature('customerDashboard') && !resolved.isInGracePeriod) {
+      return NextResponse.json(
+        { success: false, error: 'WhatsApp CRM is locked for your current package state.' },
+        { status: 403 }
+      );
+    }
+
+    const customer = await prisma.retailerCustomer.findFirst({
+      where: {
+        id: customerId,
+        listingId: resolved.listing.id,
+        ownerUserId: userId,
+      },
+      select: { id: true, name: true, phone: true },
+    });
+
+    if (!customer) {
+      return NextResponse.json({ success: false, error: 'Customer not found' }, { status: 404 });
+    }
+
+    const normalizedDigits = normalizeWhatsAppDigits(customer.phone);
+    if (!normalizedDigits) {
+      return NextResponse.json(
+        { success: false, error: 'Customer phone number is invalid for WhatsApp' },
+        { status: 400 }
+      );
+    }
+
+    const sendRes = await sendWhatsAppMessage({
+      owner: { kind: 'retailer', listingId: resolved.listing.id, userId },
+      toPhone: normalizedDigits,
+      text: messageText,
+    });
+
+    if (!sendRes.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          notConnected: Boolean(sendRes.notConnected),
+          error: sendRes.error || 'Failed to send WhatsApp reply',
+        },
+        { status: sendRes.notConnected ? 409 : 502 }
+      );
+    }
+
+    const now = new Date();
+    const remoteJid = `${normalizedDigits}@s.whatsapp.net`;
+    const waMessageId = sendRes.messageId || `crm_out_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    const chat = await prisma.whatsAppChat.upsert({
+      where: { userId_remoteJid: { userId, remoteJid } },
+      create: {
+        userId,
+        remoteJid,
+        phoneNumber: `+${normalizedDigits}`,
+        name: customer.name || `+${normalizedDigits}`,
+        isGroup: false,
+        unreadCount: 0,
+        lastMessageText: messageText,
+        lastMessageAt: now,
+        lastMessageFromMe: true,
+      },
+      update: {
+        unreadCount: 0,
+        lastMessageText: messageText,
+        lastMessageAt: now,
+        lastMessageFromMe: true,
+      },
+      select: { id: true },
+    });
+
+    const savedMsg = await prisma.whatsAppMessage.upsert({
+      where: { userId_waMessageId: { userId, waMessageId } },
+      create: {
+        chatId: chat.id,
+        userId,
+        remoteJid,
+        waMessageId,
+        fromMe: true,
+        senderName: 'You',
+        senderPhone: null,
+        text: messageText,
+        mediaType: 'text',
+        timestamp: now,
+        isRead: true,
+      },
+      update: {},
+      select: {
+        id: true,
+        waMessageId: true,
+        fromMe: true,
+        senderName: true,
+        text: true,
+        mediaType: true,
+        timestamp: true,
+        isRead: true,
+      },
+    });
+
+    await prisma.retailerCustomer.updateMany({
+      where: {
+        id: customer.id,
+        listingId: resolved.listing.id,
+        ownerUserId: userId,
+      },
+      data: { lastInteractionAt: now },
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: {
+        ...savedMsg,
+        timestamp: savedMsg.timestamp.toISOString(),
+      },
+    });
+  } catch (err: unknown) {
+    console.error('[whatsapp-crm POST]', err);
+    return NextResponse.json({ success: false, error: 'Failed to send WhatsApp reply' }, { status: 500 });
   }
 }
 
@@ -133,7 +418,6 @@ export async function PATCH(req: Request) {
       );
     }
 
-    // Strict tenant check: customer must belong to this retailer's listingId + ownerUserId
     const existing = await prisma.retailerCustomer.findFirst({
       where: {
         id: customerId,

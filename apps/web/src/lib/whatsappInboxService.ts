@@ -5,7 +5,7 @@ import {
   isExternalEvolutionConfigured,
   normalizeEvolutionMessage,
 } from '@/lib/evolutionApiService';
-import { getWhatsAppStatus, sendWhatsAppMessage } from '@/lib/whatsappConnection';
+import { getWhatsAppStatus, resolveOwnerInstance, sendWhatsAppMessage } from '@/lib/whatsappConnection';
 
 function getUserInstanceName(userId: string) {
   return `tolee_user_${userId}`;
@@ -383,6 +383,83 @@ export async function getUserUnreadSummary(userId: string, sync = true) {
   };
 }
 
+async function resolveRetailerWebhookOwner(
+  instanceName: string
+): Promise<{ userId: string; listingId: string } | null> {
+  if (!/^tolee_retailer_/.test(instanceName)) return null;
+
+  const cfg = await prisma.retailerWhatsappConfig.findFirst({
+    where: { phoneNumberId: instanceName },
+    select: {
+      listingId: true,
+      listing: { select: { userId: true } },
+    },
+  });
+  if (cfg?.listing?.userId) {
+    return { userId: cfg.listing.userId, listingId: cfg.listingId };
+  }
+
+  const suffix = instanceName.slice('tolee_retailer_'.length);
+  if (suffix.length >= 20) {
+    const listing = await prisma.expoListing.findUnique({
+      where: { id: suffix },
+      select: { id: true, userId: true },
+    });
+    if (listing) {
+      return { userId: listing.userId, listingId: listing.id };
+    }
+  }
+  return null;
+}
+
+async function upsertRetailerCustomerFromMessage(params: {
+  listingId: string;
+  ownerUserId: string;
+  phoneNumber: string;
+  senderName: string | null;
+  fromMe: boolean;
+  timestamp: Date;
+}) {
+  const digits = params.phoneNumber.replace(/\D/g, '');
+  if (digits.length < 10) return;
+  const last10 = digits.slice(-10);
+
+  const existing = await prisma.retailerCustomer.findFirst({
+    where: {
+      listingId: params.listingId,
+      ownerUserId: params.ownerUserId,
+      OR: [
+        { phone: params.phoneNumber },
+        { phone: digits },
+        { phone: { endsWith: last10 } },
+      ],
+    },
+    select: { id: true },
+  });
+
+  if (existing) {
+    await prisma.retailerCustomer.update({
+      where: { id: existing.id },
+      data: { lastInteractionAt: params.timestamp },
+    });
+    return;
+  }
+
+  if (params.fromMe) return;
+
+  await prisma.retailerCustomer.create({
+    data: {
+      listingId: params.listingId,
+      ownerUserId: params.ownerUserId,
+      name: params.senderName?.trim() || params.phoneNumber,
+      phone: params.phoneNumber,
+      source: 'WHATSAPP_INBOUND',
+      whatsappOptIn: true,
+      lastInteractionAt: params.timestamp,
+    },
+  });
+}
+
 /**
  * Real-time webhook ingestion from Evolution Go / Evolution v2.
  * Logs ONLY counts, chatId, and timestamps — NEVER full message text.
@@ -390,21 +467,29 @@ export async function getUserUnreadSummary(userId: string, sync = true) {
 export async function ingestEvolutionWebhook(payload: any): Promise<{ ok: boolean; processed: number }> {
   const event = String(payload?.event || payload?.type || '').toUpperCase();
   const instanceName = String(payload?.instance || payload?.instanceName || payload?.data?.instance || '').trim();
-  const match = instanceName.match(/^tolee_user_(.+)$/);
-  if (!match) {
+  const userMatch = instanceName.match(/^tolee_user_(.+)$/);
+  const retailerOwner = userMatch ? null : await resolveRetailerWebhookOwner(instanceName);
+  const userId = userMatch ? userMatch[1] : retailerOwner?.userId || null;
+  if (!userId) {
     return { ok: true, processed: 0 };
   }
-  const userId = match[1];
 
   if (event.includes('CONNECTION')) {
     const state = String(payload?.data?.state || payload?.state || '').toLowerCase();
     if (state === 'close' || state === 'disconnected') {
-      await prisma.whatsAppSession.updateMany({
-        where: { userId },
-        data: { status: 'DISCONNECTED', lastActivityAt: new Date() },
-      });
+      if (retailerOwner) {
+        await prisma.retailerWhatsappConfig.updateMany({
+          where: { listingId: retailerOwner.listingId },
+          data: { connectionStatus: 'DISCONNECTED' },
+        });
+      } else {
+        await prisma.whatsAppSession.updateMany({
+          where: { userId },
+          data: { status: 'DISCONNECTED', lastActivityAt: new Date() },
+        });
+      }
     }
-    console.info('[WA_WEBHOOK_CONN]', { userId, state, at: new Date().toISOString() });
+    console.info('[WA_WEBHOOK_CONN]', { userId, listingId: retailerOwner?.listingId || null, state, at: new Date().toISOString() });
     return { ok: true, processed: 1 };
   }
 
@@ -426,6 +511,16 @@ export async function ingestEvolutionWebhook(payload: any): Promise<{ ok: boolea
     if (!norm || norm.remoteJid === 'status@broadcast') continue;
 
     const isGroup = norm.remoteJid.endsWith('@g.us');
+    // Group messages must NOT enter Retailer WhatsApp CRM inbox
+    if (retailerOwner && isGroup) continue;
+
+    // Dedupe BEFORE updating unreadCount so webhook retries do not inflate unread badges
+    const alreadyExists = await prisma.whatsAppMessage.findUnique({
+      where: { userId_waMessageId: { userId, waMessageId: norm.waMessageId } },
+      select: { id: true },
+    });
+    if (alreadyExists) continue;
+
     const phoneNumber = isGroup ? null : formatWhatsAppJidToPhone(norm.remoteJid);
     const chat = await prisma.whatsAppChat.upsert({
       where: { userId_remoteJid: { userId, remoteJid: norm.remoteJid } },
@@ -450,9 +545,8 @@ export async function ingestEvolutionWebhook(payload: any): Promise<{ ok: boolea
       select: { id: true },
     });
 
-    await prisma.whatsAppMessage.upsert({
-      where: { userId_waMessageId: { userId, waMessageId: norm.waMessageId } },
-      create: {
+    await prisma.whatsAppMessage.create({
+      data: {
         chatId: chat.id,
         userId,
         remoteJid: norm.remoteJid,
@@ -465,12 +559,23 @@ export async function ingestEvolutionWebhook(payload: any): Promise<{ ok: boolea
         timestamp: norm.timestamp,
         isRead: norm.fromMe,
       },
-      update: {},
     });
+
+    if (retailerOwner && phoneNumber) {
+      await upsertRetailerCustomerFromMessage({
+        listingId: retailerOwner.listingId,
+        ownerUserId: userId,
+        phoneNumber,
+        senderName: norm.senderName,
+        fromMe: norm.fromMe,
+        timestamp: norm.timestamp,
+      }).catch(() => {});
+    }
 
     processed++;
     console.info('[WA_WEBHOOK_MSG]', {
       userId,
+      listingId: retailerOwner?.listingId || null,
       chatId: chat.id,
       fromMe: norm.fromMe,
       mediaType: norm.mediaType,
@@ -479,6 +584,109 @@ export async function ingestEvolutionWebhook(payload: any): Promise<{ ok: boolea
   }
 
   return { ok: true, processed };
+}
+
+/**
+ * Ensures the Evolution Go webhook is registered for a retailer instance without pulling chat history.
+ */
+export async function ensureRetailerWebhook(userId: string, listingId: string): Promise<boolean> {
+  if (!isExternalEvolutionConfigured()) return false;
+  const webhookUrl = getWebhookUrl();
+  if (!webhookUrl) return false;
+  const { instanceName } = await resolveOwnerInstance({ kind: 'retailer', listingId, userId });
+  return EvolutionEngine.setWebhook(instanceName, webhookUrl).catch(() => false);
+}
+
+/**
+ * Manual, limited sync for Retailer WhatsApp CRM ("Sync" button only):
+ * registers webhook + pulls up to 15 recent 1-to-1 chats & 20 messages each.
+ */
+export async function syncRetailerChatsOnce(
+  userId: string,
+  listingId: string
+): Promise<{ syncedChats: number; syncedMessages: number }> {
+  if (!isExternalEvolutionConfigured()) {
+    return { syncedChats: 0, syncedMessages: 0 };
+  }
+
+  const { instanceName } = await resolveOwnerInstance({ kind: 'retailer', listingId, userId });
+  const webhookUrl = getWebhookUrl();
+  if (webhookUrl) {
+    EvolutionEngine.setWebhook(instanceName, webhookUrl).catch(() => {});
+  }
+
+  const remoteChats = await EvolutionEngine.fetchChats(instanceName).catch(() => []);
+  const directChats = remoteChats
+    .filter((c) => !c.isGroup && !c.remoteJid.endsWith('@g.us') && c.remoteJid !== 'status@broadcast')
+    .slice(0, 15);
+
+  let syncedChats = 0;
+  let syncedMessages = 0;
+
+  for (const c of directChats) {
+    try {
+      const savedChat = await prisma.whatsAppChat.upsert({
+        where: { userId_remoteJid: { userId, remoteJid: c.remoteJid } },
+        create: {
+          userId,
+          remoteJid: c.remoteJid,
+          phoneNumber: c.phoneNumber,
+          name: c.name,
+          isGroup: false,
+          unreadCount: c.unreadCount,
+          lastMessageText: c.lastMessageText,
+          lastMessageAt: c.lastMessageAt,
+          lastMessageFromMe: c.lastMessageFromMe,
+        },
+        update: {
+          ...(c.name ? { name: c.name } : {}),
+          ...(c.phoneNumber ? { phoneNumber: c.phoneNumber } : {}),
+          ...(c.lastMessageText ? { lastMessageText: c.lastMessageText } : {}),
+          ...(c.lastMessageAt ? { lastMessageAt: c.lastMessageAt } : {}),
+          lastMessageFromMe: c.lastMessageFromMe,
+        },
+        select: { id: true },
+      });
+      syncedChats++;
+
+      if (c.phoneNumber) {
+        await upsertRetailerCustomerFromMessage({
+          listingId,
+          ownerUserId: userId,
+          phoneNumber: c.phoneNumber,
+          senderName: c.name,
+          fromMe: c.lastMessageFromMe,
+          timestamp: c.lastMessageAt || new Date(),
+        }).catch(() => {});
+      }
+
+      const msgs = await EvolutionEngine.fetchChatMessages(instanceName, c.remoteJid, 20).catch(() => []);
+      for (const m of msgs) {
+        try {
+          await prisma.whatsAppMessage.upsert({
+            where: { userId_waMessageId: { userId, waMessageId: m.waMessageId } },
+            create: {
+              chatId: savedChat.id,
+              userId,
+              remoteJid: c.remoteJid,
+              waMessageId: m.waMessageId,
+              fromMe: m.fromMe,
+              senderName: m.senderName,
+              senderPhone: m.senderPhone,
+              text: m.text,
+              mediaType: m.mediaType,
+              timestamp: m.timestamp,
+              isRead: m.fromMe,
+            },
+            update: {},
+          });
+          syncedMessages++;
+        } catch {}
+      }
+    } catch {}
+  }
+
+  return { syncedChats, syncedMessages };
 }
 
 /**
