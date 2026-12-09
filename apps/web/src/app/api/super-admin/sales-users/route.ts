@@ -11,9 +11,21 @@ function requireSuperAdmin() {
   return Boolean(token && verifySuperAdminToken(token));
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   if (!requireSuperAdmin()) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const lookupEmail = String(req.nextUrl.searchParams.get('lookupEmail') || '').trim().toLowerCase();
+  if (lookupEmail) {
+    const user = await prisma.user.findUnique({
+      where: { email: lookupEmail },
+      select: { id: true, name: true, email: true, role: true },
+    });
+    const profile = user
+      ? await prisma.salesProfile.findUnique({ where: { userId: user.id } })
+      : null;
+    return NextResponse.json({ success: true, user, profile });
   }
 
   const [profiles, customers, links] = await Promise.all([
@@ -68,17 +80,80 @@ export async function POST(req: NextRequest) {
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
     const commissionPct = Math.max(0, Math.min(100, Number(body.commissionPct ?? 10)));
+    const grantExisting = Boolean(body.grantExisting);
+    const keepExistingPassword = Boolean(body.keepExistingPassword);
 
-    if (!name || !email || !email.includes('@') || password.length < 6) {
+    if (!email || !email.includes('@')) {
+      return NextResponse.json({ success: false, error: 'Valid email is required.' }, { status: 400 });
+    }
+
+    const existing = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, name: true, email: true, role: true, email_verified: true, passwordHash: true },
+    });
+
+    if (existing) {
+      if (!grantExisting) {
+        return NextResponse.json(
+          {
+            success: false,
+            userExists: true,
+            existingUser: { name: existing.name, email: existing.email, role: existing.role },
+            error: 'A user with this email already exists. Use "Give Sales Access to Existing User" below.',
+          },
+          { status: 409 }
+        );
+      }
+
+      if (!keepExistingPassword && password.length < 6) {
+        return NextResponse.json(
+          { success: false, error: 'Enter a new password (min 6 chars) or check "Keep existing password".' },
+          { status: 400 }
+        );
+      }
+      if (keepExistingPassword && !existing.passwordHash) {
+        return NextResponse.json(
+          { success: false, error: 'This existing user has no password set (e.g. Google login). Please set a password (min 6 chars).' },
+          { status: 400 }
+        );
+      }
+
+      const newHash = !keepExistingPassword && password.length >= 6 ? await bcrypt.hash(password, 10) : null;
+      const finalName = name || existing.name || email.split('@')[0];
+
+      const granted = await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: existing.id },
+          data: {
+            role: 'SALES',
+            isSuspended: false,
+            email_verified: existing.email_verified || new Date(),
+            ...(name ? { name } : {}),
+            ...(newHash ? { passwordHash: newHash } : {}),
+          },
+        });
+        return tx.salesProfile.upsert({
+          where: { userId: existing.id },
+          update: { name: finalName, email, commissionPct, isActive: true },
+          create: {
+            userId: existing.id,
+            name: finalName,
+            email,
+            commissionPct,
+            isActive: true,
+            createdByAdminId: 'SUPER_ADMIN',
+          },
+        });
+      });
+
+      return NextResponse.json({ success: true, salesUser: granted, grantedExisting: true });
+    }
+
+    if (!name || password.length < 6) {
       return NextResponse.json(
         { success: false, error: 'Name, valid email, and password (min 6 chars) are required.' },
         { status: 400 }
       );
-    }
-
-    const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-    if (existing) {
-      return NextResponse.json({ success: false, error: 'A user with this email already exists.' }, { status: 409 });
     }
 
     const passwordHash = await bcrypt.hash(password, 10);

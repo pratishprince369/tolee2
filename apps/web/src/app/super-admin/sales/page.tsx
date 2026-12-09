@@ -10,6 +10,9 @@ export default function SuperAdminSalesPage() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [grantExisting, setGrantExisting] = useState(false);
+  const [keepExistingPassword, setKeepExistingPassword] = useState(true);
+  const [existingMatch, setExistingMatch] = useState<{ name?: string; email: string; role?: string } | null>(null);
   const [form, setForm] = useState({ name: '', email: '', password: '', commissionPct: 10 });
 
   const loadData = async () => {
@@ -28,21 +31,58 @@ export default function SuperAdminSalesPage() {
     loadData();
   }, []);
 
+  const lookupExistingEmail = async (rawEmail: string) => {
+    const email = rawEmail.trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      setExistingMatch(null);
+      return;
+    }
+    const res = await fetch(`/api/super-admin/sales-users?lookupEmail=${encodeURIComponent(email)}`);
+    const d = await res.json().catch(() => null);
+    if (res.ok && d?.user) {
+      setExistingMatch({ name: d.user.name, email: d.user.email, role: d.user.role });
+      setForm((prev) => ({
+        ...prev,
+        name: prev.name || d.user.name || '',
+        commissionPct: d.profile?.commissionPct ?? prev.commissionPct,
+      }));
+    } else {
+      setExistingMatch(null);
+    }
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (grantExisting) {
+      const ok = window.confirm(
+        `Grant SALES panel access to existing user ${form.email.trim().toLowerCase()}?`
+      );
+      if (!ok) return;
+    }
     setCreating(true);
     setError(null);
     try {
       const res = await fetch('/api/super-admin/sales-users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          grantExisting,
+          keepExistingPassword: grantExisting ? keepExistingPassword : false,
+        }),
       });
       const d = await res.json().catch(() => null);
       if (!res.ok || !d?.success) {
+        if (d?.userExists && d?.existingUser) {
+          setGrantExisting(true);
+          setExistingMatch(d.existingUser);
+          setForm((prev) => ({ ...prev, name: prev.name || d.existingUser.name || '' }));
+        }
         setError(d?.error || 'Failed to create salesperson.');
       } else {
         setForm({ name: '', email: '', password: '', commissionPct: 10 });
+        setGrantExisting(false);
+        setExistingMatch(null);
         loadData();
       }
     } finally {
@@ -78,34 +118,57 @@ export default function SuperAdminSalesPage() {
         )}
 
         <form onSubmit={handleCreate} className="bg-white dark:bg-zinc-900 rounded-3xl border p-6 space-y-4">
-          <h2 className="text-base font-black flex items-center gap-2">
-            <Plus className="w-4 h-4 text-teal-600" /> Create Sales Person
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-black flex items-center gap-2">
+              <Plus className="w-4 h-4 text-teal-600" />
+              {grantExisting ? 'Give Sales Access to Existing User' : 'Create Sales Person'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setGrantExisting((v) => !v);
+                setError(null);
+              }}
+              className="text-xs font-bold text-teal-600 underline underline-offset-4"
+            >
+              {grantExisting ? 'Create New User Instead' : 'Give Sales Access to Existing User'}
+            </button>
+          </div>
+
+          {existingMatch && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
+              Existing account found: <strong>{existingMatch.name || existingMatch.email}</strong> (Role: {existingMatch.role || 'USER'}).
+              {!grantExisting && ' Switch to "Give Sales Access to Existing User" to grant access without duplicating the account.'}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-            <input
-              type="text"
-              required
-              placeholder="Full Name (e.g. Salim)"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="px-3 py-2.5 rounded-xl border bg-white dark:bg-zinc-800"
-            />
             <input
               type="email"
               required
               placeholder="Email ID"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
+              onBlur={(e) => lookupExistingEmail(e.target.value)}
+              className="px-3 py-2.5 rounded-xl border bg-white dark:bg-zinc-800"
+            />
+            <input
+              type="text"
+              required={!grantExisting}
+              placeholder="Full Name (e.g. Salim)"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
               className="px-3 py-2.5 rounded-xl border bg-white dark:bg-zinc-800"
             />
             <input
               type="password"
-              required
+              required={!grantExisting || !keepExistingPassword}
+              disabled={grantExisting && keepExistingPassword}
               minLength={6}
-              placeholder="Password (min 6)"
+              placeholder={grantExisting && keepExistingPassword ? 'Keeping existing password' : 'Password (min 6)'}
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
-              className="px-3 py-2.5 rounded-xl border bg-white dark:bg-zinc-800"
+              className="px-3 py-2.5 rounded-xl border bg-white dark:bg-zinc-800 disabled:opacity-50"
             />
             <input
               type="number"
@@ -117,8 +180,25 @@ export default function SuperAdminSalesPage() {
               className="px-3 py-2.5 rounded-xl border bg-white dark:bg-zinc-800"
             />
           </div>
+
+          {grantExisting && (
+            <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={keepExistingPassword}
+                onChange={(e) => setKeepExistingPassword(e.target.checked)}
+                className="w-4 h-4 accent-teal-600"
+              />
+              <span>Keep existing user password (uncheck to set/reset a new password)</span>
+            </label>
+          )}
+
           <Button type="submit" disabled={creating} className="bg-teal-600 text-white rounded-xl text-xs font-black">
-            {creating ? 'Creating...' : 'Create Sales User'}
+            {creating
+              ? 'Saving...'
+              : grantExisting
+                ? 'Grant Sales Access to Existing User'
+                : 'Create Sales User'}
           </Button>
         </form>
 
