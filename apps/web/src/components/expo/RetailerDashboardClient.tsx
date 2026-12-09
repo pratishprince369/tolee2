@@ -88,6 +88,22 @@ export function RetailerDashboardClient() {
   const [switchingPkg, setSwitchingPkg] = useState(false);
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [retailAiOpen, setRetailAiOpen] = useState(false);
+  const [hideMainMenu, setHideMainMenu] = useState(false);
+
+  useEffect(() => {
+    try {
+      setHideMainMenu(window.localStorage.getItem(RETAIL_HIDE_SIDEBAR_KEY) === '1');
+    } catch {}
+  }, []);
+
+  const toggleMainMenu = () => {
+    const next = !hideMainMenu;
+    setHideMainMenu(next);
+    try {
+      window.localStorage.setItem(RETAIL_HIDE_SIDEBAR_KEY, next ? '1' : '0');
+      window.dispatchEvent(new Event(RETAIL_SIDEBAR_EVENT));
+    } catch {}
+  };
   const [leadSaving, setLeadSaving] = useState(false);
   const [leadSuccess, setLeadSuccess] = useState<string | null>(null);
   const [leadForm, setLeadForm] = useState({
@@ -246,22 +262,6 @@ export function RetailerDashboardClient() {
   };
 
   const tourHighlightSection = tourOpen ? EXPO_GUIDED_TOUR_STEPS[tourStep]?.section : null;
-  const [hideMainMenu, setHideMainMenu] = useState(false);
-
-  useEffect(() => {
-    try {
-      setHideMainMenu(window.localStorage.getItem(RETAIL_HIDE_SIDEBAR_KEY) === '1');
-    } catch {}
-  }, []);
-
-  const toggleMainMenu = () => {
-    const next = !hideMainMenu;
-    setHideMainMenu(next);
-    try {
-      window.localStorage.setItem(RETAIL_HIDE_SIDEBAR_KEY, next ? '1' : '0');
-      window.dispatchEvent(new Event(RETAIL_SIDEBAR_EVENT));
-    } catch {}
-  };
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-black text-slate-800 dark:text-zinc-100 py-5 px-4 sm:px-6 pb-24">
