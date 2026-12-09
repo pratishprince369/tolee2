@@ -55,6 +55,7 @@ export async function getOrCreateWhatsAppSession(userId: string): Promise<UserSe
     fs.mkdirSync(sessionPath, { recursive: true });
   }
 
+  // eslint-disable-next-line react-hooks/rules-of-hooks
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
 
   const userSession: UserSessionState = {

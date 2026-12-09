@@ -44,16 +44,9 @@ interface CarouselVideoProps {
 }
 
 function CarouselVideo({ src, isActive, shouldLoad, postId }: CarouselVideoProps) {
-  // Bulletproof Catch: If src is a YouTube URL or embed URL, render YouTubeAutoplayVideo directly
-  if (src && (src.includes('youtube.com') || src.includes('youtu.be') || src.includes('ytimg.com') || src.includes('embed'))) {
-    let ytId = src;
-    if (ytId.includes('embed/')) ytId = ytId.split('embed/')[1]?.split('?')[0]?.split(',')[0] || ytId;
-    else if (ytId.includes('v=')) ytId = ytId.split('v=')[1]?.split('&')[0] || ytId;
-    else if (ytId.includes('youtu.be/')) ytId = ytId.split('youtu.be/')[1]?.split('?')[0] || ytId;
-    else if (ytId.includes('/vi/')) ytId = ytId.split('/vi/')[1]?.split('/')[0] || ytId;
-
-    return <YouTubeAutoplayVideo videoId={ytId} title="Tolee Video" />;
-  }
+  const isYouTube = Boolean(
+    src && (src.includes('youtube.com') || src.includes('youtu.be') || src.includes('ytimg.com') || src.includes('embed'))
+  );
 
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -66,12 +59,14 @@ function CarouselVideo({ src, isActive, shouldLoad, postId }: CarouselVideoProps
   const [isBuffering, setIsBuffering] = useState(false);
 
   useEffect(() => {
+    if (isYouTube) return;
     setIsReady(false);
     setIsError(false);
-  }, [src]);
+  }, [src, isYouTube]);
 
   // Viewport detection: Visible >= 65% -> Auto Play, Hidden < 40% -> Auto Pause
   useEffect(() => {
+    if (isYouTube) return;
     const container = containerRef.current;
     if (!container) return;
 
@@ -171,6 +166,15 @@ function CarouselVideo({ src, isActive, shouldLoad, postId }: CarouselVideoProps
       }
     };
   }, []);
+
+  if (isYouTube && src) {
+    let ytId = src;
+    if (ytId.includes('embed/')) ytId = ytId.split('embed/')[1]?.split('?')[0]?.split(',')[0] || ytId;
+    else if (ytId.includes('v=')) ytId = ytId.split('v=')[1]?.split('&')[0] || ytId;
+    else if (ytId.includes('youtu.be/')) ytId = ytId.split('youtu.be/')[1]?.split('?')[0] || ytId;
+    else if (ytId.includes('/vi/')) ytId = ytId.split('/vi/')[1]?.split('/')[0] || ytId;
+    return <YouTubeAutoplayVideo videoId={ytId} title="Tolee Video" />;
+  }
 
   const handleVideoClick = (e: React.MouseEvent) => {
     e.stopPropagation();

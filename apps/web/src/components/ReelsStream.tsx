@@ -1792,6 +1792,26 @@ const ReelSlide = memo(function ReelSlide({
     }
   }, [clearReadinessTimer, index, reel.id, reel.video, onPlaybackFailed, isActive]);
 
+  useEffect(() => {
+    if (reel.isUnavailable) return;
+    if (isActive) {
+      setIsError(false);
+      setRetryKey(0);
+
+      // Controlled playback-readiness timeout (Phase 2B & 3)
+      clearReadinessTimer();
+      readinessTimerRef.current = setTimeout(() => {
+        if (!isReady) {
+          console.warn(`[ReelsStream] Playback readiness timeout at index ${index} (${reel.id})`);
+          handleVideoError(new Error('Playback readiness timeout'));
+        }
+      }, 7500);
+    } else {
+      clearReadinessTimer();
+    }
+    return () => clearReadinessTimer();
+  }, [isActive, clearReadinessTimer, handleVideoError, index, isReady, reel.id, reel.isUnavailable]);
+
   if (reel.isUnavailable) {
     return (
       <div
@@ -1809,25 +1829,6 @@ const ReelSlide = memo(function ReelSlide({
       </div>
     );
   }
-
-  useEffect(() => {
-    if (isActive) {
-      setIsError(false);
-      setRetryKey(0);
-
-      // Controlled playback-readiness timeout (Phase 2B & 3)
-      clearReadinessTimer();
-      readinessTimerRef.current = setTimeout(() => {
-        if (!isReady) {
-          console.warn(`[ReelsStream] Playback readiness timeout at index ${index} (${reel.id})`);
-          handleVideoError(new Error('Playback readiness timeout'));
-        }
-      }, 7500);
-    } else {
-      clearReadinessTimer();
-    }
-    return () => clearReadinessTimer();
-  }, [isActive, clearReadinessTimer, handleVideoError, index, isReady, reel.id]);
 
   const isOwner = session?.user && (
     (session.user as any).id === reel.authorId || 

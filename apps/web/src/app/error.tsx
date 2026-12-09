@@ -11,7 +11,11 @@ export default function GlobalRootError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error('[GlobalRootError] Unhandled client exception caught:', error);
+    console.error('[GlobalRootError] Unhandled client exception caught:', {
+      message: error?.message,
+      digest: error?.digest,
+      stack: error?.stack,
+    });
   }, [error]);
 
   return (
@@ -25,6 +29,12 @@ export default function GlobalRootError({
           <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
             A temporary display sync occurred during navigation. Tap below to continue smoothly.
           </p>
+          {(error?.message || error?.digest) && (
+            <p className="text-[10px] font-mono text-gray-400 dark:text-zinc-500 break-all">
+              {error?.message || 'Unexpected error'}
+              {error?.digest ? ` (ref: ${error.digest})` : ''}
+            </p>
+          )}
         </div>
         <div className="pt-2 flex gap-3">
           <button

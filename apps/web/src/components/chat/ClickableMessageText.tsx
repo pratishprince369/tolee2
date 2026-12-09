@@ -110,9 +110,9 @@ function parseMessageUrls(rawText: string): TextSegment[] {
 
 export const ClickableMessageText: React.FC<ClickableMessageTextProps> = React.memo(
   ({ text, isMe, className = '' }) => {
-    if (!text) return null;
+    const segments = useMemo(() => (text ? parseMessageUrls(text) : []), [text]);
 
-    const segments = useMemo(() => parseMessageUrls(text), [text]);
+    if (!text) return null;
 
     // Fast-path: if no links detected, return raw text directly
     if (segments.length === 1 && segments[0].type === 'text') {
