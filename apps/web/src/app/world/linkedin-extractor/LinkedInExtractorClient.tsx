@@ -55,17 +55,6 @@ export default function LinkedInExtractorClient() {
     }
   }, [status, router]);
 
-  if (status === 'loading' || status === 'unauthenticated') {
-    return (
-      <div className="min-h-screen bg-[#070b13] text-gray-200 p-6 flex flex-col justify-center items-center">
-        <div className="w-12 h-12 border-4 border-t-cyan-500 border-r-transparent border-b-transparent border-l-transparent rounded-full animate-spin"></div>
-        <p className="mt-4 text-gray-400 text-sm font-medium animate-pulse">
-          {status === 'unauthenticated' ? 'Authentication required. Redirecting to login...' : 'Loading LinkedIn Lead Extractor...'}
-        </p>
-      </div>
-    );
-  }
-
   const showToast = (msg: string) => {
     setNotification(msg);
     setTimeout(() => setNotification(null), 3500);
@@ -261,6 +250,17 @@ export default function LinkedInExtractorClient() {
     const set = new Set(leads.map(l => l.company).filter(Boolean));
     return set.size;
   }, [leads]);
+
+  if (status === 'loading' || status === 'unauthenticated') {
+    return (
+      <div className="min-h-screen bg-[#070b13] text-gray-200 p-6 flex flex-col justify-center items-center">
+        <div className="w-12 h-12 border-4 border-t-cyan-500 border-r-transparent border-b-transparent border-l-transparent rounded-full animate-spin"></div>
+        <p className="mt-4 text-gray-400 text-sm font-medium animate-pulse">
+          {status === 'unauthenticated' ? 'Authentication required. Redirecting to login...' : 'Loading LinkedIn Lead Extractor...'}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#070b13] text-[#e2e8f0] font-sans pb-28 pt-20 px-3 sm:px-6 lg:px-10 selection:bg-cyan-500/30 selection:text-cyan-200">

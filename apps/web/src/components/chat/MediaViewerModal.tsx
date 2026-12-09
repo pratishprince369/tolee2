@@ -40,6 +40,7 @@ export function MediaViewerModal({ media, onClose }: MediaViewerModalProps) {
   const [isSeeking, setIsSeeking] = useState(false);
   const [centerIconState, setCenterIconState] = useState<'play' | 'pause' | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
   const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const rawUrl = media?.url || '';
@@ -165,8 +166,6 @@ export function MediaViewerModal({ media, onClose }: MediaViewerModalProps) {
     }
     resetControlsTimeout();
   };
-
-  const [isDownloading, setIsDownloading] = useState(false);
 
   const handleDownload = async (e: React.MouseEvent) => {
     e.stopPropagation();

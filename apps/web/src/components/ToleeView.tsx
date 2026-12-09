@@ -1082,10 +1082,6 @@ export function ToleeView({ toleeData, currentUserId }: { toleeData: any, curren
     };
   }, [currentUserId]);
 
-  if (!tolee) {
-    return <div className="min-h-screen flex items-center justify-center text-white">Tolee not found</div>;
-  }
-
   const [localPosts, setLocalPosts] = React.useState<any[]>(posts || []);
   React.useEffect(() => {
     setLocalPosts(posts || []);
@@ -1145,6 +1141,10 @@ export function ToleeView({ toleeData, currentUserId }: { toleeData: any, curren
   const [selectedPostIdForReshare, setSelectedPostIdForReshare] = useState<string | null>(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [selectedPostForShare, setSelectedPostForShare] = useState<any | null>(null);
+
+  if (!tolee) {
+    return <div className="min-h-screen flex items-center justify-center text-white">Tolee not found</div>;
+  }
 
   const handleReshareSuccess = (id: string) => {
     setLocalPosts((currentPosts: any[]) => 

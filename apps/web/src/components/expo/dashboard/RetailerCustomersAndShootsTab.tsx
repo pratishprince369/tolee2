@@ -130,6 +130,44 @@ export function RetailerCustomersAndShootsTab({
     if (section === 'whatsapp-shoot') loadWhatsapp();
   }, [section, listing?.id, sourceFilter]);
 
+  useEffect(() => {
+    if (section !== 'whatsapp-shoot' || (!evoQr && !qrPolling) || waConfig?.connectionStatus === 'CONNECTED') return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch('/api/expo/retailer/whatsapp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'CHECK_QR_STATUS', listingId: listing.id }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!data?.success) {
+          if (data?.error) {
+            setWaError(data.error);
+            setQrPolling(false);
+          }
+          return;
+        }
+        if (data.status === 'CONNECTED') {
+          setEvoQr(null);
+          setQrPolling(false);
+          const who = [data.profileName, data.phoneNumber].filter(Boolean).join(' • ');
+          setStatusMsg(
+            `Your WhatsApp is Connected! You can now send shoots from ${data.phoneNumber || who || 'your linked number'}.`
+          );
+          loadWhatsapp();
+        } else if (data.status === 'EXPIRED') {
+          setEvoQr(null);
+          setQrPolling(false);
+          setWaError('QR code expired. Click Generate WhatsApp QR Code for a fresh QR.');
+        } else if (data.qrBase64) {
+          setEvoQr(data.qrBase64);
+          setStatusMsg('QR Code ready — scan with WhatsApp → Linked Devices → Link a Device.');
+        }
+      } catch {}
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [section, evoQr, qrPolling, waConfig?.connectionStatus]);
+
   const isDemo = Boolean(listing?.isDemo);
   const isLocked = (feature: string) =>
     entitlementState?.hasAssignment && !entitlementState?.entitlements?.[feature];
@@ -491,44 +529,6 @@ export function RetailerCustomersAndShootsTab({
       setRefreshingWa(false);
     }
   };
-
-  useEffect(() => {
-    if (section !== 'whatsapp-shoot' || (!evoQr && !qrPolling) || waConfig?.connectionStatus === 'CONNECTED') return;
-    const timer = setInterval(async () => {
-      try {
-        const res = await fetch('/api/expo/retailer/whatsapp', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'CHECK_QR_STATUS', listingId: listing.id }),
-        });
-        const data = await res.json().catch(() => null);
-        if (!data?.success) {
-          if (data?.error) {
-            setWaError(data.error);
-            setQrPolling(false);
-          }
-          return;
-        }
-        if (data.status === 'CONNECTED') {
-          setEvoQr(null);
-          setQrPolling(false);
-          const who = [data.profileName, data.phoneNumber].filter(Boolean).join(' • ');
-          setStatusMsg(
-            `Your WhatsApp is Connected! You can now send shoots from ${data.phoneNumber || who || 'your linked number'}.`
-          );
-          loadWhatsapp();
-        } else if (data.status === 'EXPIRED') {
-          setEvoQr(null);
-          setQrPolling(false);
-          setWaError('QR code expired. Click Generate WhatsApp QR Code for a fresh QR.');
-        } else if (data.qrBase64) {
-          setEvoQr(data.qrBase64);
-          setStatusMsg('QR Code ready — scan with WhatsApp → Linked Devices → Link a Device.');
-        }
-      } catch {}
-    }, 2500);
-    return () => clearInterval(timer);
-  }, [section, evoQr, qrPolling, waConfig?.connectionStatus]);
 
   const fetchAiSamples = async () => {
     if (!waCampaignForm.message.trim()) return;

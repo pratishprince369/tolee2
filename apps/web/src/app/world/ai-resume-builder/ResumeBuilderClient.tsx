@@ -87,17 +87,6 @@ export default function ResumeBuilderClient() {
     }
   }, [status, router]);
 
-  if (status === 'loading' || status === 'unauthenticated') {
-    return (
-      <div className="min-h-screen bg-[#070b13] text-gray-200 p-6 flex flex-col justify-center items-center">
-        <div className="w-12 h-12 border-4 border-t-cyan-500 border-r-transparent border-b-transparent border-l-transparent rounded-full animate-spin"></div>
-        <p className="mt-4 text-gray-400 text-sm font-medium animate-pulse">
-          {status === 'unauthenticated' ? 'Authentication required. Redirecting to login...' : 'Loading AI Resume Studio...'}
-        </p>
-      </div>
-    );
-  }
-
   // Resume Data State
   const [resume, setResume] = useState<ResumeData>(DEFAULT_BLANK_RESUME);
   const [originalRawText, setOriginalRawText] = useState<string>('');
@@ -135,6 +124,17 @@ export default function ResumeBuilderClient() {
   ]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  if (status === 'loading' || status === 'unauthenticated') {
+    return (
+      <div className="min-h-screen bg-[#070b13] text-gray-200 p-6 flex flex-col justify-center items-center">
+        <div className="w-12 h-12 border-4 border-t-cyan-500 border-r-transparent border-b-transparent border-l-transparent rounded-full animate-spin"></div>
+        <p className="mt-4 text-gray-400 text-sm font-medium animate-pulse">
+          {status === 'unauthenticated' ? 'Authentication required. Redirecting to login...' : 'Loading AI Resume Studio...'}
+        </p>
+      </div>
+    );
+  }
 
   const showToast = (msg: string) => {
     setNotification(msg);

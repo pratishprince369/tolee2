@@ -4,9 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && next build",
+    "build": "npm run lint:hooks && prisma generate && next build",
     "start": "next start",
     "lint": "next lint",
+    "lint:hooks": "eslint src --ext .ts,.tsx --no-eslintrc -c .eslintrc.hooks.json",
     "postinstall": "node -e \"try { const fs=require('fs'),path=require('path'); const r=path.resolve('../..'); const rm=path.join(r,'node_modules'); const wm=path.resolve('node_modules'); if(!fs.existsSync(rm)&&fs.existsSync(wm)){fs.symlinkSync(wm,rm,'junction');} } catch(e){}\" && prisma generate || true",
     "cap:sync": "npx cap sync",
     "cap:open": "npx cap open android",
