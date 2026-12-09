@@ -924,6 +924,7 @@ function extractEvolutionMessageId(resData: any): string | null {
       ? rawMedia
       : rawMedia.replace(/^data:[^;]+;base64,/i, '');
 
+    const typingDelayMs = 2000 + Math.floor(Math.random() * 2500);
     const res = await evolutionFetch('sendMedia POST /send/media', '/send/media', {
       method: 'POST',
       token: live.instanceToken,
@@ -934,6 +935,10 @@ function extractEvolutionMessageId(resData: any): string | null {
         url: goMediaUrl,
         filename: fileName,
         caption: params.media.caption || '',
+        options: {
+          delay: typingDelayMs,
+          presence: 'composing',
+        },
       },
     });
 
@@ -947,6 +952,7 @@ function extractEvolutionMessageId(resData: any): string | null {
     };
   }
 
+  const typingDelayMs = 2000 + Math.floor(Math.random() * 2500);
   const res = await evolutionFetch('sendText POST /send/text', '/send/text', {
     method: 'POST',
     token: live.instanceToken,
@@ -955,7 +961,7 @@ function extractEvolutionMessageId(resData: any): string | null {
       number: cleanNumber,
       text: params.text || '',
       options: {
-        delay: 1200,
+        delay: typingDelayMs,
         presence: 'composing',
         linkPreview: true,
       },

@@ -1,6 +1,12 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import {
+  AntiBlockStats,
+  SHOOT_SPEED_PRESETS,
+  ShootSpeedPresetId,
+  estimateShootMinutes,
+} from '@/lib/whatsappAntiBlock';
 import Link from 'next/link';
 import {
   Send,
@@ -73,6 +79,11 @@ export const WhatomateStudio: React.FC<WhatomateStudioProps> = ({ initialTemplat
 
   // AI & SpinTax
   const [enableAIRewrite, setEnableAIRewrite] = useState(true);
+  const [speedPreset, setSpeedPreset] = useState<ShootSpeedPresetId>('safe');
+  const [warmUpGreeting, setWarmUpGreeting] = useState(true);
+  const [antiBlockStats, setAntiBlockStats] = useState<AntiBlockStats | null>(null);
+  const [capPopupOpen, setCapPopupOpen] = useState(false);
+  const [capTrimPending, setCapTrimPending] = useState(false);
 
   // Live progress
   const [activeShootId, setActiveShootId] = useState<string | null>(null);
@@ -119,7 +130,23 @@ export const WhatomateStudio: React.FC<WhatomateStudioProps> = ({ initialTemplat
 
   const fetchSessionStatus = async () => {
     try {
-      const res = await fetch('/api/whatsapp-shoot');
+      const [res, dashRes] = await Promise.all([
+        fetch('/api/whatsapp-shoot'),
+        fetch('/api/whatsapp/dashboard').catch(() => null),
+      ]);
+      if (dashRes?.ok) {
+        const dashData = await dashRes.json().catch(() => null);
+        if (dashData?.antiBlockStats) {
+          setAntiBlockStats(dashData.antiBlockStats);
+          if (typeof window !== 'undefined') {
+            const k = `wa_studio_cap_dismissed_${new Date().toISOString().slice(0, 10)}`;
+            if (!window.localStorage.getItem(k)) {
+              setCapTrimPending(false);
+              setCapPopupOpen(true);
+            }
+          }
+        }
+      }
       if (res.ok) {
         const data = await res.json();
         if (data.success) {
@@ -330,11 +357,7 @@ export const WhatomateStudio: React.FC<WhatomateStudioProps> = ({ initialTemplat
     setParsedContacts(parsed);
   };
 
-  const handleStartShoot = async () => {
-    if (parsedContacts.length === 0) {
-      showToast('⚠️ Please add at least one recipient contact.');
-      return;
-    }
+  const executeShoot = async (contactsToSend: typeof parsedContacts) => {
     setIsStartingShoot(true);
     showToast('🚀 Launching Whatomate background campaign...');
 
@@ -348,7 +371,9 @@ export const WhatomateStudio: React.FC<WhatomateStudioProps> = ({ initialTemplat
           templateMessage: messageTemplate,
           mediaUrl: mediaFile?.url || null,
           mediaType: mediaFile?.type || null,
-          contacts: parsedContacts.map((c) => ({
+          speedPreset,
+          warmUpGreeting,
+          contacts: contactsToSend.map((c) => ({
             phone: c.phone,
             name: c.name,
             note: c.customVar,
@@ -369,6 +394,19 @@ export const WhatomateStudio: React.FC<WhatomateStudioProps> = ({ initialTemplat
     } finally {
       setIsStartingShoot(false);
     }
+  };
+
+  const handleStartShoot = async () => {
+    if (parsedContacts.length === 0) {
+      showToast('⚠️ Please add at least one recipient contact.');
+      return;
+    }
+    if (antiBlockStats && parsedContacts.length > antiBlockStats.remainingToday) {
+      setCapTrimPending(true);
+      setCapPopupOpen(true);
+      return;
+    }
+    await executeShoot(parsedContacts);
   };
 
   const checkForActiveShoot = async () => {
@@ -845,21 +883,117 @@ export const WhatomateStudio: React.FC<WhatomateStudioProps> = ({ initialTemplat
                       className="w-full bg-[#070b13] border border-[#1a2e4a] focus:border-emerald-500 rounded-xl p-3.5 text-xs text-gray-200 leading-relaxed focus:outline-none font-sans"
                     />
 
-                    {/* AI SpinTax Assistant */}
-                    <div className="p-3.5 rounded-xl bg-[#070b13] border border-emerald-950 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 text-amber-400" />
-                        <span className="text-xs font-semibold text-gray-300">
-                          AI Unique SpinTax per Contact (Ban-Protection)
-                        </span>
+                    {/* AI SpinTax Assistant & Anti-Block */}
+                    <div className="p-3.5 rounded-xl bg-[#070b13] border border-emerald-950 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-amber-400" />
+                          <span className="text-xs font-semibold text-gray-300">
+                            AI Unique SpinTax per Contact (Ban-Protection)
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={enableAIRewrite}
+                          onChange={(e) => setEnableAIRewrite(e.target.checked)}
+                          className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                        />
                       </div>
-                      <input
-                        type="checkbox"
-                        checked={enableAIRewrite}
-                        onChange={(e) => setEnableAIRewrite(e.target.checked)}
-                        className="w-4 h-4 accent-emerald-500 cursor-pointer"
-                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-400">
+                        <div className="flex items-center gap-1.5">
+                          {(['safe', 'normal'] as ShootSpeedPresetId[]).map((pid) => (
+                            <button
+                              key={pid}
+                              type="button"
+                              onClick={() => setSpeedPreset(pid)}
+                              className={`px-2.5 py-1 rounded-lg border font-bold ${
+                                speedPreset === pid
+                                  ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                                  : 'border-[#1a2e4a] text-gray-400'
+                              }`}
+                            >
+                              {SHOOT_SPEED_PRESETS[pid].label}
+                            </button>
+                          ))}
+                        </div>
+                        {antiBlockStats && (
+                          <span className="font-bold text-emerald-300">
+                            Today: {antiBlockStats.sentToday}/{antiBlockStats.dailyCap} (Left: {antiBlockStats.remainingToday})
+                          </span>
+                        )}
+                      </div>
+                      <label className="flex items-center gap-2 text-[11px] text-gray-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={warmUpGreeting}
+                          onChange={(e) => setWarmUpGreeting(e.target.checked)}
+                          className="w-3.5 h-3.5 accent-emerald-500"
+                        />
+                        <span>Warm-Up Greeting First (Default ON)</span>
+                        <span className="ml-auto text-gray-500">
+                          Est. ~{estimateShootMinutes({ count: parsedContacts.length, presetId: speedPreset, warmUpGreeting }).minMinutes}–
+                          {estimateShootMinutes({ count: parsedContacts.length, presetId: speedPreset, warmUpGreeting }).maxMinutes}m
+                        </span>
+                      </label>
                     </div>
+
+                    {capPopupOpen && antiBlockStats && (
+                      <div className="p-4 rounded-2xl bg-[#0b1220] border border-emerald-500/50 space-y-2.5 text-xs text-gray-200">
+                        <div className="font-black text-emerald-400">
+                          WhatsApp Daily Safety Limit (Day {antiBlockStats.pairedDays})
+                        </div>
+                        <p className="text-[11px] text-gray-300 leading-relaxed">
+                          Aaj aap <strong>{antiBlockStats.dailyCap}</strong> numbers par bhej sakte ho. Kal se har din 30 numbers badh jayenge (kal {antiBlockStats.tomorrowCap}, parso {antiBlockStats.dayAfterCap}...). Ye limit aapke WhatsApp number ko block hone se bachane ke liye hai — message dheere-dheere, insaan ki tarah bheje jate hain.
+                        </p>
+                        <div className="flex flex-wrap gap-3 text-[11px]">
+                          <span>Limit: <strong>{antiBlockStats.dailyCap}</strong></span>
+                          <span>Sent: <strong>{antiBlockStats.sentToday}</strong></span>
+                          <span>Remaining: <strong className="text-emerald-400">{antiBlockStats.remainingToday}</strong></span>
+                          <span>Kal: <strong>{antiBlockStats.tomorrowCap}</strong></span>
+                        </div>
+                        {capTrimPending ? (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCapTrimPending(false);
+                                setCapPopupOpen(false);
+                              }}
+                              className="px-3 py-1.5 rounded-lg border border-[#1a2e4a] text-gray-300 font-bold"
+                            >
+                              Cancel
+                            </button>
+                            {antiBlockStats.remainingToday > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const trimmed = parsedContacts.slice(0, antiBlockStats.remainingToday);
+                                  setCapTrimPending(false);
+                                  setCapPopupOpen(false);
+                                  executeShoot(trimmed);
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-500 text-black font-black"
+                              >
+                                Send only {antiBlockStats.remainingToday} now
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (typeof window !== 'undefined') {
+                                window.localStorage.setItem(`wa_studio_cap_dismissed_${new Date().toISOString().slice(0, 10)}`, '1');
+                              }
+                              setCapPopupOpen(false);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 text-black font-black"
+                          >
+                            Samajh gaya (Dismiss for today)
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     <button
                       type="button"

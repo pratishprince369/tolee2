@@ -13,6 +13,12 @@ import {
 import { generateRewriteSamples, rewriteWhatsAppTemplate } from '@/lib/whatsappAiRewrite';
 import { translate } from '@/lib/i18n';
 import { getUserPreferredLanguage } from '@/lib/i18n/server';
+import {
+  GREETING_GAP_MAX_SEC,
+  GREETING_GAP_MIN_SEC,
+  buildAntiBlockStats,
+  pickWarmupGreeting,
+} from '@/lib/whatsappAntiBlock';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -222,9 +228,27 @@ export async function GET() {
         phone: m.recipient,
       })) || [];
 
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const oneHourAgo = new Date(Date.now() - 3600 * 1000);
+    const [sentToday, sentLastHour] = await Promise.all([
+      prisma.whatsAppShootMessage.count({
+        where: { shoot: { userId }, status: 'SENT', sentAt: { gte: startOfToday } },
+      }),
+      prisma.whatsAppShootMessage.count({
+        where: { shoot: { userId }, status: 'SENT', sentAt: { gte: oneHourAgo } },
+      }),
+    ]);
+    const antiBlockStats = buildAntiBlockStats({
+      pairedAt: dbSession?.createdAt,
+      sentToday,
+      sentLastHour,
+    });
+
     return NextResponse.json(
       {
         success: true,
+        antiBlockStats,
         connection: {
           connected: status === 'CONNECTED',
           status,
@@ -521,6 +545,10 @@ export async function POST(req: Request) {
       const delaySec = Number(body.delaySec || 0);
       const variationSeed = Number(body.variationSeed || 0);
 
+      const warmUpGreeting = body.warmUpGreeting !== false;
+      const greetingTemplates = Array.isArray(body.greetingTemplates) ? body.greetingTemplates.map(String) : [];
+      const usedGreetings = Array.isArray(body.usedGreetings) ? body.usedGreetings.map(String) : [];
+
       const [shoot, msg] = await Promise.all([
         prisma.whatsAppShoot.findFirst({ where: { id: shootId, userId } }),
         prisma.whatsAppShootMessage.findFirst({ where: { id: messageId, shootId } }),
@@ -530,6 +558,45 @@ export async function POST(req: Request) {
       }
       if (shoot.status === 'CANCELLED') {
         return NextResponse.json({ success: true, cancelled: true, delivered: false });
+      }
+
+      let greetingStatus: 'yes' | 'no' | 'skipped' = 'skipped';
+      let greetingVariant: string | null = null;
+      if (warmUpGreeting) {
+        const baseGreeting = pickWarmupGreeting({
+          templates: greetingTemplates,
+          recipientName: msg.recipientName,
+          seed: variationSeed,
+        });
+        const rewrittenGreeting = await rewriteWhatsAppTemplate({
+          template: baseGreeting,
+          shopName: (session?.user as any)?.name || 'Tolee',
+          avoidVariants: usedGreetings,
+          variationSeed,
+        }).catch(() => ({ text: baseGreeting }));
+        greetingVariant = rewrittenGreeting.text;
+        const greetRes = await sendWhatsAppMessage({
+          owner: { kind: 'user', userId },
+          toPhone: msg.recipient,
+          text: rewrittenGreeting.text,
+        });
+        greetingStatus = greetRes.success && greetRes.messageId ? 'yes' : 'no';
+        if (!greetRes.success && isBlockOrAuthError(greetRes.error)) {
+          return NextResponse.json({
+            success: true,
+            delivered: false,
+            greetingSent: false,
+            greetingVariant,
+            messageId: msg.id,
+            recipient: msg.recipient,
+            recipientName: msg.recipientName,
+            error: greetRes.error,
+            fatalStop: true,
+          });
+        }
+        const greetWaitMs =
+          (GREETING_GAP_MIN_SEC + Math.floor(Math.random() * (GREETING_GAP_MAX_SEC - GREETING_GAP_MIN_SEC + 1))) * 1000;
+        await new Promise((r) => setTimeout(r, greetWaitMs));
       }
 
       let variantText = shoot.templateMessage;
@@ -567,7 +634,7 @@ export async function POST(req: Request) {
           data: {
             message: personalized,
             status: isDelivered ? 'SENT' : 'FAILED',
-            customVar: `${rewriteMode}|delay=${delaySec}s`,
+            customVar: `greeting=${greetingStatus}|main=${isDelivered ? 'yes' : 'no'}|gap=${delaySec}s|${rewriteMode}`,
             openwaMessageId: sendRes.messageId || null,
             errorMessage: failureReason,
             sentAt: isDelivered ? new Date() : null,

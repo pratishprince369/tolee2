@@ -15,6 +15,12 @@ import { getExpoRetailerActor } from '@/lib/expoListingAuth';
 import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
 import { generateRewriteSamples, rewriteWhatsAppTemplate } from '@/lib/whatsappAiRewrite';
 import { cleanupShootAttachment } from '@/lib/shootMediaCleanup';
+import {
+  GREETING_GAP_MAX_SEC,
+  GREETING_GAP_MIN_SEC,
+  buildAntiBlockStats,
+  pickWarmupGreeting,
+} from '@/lib/whatsappAntiBlock';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -169,6 +175,7 @@ export async function GET(req: Request) {
           connectionStatus: true,
           lastVerifiedAt: true,
           accessTokenEncrypted: true,
+          createdAt: true,
         },
       }),
       prisma.whatsAppShoot.findMany({
@@ -265,9 +272,27 @@ export async function GET(req: Request) {
       }
     }
 
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const oneHourAgo = new Date(Date.now() - 3600 * 1000);
+    const [sentToday, sentLastHour] = await Promise.all([
+      prisma.whatsAppShootMessage.count({
+        where: { shoot: { userId }, status: 'SENT', sentAt: { gte: startOfToday } },
+      }),
+      prisma.whatsAppShootMessage.count({
+        where: { shoot: { userId }, status: 'SENT', sentAt: { gte: oneHourAgo } },
+      }),
+    ]);
+    const antiBlockStats = buildAntiBlockStats({
+      pairedAt: config?.createdAt,
+      sentToday,
+      sentLastHour,
+    });
+
     return NextResponse.json({
       success: true,
       isDemoMode: isDemo,
+      antiBlockStats,
       config: effectiveConfig
         ? {
             id: effectiveConfig.id,
@@ -561,6 +586,10 @@ export async function POST(req: Request) {
       const delaySec = Number(body.delaySec || 0);
       const variationSeed = Number(body.variationSeed || 0);
 
+      const warmUpGreeting = body.warmUpGreeting !== false;
+      const greetingTemplates = Array.isArray(body.greetingTemplates) ? body.greetingTemplates.map(String) : [];
+      const usedGreetings = Array.isArray(body.usedGreetings) ? body.usedGreetings.map(String) : [];
+
       const [shoot, msg, config] = await Promise.all([
         prisma.whatsAppShoot.findFirst({ where: { id: shootId, userId } }),
         prisma.whatsAppShootMessage.findFirst({ where: { id: messageId, shootId } }),
@@ -571,6 +600,63 @@ export async function POST(req: Request) {
       }
       if (!config || config.connectionStatus !== 'CONNECTED') {
         return NextResponse.json({ success: false, error: 'WhatsApp is not connected.' }, { status: 400 });
+      }
+
+      const { instanceName } = await resolveRetailerInstance(resolved.listing.id);
+      let greetingStatus: 'yes' | 'no' | 'skipped' = 'skipped';
+      let greetingVariant: string | null = null;
+      if (warmUpGreeting && config.mode !== 'CLOUD_API') {
+        const baseGreeting = pickWarmupGreeting({
+          templates: greetingTemplates,
+          recipientName: msg.recipientName,
+          seed: variationSeed,
+        });
+        const rewrittenGreeting = await rewriteWhatsAppTemplate({
+          template: baseGreeting,
+          shopName: resolved.listing.brandName,
+          avoidVariants: usedGreetings,
+          variationSeed,
+        }).catch(() => ({ text: baseGreeting }));
+        greetingVariant = rewrittenGreeting.text;
+        const greetRes = await dispatchSingleWhatsappMessage({
+          listingId: resolved.listing.id,
+          config,
+          instanceName,
+          cleanPhone: msg.recipient,
+          recipientName: msg.recipientName,
+          personalized: rewrittenGreeting.text,
+        });
+        greetingStatus = greetRes.delivered ? 'yes' : 'no';
+        if (!greetRes.delivered && isBlockOrAuthError(greetRes.errText)) {
+          await prisma.$transaction([
+            prisma.whatsAppShootMessage.update({
+              where: { id: msg.id },
+              data: {
+                status: 'FAILED',
+                customVar: `greeting=no|main=no|gap=${delaySec}s|${rewriteMode}`,
+                errorMessage: greetRes.errText,
+              },
+            }),
+            prisma.whatsAppShoot.update({
+              where: { id: shoot.id },
+              data: { failedCount: { increment: 1 }, pendingCount: { decrement: 1 } },
+            }),
+          ]);
+          return NextResponse.json({
+            success: true,
+            delivered: false,
+            greetingSent: false,
+            greetingVariant,
+            messageId: msg.id,
+            recipient: msg.recipient,
+            recipientName: msg.recipientName,
+            error: greetRes.errText,
+            fatalStop: true,
+          });
+        }
+        const greetWaitMs =
+          (GREETING_GAP_MIN_SEC + Math.floor(Math.random() * (GREETING_GAP_MAX_SEC - GREETING_GAP_MIN_SEC + 1))) * 1000;
+        await new Promise((r) => setTimeout(r, greetWaitMs));
       }
 
       const rawTemplate = shoot.templateMessage || `Hello {{name}}, check out ${resolved.listing.brandName}!`;
@@ -599,7 +685,6 @@ export async function POST(req: Request) {
           : undefined;
 
       const personalized = variantText.replace(/\{\{name\}\}/gi, msg.recipientName || 'Customer');
-      const { instanceName } = await resolveRetailerInstance(resolved.listing.id);
       const sendRes = await dispatchSingleWhatsappMessage({
         listingId: resolved.listing.id,
         config,
@@ -618,7 +703,7 @@ export async function POST(req: Request) {
           data: {
             message: personalized,
             status: sendRes.delivered ? 'SENT' : 'FAILED',
-            customVar: `${rewriteMode}|delay=${delaySec}s`,
+            customVar: `greeting=${greetingStatus}|main=${sendRes.delivered ? 'yes' : 'no'}|gap=${delaySec}s|${rewriteMode}`,
             openwaMessageId: sendRes.msgId,
             errorMessage: sendRes.errText,
             sentAt: sendRes.delivered ? new Date() : null,
@@ -637,6 +722,9 @@ export async function POST(req: Request) {
       return NextResponse.json({
         success: true,
         delivered: sendRes.delivered,
+        greetingSent: greetingStatus === 'yes',
+        greetingStatus,
+        greetingVariant,
         messageId: msg.id,
         recipient: msg.recipient,
         recipientName: msg.recipientName,
@@ -861,6 +949,39 @@ export async function POST(req: Request) {
           directQueue,
           message: `Direct WhatsApp Shoot queue ready for ${directQueue.length} customer(s). Click Send to open WhatsApp with pre-filled message.`,
         });
+      }
+
+      if (action === 'INIT_CAMPAIGN') {
+        const startDay = new Date();
+        startDay.setHours(0, 0, 0, 0);
+        const hrAgo = new Date(Date.now() - 3600 * 1000);
+        const [todayCount, hourCount] = await Promise.all([
+          prisma.whatsAppShootMessage.count({ where: { shoot: { userId }, status: 'SENT', sentAt: { gte: startDay } } }),
+          prisma.whatsAppShootMessage.count({ where: { shoot: { userId }, status: 'SENT', sentAt: { gte: hrAgo } } }),
+        ]);
+        const capStats = buildAntiBlockStats({ pairedAt: config?.createdAt, sentToday: todayCount, sentLastHour: hourCount });
+        if (customers.length > capStats.remainingToday) {
+          return NextResponse.json(
+            {
+              success: false,
+              capExceeded: true,
+              antiBlockStats: capStats,
+              error: `Aaj aap sirf ${capStats.remainingToday} aur numbers par bhej sakte ho (Daily limit: ${capStats.dailyCap}).`,
+            },
+            { status: 429 }
+          );
+        }
+        if (capStats.remainingHour <= 0) {
+          return NextResponse.json(
+            {
+              success: false,
+              capExceeded: true,
+              antiBlockStats: capStats,
+              error: `Hourly anti-block limit (${capStats.hourlyCap}/hour) reached. Please wait a few minutes before sending more.`,
+            },
+            { status: 429 }
+          );
+        }
       }
 
       const shoot = await prisma.whatsAppShoot.create({
