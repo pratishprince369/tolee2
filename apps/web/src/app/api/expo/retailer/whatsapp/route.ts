@@ -782,8 +782,9 @@ export async function POST(req: Request) {
       if (explicitRecipients.length > 0) {
         explicitRecipients.forEach((r: any, i: number) => {
           const phone = String(r?.phone || '').trim();
-          const digits = phone.replace(/\D/g, '').slice(-10);
-          if (digits.length >= 10 && !recipientMap.has(digits)) {
+          const digitsAll = phone.replace(/\D/g, '');
+          const digits = digitsAll.slice(-10);
+          if (digitsAll.length >= 10 && digitsAll.length <= 15 && digits.length === 10 && !recipientMap.has(digits)) {
             recipientMap.set(digits, {
               id: String(r?.id || `chat_${i}`),
               name: String(r?.name || 'Customer'),
@@ -792,38 +793,43 @@ export async function POST(req: Request) {
           }
         });
       } else {
+        // Strict selection: NEVER fall back to all customers/leads when customerIds is empty
         const [dbCustomers, dbLeads] = await Promise.all([
-          prisma.retailerCustomer.findMany({
-            where: {
-              listingId: resolved.listing.id,
-              ownerUserId: userId,
-              phone: { not: null },
-              ...(customerIds.length > 0 ? { id: { in: realCustomerIds.length > 0 ? realCustomerIds : ['__none__'] } } : {}),
-            },
-            select: { id: true, name: true, phone: true },
-            take: 200,
-          }),
-          prisma.expoEnquiry.findMany({
-            where: {
-              listingId: resolved.listing.id,
-              ownerUserId: userId,
-              mobileNumber: { not: '' },
-              ...(customerIds.length > 0 ? { id: { in: leadIds.length > 0 ? leadIds : ['__none__'] } } : {}),
-            },
-            select: { id: true, customerName: true, mobileNumber: true },
-            take: 150,
-          }),
+          realCustomerIds.length > 0
+            ? prisma.retailerCustomer.findMany({
+                where: {
+                  listingId: resolved.listing.id,
+                  ownerUserId: userId,
+                  phone: { not: null },
+                  id: { in: realCustomerIds },
+                },
+                select: { id: true, name: true, phone: true },
+                take: 200,
+              })
+            : Promise.resolve([]),
+          leadIds.length > 0
+            ? prisma.expoEnquiry.findMany({
+                where: {
+                  listingId: resolved.listing.id,
+                  ownerUserId: userId,
+                  mobileNumber: { not: '' },
+                  id: { in: leadIds },
+                },
+                select: { id: true, customerName: true, mobileNumber: true },
+                take: 150,
+              })
+            : Promise.resolve([]),
         ]);
 
         for (const c of dbCustomers) {
           const digits = String(c.phone || '').replace(/\D/g, '').slice(-10);
-          if (digits.length >= 10 && !recipientMap.has(digits)) {
+          if (digits.length === 10 && !recipientMap.has(digits)) {
             recipientMap.set(digits, { id: c.id, name: c.name || 'Customer', phone: c.phone || '' });
           }
         }
         for (const l of dbLeads) {
           const digits = String(l.mobileNumber || '').replace(/\D/g, '').slice(-10);
-          if (digits.length >= 10 && !recipientMap.has(digits)) {
+          if (digits.length === 10 && !recipientMap.has(digits)) {
             recipientMap.set(digits, { id: l.id, name: l.customerName || 'Enquiry Lead', phone: l.mobileNumber || '' });
           }
         }
@@ -833,9 +839,10 @@ export async function POST(req: Request) {
             .map((n) => n.trim())
             .filter(Boolean)
             .forEach((num, i) => {
-              const digits = num.replace(/\D/g, '').slice(-10);
-              if (digits.length >= 10 && !recipientMap.has(digits)) {
-                recipientMap.set(digits, { id: `extra_${i}`, name: 'Customer', phone: num });
+              const digitsAll = num.replace(/\D/g, '');
+              const digits = digitsAll.slice(-10);
+              if (digitsAll.length >= 10 && digitsAll.length <= 15 && digits.length === 10 && !recipientMap.has(digits)) {
+                recipientMap.set(digits, { id: `extra_${i}`, name: 'Manual Number', phone: num });
               }
             });
         }
@@ -844,7 +851,10 @@ export async function POST(req: Request) {
       const customers = Array.from(recipientMap.values()).slice(0, 150);
 
       if (customers.length === 0) {
-        return NextResponse.json({ success: false, error: 'No customers or phone numbers selected.' }, { status: 400 });
+        return NextResponse.json(
+          { success: false, error: 'No valid customers or 10-digit phone numbers selected.' },
+          { status: 400 }
+        );
       }
 
       // Strict Demo Mode safeguard: never call Meta or Evolution external APIs, never send real WhatsApp messages

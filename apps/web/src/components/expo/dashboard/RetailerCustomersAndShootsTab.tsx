@@ -75,6 +75,12 @@ export function RetailerCustomersAndShootsTab({
   const [antiBlockStats, setAntiBlockStats] = useState<AntiBlockStats | null>(null);
   const [capPopupOpen, setCapPopupOpen] = useState(false);
   const [capTrimCount, setCapTrimCount] = useState<number | null>(null);
+  const [confirmShootOpen, setConfirmShootOpen] = useState(false);
+  const [pendingShootOverride, setPendingShootOverride] = useState<{
+    selectedIds?: string[];
+    extraNumbers?: string;
+    recipients: Array<{ key: string; name: string; phone: string }>;
+  } | null>(null);
 
   const loadCustomers = async () => {
     const params = new URLSearchParams({ listingId: listing.id, source: sourceFilter });
@@ -739,21 +745,67 @@ export function RetailerCustomersAndShootsTab({
     }
   };
 
+  const buildResolvedRecipients = (selectedIds: string[], extraNumbers: string) => {
+    const map = new Map<string, { key: string; name: string; phone: string }>();
+    const selectedSet = new Set(selectedIds);
+    for (const c of waCustomers) {
+      if (!selectedSet.has(c.id)) continue;
+      const digitsAll = String(c.phone || '').replace(/\D/g, '');
+      const key = digitsAll.slice(-10);
+      if (digitsAll.length >= 10 && digitsAll.length <= 15 && key.length === 10 && !map.has(key)) {
+        map.set(key, { key, name: c.name || 'Customer', phone: c.phone || '' });
+      }
+    }
+    const invalidTokens: string[] = [];
+    const validExtraTokens: string[] = [];
+    for (const token of extraNumbers.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean)) {
+      const digitsAll = token.replace(/\D/g, '');
+      const key = digitsAll.slice(-10);
+      if (digitsAll.length >= 10 && digitsAll.length <= 15 && key.length === 10) {
+        validExtraTokens.push(token);
+        if (!map.has(key)) {
+          map.set(key, { key, name: 'Manual Number', phone: token });
+        }
+      } else {
+        invalidTokens.push(token);
+      }
+    }
+    return {
+      recipients: Array.from(map.values()).slice(0, 150),
+      invalidTokens,
+      validExtraNumbers: validExtraTokens.join(', '),
+    };
+  };
+
+  const resolvedPreview = buildResolvedRecipients(waCampaignForm.selectedIds, waCampaignForm.extraNumbers);
+
   const sendWhatsappCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
-    const extraCount = waCampaignForm.extraNumbers
-      .split(/[\n,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean).length;
-    const baseCount = waCampaignForm.selectedIds.length > 0 ? waCampaignForm.selectedIds.length : waCustomers.length;
-    const targetCount = baseCount + extraCount;
+    setWaError(null);
+    if (resolvedPreview.invalidTokens.length > 0) {
+      setWaError(
+        `Invalid phone number(s): ${resolvedPreview.invalidTokens.join(', ')}. Please enter valid 10-digit mobile numbers.`
+      );
+      return;
+    }
+    if (resolvedPreview.recipients.length === 0) {
+      setWaError('Please select at least 1 customer or enter a valid 10-digit mobile number.');
+      return;
+    }
 
+    const targetCount = resolvedPreview.recipients.length;
     if (!isDemo && waConfig?.connectionStatus === 'CONNECTED' && antiBlockStats && targetCount > antiBlockStats.remainingToday) {
       setCapTrimCount(antiBlockStats.remainingToday);
       setCapPopupOpen(true);
       return;
     }
-    await runWhatsappCampaign();
+
+    setPendingShootOverride({
+      selectedIds: waCampaignForm.selectedIds,
+      extraNumbers: resolvedPreview.validExtraNumbers,
+      recipients: resolvedPreview.recipients,
+    });
+    setConfirmShootOpen(true);
   };
 
   const markDirectSent = async (item: { id: string; shootId: string }) => {
@@ -1201,19 +1253,22 @@ export function RetailerCustomersAndShootsTab({
 
               <div className="text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
                 {(() => {
-                  const cnt =
-                    (waCampaignForm.selectedIds.length || waCustomers.length) +
-                    waCampaignForm.extraNumbers.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean).length;
+                  const cnt = resolvedPreview.recipients.length;
                   const est = estimateShootMinutes({ count: cnt, presetId: speedPreset, warmUpGreeting });
-                  return `Estimated total time for ${cnt} customer(s): ~${est.minMinutes}–${est.maxMinutes} min`;
+                  return `Estimated total time for ${cnt} selected recipient(s): ~${est.minMinutes}–${est.maxMinutes} min`;
                 })()}
               </div>
+              {resolvedPreview.invalidTokens.length > 0 && (
+                <p className="text-[11px] font-semibold text-red-600">
+                  Invalid manual entry ignored: {resolvedPreview.invalidTokens.join(', ')} (need 10-digit mobile numbers).
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">
               <Button
                 type="submit"
-                disabled={waBusy || (waCustomers.length === 0 && !waCampaignForm.extraNumbers.trim())}
+                disabled={waBusy || resolvedPreview.recipients.length === 0 || resolvedPreview.invalidTokens.length > 0}
                 className="bg-emerald-600 text-white font-black rounded-xl text-xs px-5"
               >
                 {waBusy
@@ -1221,8 +1276,8 @@ export function RetailerCustomersAndShootsTab({
                   : isDemo
                     ? 'Simulate Demo WhatsApp Preview'
                     : waConfig?.connectionStatus === 'CONNECTED'
-                      ? 'Shoot WhatsApp via Connected QR'
-                      : `Shoot WhatsApp Messages (${waCampaignForm.selectedIds.length || waCustomers.length} Customers)`}
+                      ? `Review & Shoot (${resolvedPreview.recipients.length} Selected)`
+                      : `Review & Shoot (${resolvedPreview.recipients.length} Selected)`}
               </Button>
               <p className="text-[11px] text-slate-500">
                 Anti-block active: {SHOOT_SPEED_PRESETS[speedPreset].description}.
@@ -1285,6 +1340,71 @@ export function RetailerCustomersAndShootsTab({
         </>
       )}
 
+      {confirmShootOpen && pendingShootOverride && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-3xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-black text-slate-900 dark:text-zinc-100">
+                  Confirm WhatsApp Shoot Recipients ({pendingShootOverride.recipients.length})
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Sirf niche diye gaye {pendingShootOverride.recipients.length} number(s) par hi message jayega.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmShootOpen(false);
+                  setPendingShootOverride(null);
+                }}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700"
+                aria-label="Close confirmation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-2xl bg-slate-50 dark:bg-zinc-800/50">
+              {pendingShootOverride.recipients.map((r, i) => (
+                <div key={r.key} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-slate-800 dark:text-zinc-100 truncate">
+                    {i + 1}. {r.name}
+                  </span>
+                  <span className="text-slate-500 font-mono shrink-0">{r.phone}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setConfirmShootOpen(false);
+                  setPendingShootOverride(null);
+                }}
+                className="flex-1 rounded-xl text-xs font-bold"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  const chosen = pendingShootOverride;
+                  setConfirmShootOpen(false);
+                  setPendingShootOverride(null);
+                  void runWhatsappCampaign(chosen.selectedIds, chosen.extraNumbers);
+                }}
+                className="flex-1 rounded-xl bg-emerald-600 text-white text-xs font-black"
+              >
+                Confirm &amp; Start Shoot ({pendingShootOverride.recipients.length})
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {capPopupOpen && antiBlockStats && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 max-w-md w-full p-6 space-y-4 shadow-2xl">
@@ -1331,22 +1451,27 @@ export function RetailerCustomersAndShootsTab({
                     <Button
                       type="button"
                       onClick={() => {
-                        const basePool = waCampaignForm.selectedIds.length > 0 ? waCampaignForm.selectedIds : waCustomers.map((c) => c.id);
-                        const trimmedIds = basePool.slice(0, capTrimCount);
+                        const trimmedIds = waCampaignForm.selectedIds.slice(0, capTrimCount);
                         const remExtra = Math.max(0, capTrimCount - trimmedIds.length);
-                        const trimmedExtra = waCampaignForm.extraNumbers
+                        const trimmedExtra = resolvedPreview.validExtraNumbers
                           .split(/[\n,;]+/)
                           .map((s) => s.trim())
                           .filter(Boolean)
                           .slice(0, remExtra)
                           .join(', ');
+                        const trimmedResolved = buildResolvedRecipients(trimmedIds, trimmedExtra);
                         setCapTrimCount(null);
                         setCapPopupOpen(false);
-                        runWhatsappCampaign(trimmedIds, trimmedExtra);
+                        setPendingShootOverride({
+                          selectedIds: trimmedIds,
+                          extraNumbers: trimmedResolved.validExtraNumbers,
+                          recipients: trimmedResolved.recipients,
+                        });
+                        setConfirmShootOpen(true);
                       }}
                       className="flex-1 rounded-xl bg-emerald-600 text-white text-xs font-black"
                     >
-                      Send only {capTrimCount} now
+                      Review {capTrimCount} only
                     </Button>
                   )}
                 </div>
