@@ -3,6 +3,14 @@
 import React, { useEffect, useState } from 'react';
 import { Users, Send, MessageSquare, Plus, ShieldCheck, CheckCircle2, AlertTriangle, Lock, Image as ImageIcon, FileText, X, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  AntiBlockStats,
+  DEFAULT_WARMUP_GREETINGS,
+  SHOOT_SPEED_PRESETS,
+  ShootSpeedPresetId,
+  estimateShootMinutes,
+  pickStepDelaySec,
+} from '@/lib/whatsappAntiBlock';
 
 export function RetailerCustomersAndShootsTab({
   section,
@@ -59,8 +67,14 @@ export function RetailerCustomersAndShootsTab({
     current: number;
     total: number;
     nextDelaySec: number | null;
-    items: Array<{ recipient: string; name: string; status: 'SENT' | 'FAILED'; mode: string; error?: string | null }>;
+    items: Array<{ recipient: string; name: string; status: 'SENT' | 'FAILED'; mode: string; greetingSent?: boolean; gapSec?: number; error?: string | null }>;
   } | null>(null);
+  const [speedPreset, setSpeedPreset] = useState<ShootSpeedPresetId>('safe');
+  const [warmUpGreeting, setWarmUpGreeting] = useState(true);
+  const [greetingTemplatesText, setGreetingTemplatesText] = useState(DEFAULT_WARMUP_GREETINGS.join('\n'));
+  const [antiBlockStats, setAntiBlockStats] = useState<AntiBlockStats | null>(null);
+  const [capPopupOpen, setCapPopupOpen] = useState(false);
+  const [capTrimCount, setCapTrimCount] = useState<number | null>(null);
 
   const loadCustomers = async () => {
     const params = new URLSearchParams({ listingId: listing.id, source: sourceFilter });
@@ -89,6 +103,16 @@ export function RetailerCustomersAndShootsTab({
       setWaShoots(data.shoots || []);
       setWaCustomers(data.optedInCustomers || []);
       setWaUsage({ used: data.usedThisMonth || 0, limit: data.monthlyLimit || 0 });
+      if (data.antiBlockStats) {
+        setAntiBlockStats(data.antiBlockStats);
+        if (typeof window !== 'undefined') {
+          const todayKey = `wa_cap_dismissed_${new Date().toISOString().slice(0, 10)}_${listing.id}`;
+          if (!window.localStorage.getItem(todayKey)) {
+            setCapTrimCount(null);
+            setCapPopupOpen(true);
+          }
+        }
+      }
       if (data.config) {
         setWaCloudForm((prev) => ({
           ...prev,
@@ -538,11 +562,12 @@ export function RetailerCustomersAndShootsTab({
     }
   };
 
-  const sendWhatsappCampaign = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const runWhatsappCampaign = async (overrideSelectedIds?: string[], overrideExtraNumbers?: string) => {
     setWaBusy(true);
     setStatusMsg(null);
     setWaError(null);
+    const activeIds = overrideSelectedIds ?? waCampaignForm.selectedIds;
+    const activeExtra = overrideExtraNumbers ?? waCampaignForm.extraNumbers;
     try {
       const isConnected = waConfig?.connectionStatus === 'CONNECTED';
       if (!isDemo && isConnected) {
@@ -554,19 +579,22 @@ export function RetailerCustomersAndShootsTab({
             listingId: listing.id,
             title: waCampaignForm.title,
             message: waCampaignForm.message,
-            extraNumbers: waCampaignForm.extraNumbers,
-            customerIds: waCampaignForm.selectedIds,
+            extraNumbers: activeExtra,
+            customerIds: activeIds,
             attachment: waAttachment || undefined,
           }),
         });
         const initData = await initRes.json().catch(() => null);
         if (!initRes.ok || !initData?.success) {
+          if (initData?.antiBlockStats) setAntiBlockStats(initData.antiBlockStats);
           setWaError(initData?.error || 'Failed to start campaign.');
           return;
         }
 
         const recipients: Array<{ id: string; recipient: string; recipientName: string | null }> = initData.recipients || [];
         const usedVariants: string[] = [];
+        const usedGreetings: string[] = [];
+        const greetingPool = greetingTemplatesText.split('\n').map((l) => l.trim()).filter(Boolean);
         let sentCount = 0;
         let failedCount = 0;
         let stoppedError: string | null = null;
@@ -576,8 +604,7 @@ export function RetailerCustomersAndShootsTab({
         for (let idx = 0; idx < recipients.length; idx++) {
           const item = recipients[idx];
           const hasNext = idx < recipients.length - 1;
-          const baseDelay = 8 + Math.floor(Math.random() * 13); // 8-20s
-          const batchPause = (idx + 1) % 10 === 0 ? 15 : 0;
+          const { baseDelay, batchPause } = pickStepDelaySec(speedPreset, idx);
           const nextDelaySec = hasNext ? baseDelay + batchPause : 0;
 
           setShootProgress((prev) =>
@@ -594,6 +621,9 @@ export function RetailerCustomersAndShootsTab({
               messageId: item.id,
               aiRewrite: aiRewriteEnabled,
               usedVariants,
+              warmUpGreeting,
+              greetingTemplates: greetingPool,
+              usedGreetings,
               delaySec: nextDelaySec,
               variationSeed: idx,
               attachment: waAttachment || undefined,
@@ -608,7 +638,7 @@ export function RetailerCustomersAndShootsTab({
               prev
                 ? {
                     ...prev,
-                    items: [...prev.items, { recipient: item.recipient, name: item.recipientName || 'Customer', status: 'FAILED', mode: 'original', error: errTxt }],
+                    items: [...prev.items, { recipient: item.recipient, name: item.recipientName || 'Customer', status: 'FAILED', mode: 'original', greetingSent: false, gapSec: nextDelaySec, error: errTxt }],
                   }
                 : prev
             );
@@ -617,6 +647,9 @@ export function RetailerCustomersAndShootsTab({
 
           if (stepData.variantText && stepData.rewriteMode === 'ai-rewritten') {
             usedVariants.push(stepData.variantText);
+          }
+          if (stepData.greetingVariant) {
+            usedGreetings.push(stepData.greetingVariant);
           }
           if (stepData.delivered) sentCount++;
           else failedCount++;
@@ -632,6 +665,8 @@ export function RetailerCustomersAndShootsTab({
                       name: item.recipientName || 'Customer',
                       status: stepData.delivered ? 'SENT' : 'FAILED',
                       mode: stepData.rewriteMode || 'original',
+                      greetingSent: Boolean(stepData.greetingSent),
+                      gapSec: nextDelaySec,
                       error: stepData.error,
                     },
                   ],
@@ -681,8 +716,8 @@ export function RetailerCustomersAndShootsTab({
           listingId: listing.id,
           title: waCampaignForm.title,
           message: waCampaignForm.message,
-          extraNumbers: waCampaignForm.extraNumbers,
-          customerIds: waCampaignForm.selectedIds,
+          extraNumbers: activeExtra,
+          customerIds: activeIds,
           attachment: waAttachment || undefined,
         }),
       });
@@ -702,6 +737,23 @@ export function RetailerCustomersAndShootsTab({
     } finally {
       setWaBusy(false);
     }
+  };
+
+  const sendWhatsappCampaign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const extraCount = waCampaignForm.extraNumbers
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean).length;
+    const baseCount = waCampaignForm.selectedIds.length > 0 ? waCampaignForm.selectedIds.length : waCustomers.length;
+    const targetCount = baseCount + extraCount;
+
+    if (!isDemo && waConfig?.connectionStatus === 'CONNECTED' && antiBlockStats && targetCount > antiBlockStats.remainingToday) {
+      setCapTrimCount(antiBlockStats.remainingToday);
+      setCapPopupOpen(true);
+      return;
+    }
+    await runWhatsappCampaign();
   };
 
   const markDirectSent = async (item: { id: string; shootId: string }) => {
@@ -1088,6 +1140,76 @@ export function RetailerCustomersAndShootsTab({
                 </p>
               </div>
             )}
+            <div className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-black text-xs text-slate-800 dark:text-zinc-100">Anti-Block Speed &amp; Warm-Up</span>
+                {antiBlockStats && (
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                    antiBlockStats.remainingToday <= 0
+                      ? 'bg-rose-100 text-rose-700'
+                      : antiBlockStats.sentToday >= antiBlockStats.dailyCap * 0.8
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-emerald-100 text-emerald-800'
+                  }`}>
+                    Today: {antiBlockStats.sentToday} / {antiBlockStats.dailyCap} (Left: {antiBlockStats.remainingToday} • Kal: {antiBlockStats.tomorrowCap})
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {(['safe', 'normal'] as ShootSpeedPresetId[]).map((pid) => {
+                  const p = SHOOT_SPEED_PRESETS[pid];
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => setSpeedPreset(pid)}
+                      className={`p-2.5 rounded-xl border text-left transition-all ${
+                        speedPreset === pid
+                          ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30'
+                          : 'border-slate-200 dark:border-zinc-700'
+                      }`}
+                    >
+                      <div className="text-xs font-black text-slate-900 dark:text-white">{p.label}</div>
+                      <div className="text-[10px] text-slate-500">{p.description}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={warmUpGreeting}
+                  onChange={(e) => setWarmUpGreeting(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span className="text-xs font-bold text-slate-800 dark:text-zinc-100">
+                  Warm-Up Greeting First (Default ON — sends varied hello before main offer)
+                </span>
+              </label>
+
+              {warmUpGreeting && (
+                <textarea
+                  rows={2}
+                  value={greetingTemplatesText}
+                  onChange={(e) => setGreetingTemplatesText(e.target.value)}
+                  placeholder="One greeting template per line (use {{name}})"
+                  className="w-full px-3 py-2 text-[11px] rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800"
+                />
+              )}
+
+              <div className="text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+                {(() => {
+                  const cnt =
+                    (waCampaignForm.selectedIds.length || waCustomers.length) +
+                    waCampaignForm.extraNumbers.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean).length;
+                  const est = estimateShootMinutes({ count: cnt, presetId: speedPreset, warmUpGreeting });
+                  return `Estimated total time for ${cnt} customer(s): ~${est.minMinutes}–${est.maxMinutes} min`;
+                })()}
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <Button
                 type="submit"
@@ -1103,7 +1225,7 @@ export function RetailerCustomersAndShootsTab({
                       : `Shoot WhatsApp Messages (${waCampaignForm.selectedIds.length || waCustomers.length} Customers)`}
               </Button>
               <p className="text-[11px] text-slate-500">
-                Messages will be sent with a random 8–20s gap between each number.
+                Anti-block active: {SHOOT_SPEED_PRESETS[speedPreset].description}.
               </p>
             </div>
             {shootProgress && (
@@ -1161,6 +1283,90 @@ export function RetailerCustomersAndShootsTab({
             </div>
           )}
         </>
+      )}
+
+      {capPopupOpen && antiBlockStats && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="text-base font-black text-slate-900 dark:text-white">
+                WhatsApp Daily Safety Limit (Day {antiBlockStats.pairedDays})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCapPopupOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700"
+                aria-label="Close popup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-700 dark:text-zinc-200 leading-relaxed">
+              Aaj aap <strong>{antiBlockStats.dailyCap}</strong> numbers par bhej sakte ho. Kal se har din 30 numbers badh jayenge (kal {antiBlockStats.tomorrowCap}, parso {antiBlockStats.dayAfterCap}...). Ye limit aapke WhatsApp number ko block hone se bachane ke liye hai — message dheere-dheere, insaan ki tarah bheje jate hain.
+            </p>
+            <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-zinc-800/60 p-3 rounded-2xl">
+              <div><span className="text-slate-400 text-[10px] uppercase font-bold">Today&apos;s Limit</span><p className="font-black">{antiBlockStats.dailyCap}</p></div>
+              <div><span className="text-slate-400 text-[10px] uppercase font-bold">Sent Today</span><p className="font-black">{antiBlockStats.sentToday}</p></div>
+              <div><span className="text-slate-400 text-[10px] uppercase font-bold">Remaining Today</span><p className="font-black text-emerald-600">{antiBlockStats.remainingToday}</p></div>
+              <div><span className="text-slate-400 text-[10px] uppercase font-bold">Tomorrow&apos;s Limit</span><p className="font-black">{antiBlockStats.tomorrowCap}</p></div>
+            </div>
+            {capTrimCount !== null ? (
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-amber-700">
+                  Selected numbers exceed today&apos;s remaining limit ({capTrimCount}).
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setCapTrimCount(null);
+                      setCapPopupOpen(false);
+                    }}
+                    className="flex-1 rounded-xl text-xs font-bold"
+                  >
+                    Cancel
+                  </Button>
+                  {capTrimCount > 0 && (
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        const basePool = waCampaignForm.selectedIds.length > 0 ? waCampaignForm.selectedIds : waCustomers.map((c) => c.id);
+                        const trimmedIds = basePool.slice(0, capTrimCount);
+                        const remExtra = Math.max(0, capTrimCount - trimmedIds.length);
+                        const trimmedExtra = waCampaignForm.extraNumbers
+                          .split(/[\n,;]+/)
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                          .slice(0, remExtra)
+                          .join(', ');
+                        setCapTrimCount(null);
+                        setCapPopupOpen(false);
+                        runWhatsappCampaign(trimmedIds, trimmedExtra);
+                      }}
+                      className="flex-1 rounded-xl bg-emerald-600 text-white text-xs font-black"
+                    >
+                      Send only {capTrimCount} now
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <Button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== 'undefined') {
+                    window.localStorage.setItem(`wa_cap_dismissed_${new Date().toISOString().slice(0, 10)}_${listing.id}`, '1');
+                  }
+                  setCapPopupOpen(false);
+                }}
+                className="w-full rounded-xl bg-emerald-600 text-white text-xs font-black"
+              >
+                Samajh gaya (Dismiss for today)
+              </Button>
+            )}
+          </div>
+        </div>
       )}
 
       <div className="space-y-2 text-xs">
