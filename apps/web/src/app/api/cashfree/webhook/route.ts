@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import {
   fetchCashfreeOrder,
@@ -6,6 +8,9 @@ import {
   getCashfreeConfig,
   verifyCashfreeWebhookSignature,
 } from '@/lib/cashfree';
+import { encryptSecret } from '@/lib/expoEntitlements';
+import { extractGmbBusinessProfile } from '@/lib/gmbExtractor';
+import { sendEmail } from '@/lib/email';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,7 +55,16 @@ export async function POST(req: NextRequest) {
       payload?.data?.payment?.payment_status === 'SUCCESS';
 
     if (!isSuccessEvent || !orderId) {
-      await prisma.cashfreeWebhookLog.create({
+      if (salesEmailPayload) {
+      const origin = (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://www.tolee.in').replace(/\/+$/, '');
+      const payloadEmail = salesEmailPayload as { to: string; tempPassword: string | null; durationMonths: number };
+      const html = payloadEmail.tempPassword
+        ? `<p>Welcome to Tolee! Your CRM & Micro-Website (${payloadEmail.durationMonths} months) is active.</p><p><strong>Login URL:</strong> <a href="${origin}/auth/signin">${origin}/auth/signin</a><br/><strong>Email:</strong> ${payloadEmail.to}<br/><strong>Temporary Password:</strong> ${payloadEmail.tempPassword}</p><p>Please change your password after signing in.</p>`
+        : `<p>Your Tolee CRM subscription (${payloadEmail.durationMonths} months) has been activated/renewed. Sign in at <a href="${origin}/expo/dashboard">${origin}/expo/dashboard</a>.</p>`;
+      await sendEmail(payloadEmail.to, 'Your Tolee CRM Account is Active', html, 'sales_onboarding').catch(() => {});
+    }
+
+    await prisma.cashfreeWebhookLog.create({
         data: {
           eventType,
           orderId,
@@ -66,7 +80,16 @@ export async function POST(req: NextRequest) {
     // §4: Fetch order directly from Cashfree before trusting payload
     const verifiedOrder = await fetchCashfreeOrder(orderId);
     if (verifiedOrder.order_status !== 'PAID') {
-      await prisma.cashfreeWebhookLog.create({
+      if (salesEmailPayload) {
+      const origin = (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://www.tolee.in').replace(/\/+$/, '');
+      const payloadEmail = salesEmailPayload as { to: string; tempPassword: string | null; durationMonths: number };
+      const html = payloadEmail.tempPassword
+        ? `<p>Welcome to Tolee! Your CRM & Micro-Website (${payloadEmail.durationMonths} months) is active.</p><p><strong>Login URL:</strong> <a href="${origin}/auth/signin">${origin}/auth/signin</a><br/><strong>Email:</strong> ${payloadEmail.to}<br/><strong>Temporary Password:</strong> ${payloadEmail.tempPassword}</p><p>Please change your password after signing in.</p>`
+        : `<p>Your Tolee CRM subscription (${payloadEmail.durationMonths} months) has been activated/renewed. Sign in at <a href="${origin}/expo/dashboard">${origin}/expo/dashboard</a>.</p>`;
+      await sendEmail(payloadEmail.to, 'Your Tolee CRM Account is Active', html, 'sales_onboarding').catch(() => {});
+    }
+
+    await prisma.cashfreeWebhookLog.create({
         data: {
           eventType,
           orderId,
@@ -97,7 +120,194 @@ export async function POST(req: NextRequest) {
         ? String(payload.data.payment.cf_payment_id)
         : null;
 
+    let prefilledGmb: Awaited<ReturnType<typeof extractGmbBusinessProfile>> | null = null;
+    let salesEmailPayload: { to: string; tempPassword: string | null; durationMonths: number } | null = null;
+    if (orderId.startsWith('tolee_sales_')) {
+      const pendingLink = await prisma.salesPaymentLink.findUnique({ where: { orderId } });
+      if (pendingLink?.businessLink && pendingLink.status !== 'PAID') {
+        prefilledGmb = await extractGmbBusinessProfile(pendingLink.businessLink).catch(() => null);
+      }
+    }
+
     const result = await prisma.$transaction(async (tx) => {
+      if (orderId.startsWith('tolee_sales_')) {
+        const salesLink = await tx.salesPaymentLink.findUnique({ where: { orderId } });
+        if (!salesLink) {
+          return { missingOrder: true };
+        }
+        if (salesLink.status === 'PAID') {
+          return { duplicate: true, salesLinkId: salesLink.id };
+        }
+
+        const now = new Date();
+        const expiryDate = new Date(now);
+        expiryDate.setMonth(expiryDate.getMonth() + salesLink.durationMonths);
+
+        let retailerUser = await tx.user.findUnique({
+          where: { email: salesLink.customerEmail },
+          select: { id: true, name: true, email: true, role: true },
+        });
+        let generatedPassword: string | null = null;
+        if (!retailerUser) {
+          generatedPassword = crypto.randomBytes(6).toString('base64url');
+          const passwordHash = await bcrypt.hash(generatedPassword, 10);
+          const cleanName = prefilledGmb?.fields?.brandName || salesLink.customerEmail.split('@')[0] || 'Tolee Store';
+          retailerUser = await tx.user.create({
+            data: {
+              name: cleanName,
+              email: salesLink.customerEmail,
+              username: `store_${salesLink.customerEmail.split('@')[0].replace(/[^a-z0-9]/gi, '').slice(0, 12)}_${Date.now().toString(36).slice(-4)}`,
+              passwordHash,
+              role: 'RETAILER',
+              email_verified: now,
+            },
+            select: { id: true, name: true, email: true, role: true },
+          });
+        }
+
+        let listingId = salesLink.targetListingId || null;
+        if (!listingId) {
+          const existingListing = await tx.expoListing.findFirst({
+            where: { userId: retailerUser.id },
+            select: { id: true },
+          });
+          listingId = existingListing?.id || null;
+        }
+
+        const defaultPkg = await tx.expoPackage.findFirst({
+          where: { isActive: true },
+          orderBy: { price: 'asc' },
+        });
+
+        if (!listingId) {
+          const f = prefilledGmb?.fields || {};
+          const brandName = f.brandName || retailerUser.name || 'Tolee Business';
+          const baseSlug =
+            f.customSlug ||
+            brandName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
+            'tolee-store';
+          let uniqueSlug = baseSlug;
+          let counter = 1;
+          while (await tx.expoListing.findUnique({ where: { slug: uniqueSlug } })) {
+            uniqueSlug = `${baseSlug}-${counter++}`;
+          }
+
+          const createdListing = await tx.expoListing.create({
+            data: {
+              userId: retailerUser.id,
+              packageId: defaultPkg?.id || null,
+              status: 'APPROVED',
+              brandName,
+              slug: uniqueSlug,
+              category: f.category || 'general',
+              subcategory: f.subcategory || null,
+              shortDescription: f.shortDescription || `${brandName} on Tolee`,
+              fullDescription: f.fullDescription || `${brandName} official digital storefront & CRM.`,
+              ownerName: retailerUser.name || brandName,
+              contactNumber: f.contactNumber || '',
+              whatsappNumber: f.whatsappNumber || '',
+              email: salesLink.customerEmail,
+              websiteUrl: f.websiteUrl || null,
+              address: f.address || null,
+              city: f.city || 'India',
+              state: f.state || null,
+              googleMapsUrl: f.googleMapsUrl || salesLink.businessLink || null,
+              coverUrl: f.coverUrl || null,
+              productName: `${brandName} Featured Offer`,
+              offerLabel: 'SPECIAL OFFER',
+              offerDescription: f.shortDescription || `Explore ${brandName}`,
+              originalPrice: 0,
+              expoPrice: 0,
+              amountPaid: grossAmount,
+              paymentStatus: 'COMPLETED',
+              microsite: {
+                create: {
+                  template: 'boutique-79bakers',
+                  aboutText: f.fullDescription || `${brandName} official digital storefront.`,
+                },
+              },
+            },
+            select: { id: true },
+          });
+          listingId = createdListing.id;
+        }
+
+        if (defaultPkg && listingId) {
+          const existingAssign = await tx.expoPackageAssignment.findFirst({
+            where: { listingId },
+          });
+          if (existingAssign) {
+            const baseStart =
+              existingAssign.expiryDate && existingAssign.expiryDate.getTime() > now.getTime()
+                ? new Date(existingAssign.expiryDate)
+                : new Date(now);
+            baseStart.setMonth(baseStart.getMonth() + salesLink.durationMonths);
+            await tx.expoPackageAssignment.update({
+              where: { id: existingAssign.id },
+              data: { status: 'ACTIVE', expiryDate: baseStart },
+            });
+          } else {
+            await tx.expoPackageAssignment.create({
+              data: {
+                userId: retailerUser.id,
+                listingId,
+                packageId: defaultPkg.id,
+                status: 'ACTIVE',
+                retailerEmail: salesLink.customerEmail,
+                businessName: prefilledGmb?.fields?.brandName || retailerUser.name || 'Tolee Store',
+                businessCategory: prefilledGmb?.fields?.category || 'general',
+                packageNameSnapshot: defaultPkg.name,
+                packageTierSnapshot: defaultPkg.tier,
+                amountConfigured: grossAmount,
+                entitlementsSnapshot: (defaultPkg.entitlements as any) || {},
+                activationDate: now,
+                expiryDate,
+                assignedByEmail: 'SALES_CHECKOUT',
+              },
+            });
+          }
+        }
+
+        await tx.salesPaymentLink.update({
+          where: { id: salesLink.id },
+          data: {
+            status: 'PAID',
+            paidAt: now,
+            createdListingId: listingId,
+            tempPasswordEncrypted: generatedPassword ? encryptSecret(generatedPassword) : null,
+          },
+        });
+
+        await tx.salesCustomer.upsert({
+          where: { customerUserId: retailerUser.id },
+          update: {
+            listingId,
+            durationMonths: salesLink.durationMonths,
+            totalPaid: { increment: grossAmount },
+            expiryDate,
+            status: 'ACTIVE',
+          },
+          create: {
+            salesUserId: salesLink.salesUserId,
+            customerUserId: retailerUser.id,
+            listingId,
+            customerEmail: salesLink.customerEmail,
+            durationMonths: salesLink.durationMonths,
+            totalPaid: grossAmount,
+            startDate: now,
+            expiryDate,
+            status: 'ACTIVE',
+          },
+        });
+
+        salesEmailPayload = {
+          to: salesLink.customerEmail,
+          tempPassword: generatedPassword,
+          durationMonths: salesLink.durationMonths,
+        };
+        return { duplicate: false, salesLinkId: salesLink.id, listingId };
+      }
+
       if (orderId.startsWith('tolee_listing_')) {
         const feePayment = await tx.listingFeePayment.findUnique({ where: { orderId } });
         if (!feePayment) {
@@ -238,6 +448,15 @@ export async function POST(req: NextRequest) {
 
       return { duplicate: false, ledgerId: createdLedger.id, runningBalance };
     });
+
+    if (salesEmailPayload) {
+      const origin = (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://www.tolee.in').replace(/\/+$/, '');
+      const payloadEmail = salesEmailPayload as { to: string; tempPassword: string | null; durationMonths: number };
+      const html = payloadEmail.tempPassword
+        ? `<p>Welcome to Tolee! Your CRM & Micro-Website (${payloadEmail.durationMonths} months) is active.</p><p><strong>Login URL:</strong> <a href="${origin}/auth/signin">${origin}/auth/signin</a><br/><strong>Email:</strong> ${payloadEmail.to}<br/><strong>Temporary Password:</strong> ${payloadEmail.tempPassword}</p><p>Please change your password after signing in.</p>`
+        : `<p>Your Tolee CRM subscription (${payloadEmail.durationMonths} months) has been activated/renewed. Sign in at <a href="${origin}/expo/dashboard">${origin}/expo/dashboard</a>.</p>`;
+      await sendEmail(payloadEmail.to, 'Your Tolee CRM Account is Active', html, 'sales_onboarding').catch(() => {});
+    }
 
     await prisma.cashfreeWebhookLog.create({
       data: {
