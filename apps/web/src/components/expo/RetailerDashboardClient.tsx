@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { RetailerWebsiteAndCatalogTab } from './dashboard/RetailerWebsiteAndCatalogTab';
 import { RetailerCustomersAndShootsTab } from './dashboard/RetailerCustomersAndShootsTab';
+import { RetailerWhatsappCrmTab } from './dashboard/RetailerWhatsappCrmTab';
 import { RetailerQrAndScratchTab } from './dashboard/RetailerQrAndScratchTab';
 import { RetailerAnalyticsAndPackageTab } from './dashboard/RetailerAnalyticsAndPackageTab';
 import { RetailerGstBillingTab } from './dashboard/RetailerGstBillingTab';
@@ -58,17 +59,18 @@ const SECTIONS: Array<{
   { id: 'customers', label: '6. Customer Management', icon: Users, entitlementKey: 'customerDashboard' },
   { id: 'tolee-shoot', label: '7. Tolee Shoot', icon: Send, entitlementKey: 'toleeShoot' },
   { id: 'whatsapp-shoot', label: '8. WhatsApp Shoot', icon: MessageSquare, entitlementKey: 'whatsappShoot' },
-  { id: 'qr-standee', label: '9. QR Code Standee', icon: QrCode, entitlementKey: 'qrStandee' },
-  { id: 'scratch-cards', label: '10. Scratch Card Mgmt', icon: Gift, entitlementKey: 'scratchCard' },
-  { id: 'gst-billing', label: '11. GST Billing', icon: Receipt },
-  { id: 'quotation', label: '12. Quotation', icon: ClipboardList },
-  { id: 'enquiries', label: '13. Enquiries & Leads', icon: Inbox },
-  { id: 'website-analytics', label: '14. Website Analytics', icon: BarChart3 },
-  { id: 'qr-analytics', label: '15. QR Scan Analytics', icon: QrCode, entitlementKey: 'qrStandee' },
-  { id: 'campaign-reports', label: '16. Campaign Reports', icon: FileText, entitlementKey: 'monthlyReport' },
-  { id: 'package-details', label: '17. Package Details', icon: Package },
-  { id: 'package-expiry', label: '18. Package Expiry', icon: Clock },
-  { id: 'support', label: '19. Support & Help', icon: LifeBuoy },
+  { id: 'whatsapp-crm', label: '9. WhatsApp CRM', icon: MessageSquare, entitlementKey: 'customerDashboard' },
+  { id: 'qr-standee', label: '10. QR Code Standee', icon: QrCode, entitlementKey: 'qrStandee' },
+  { id: 'scratch-cards', label: '11. Scratch Card Mgmt', icon: Gift, entitlementKey: 'scratchCard' },
+  { id: 'gst-billing', label: '12. GST Billing', icon: Receipt },
+  { id: 'quotation', label: '13. Quotation', icon: ClipboardList },
+  { id: 'enquiries', label: '14. Enquiries & Leads', icon: Inbox },
+  { id: 'website-analytics', label: '15. Website Analytics', icon: BarChart3 },
+  { id: 'qr-analytics', label: '16. QR Scan Analytics', icon: QrCode, entitlementKey: 'qrStandee' },
+  { id: 'campaign-reports', label: '17. Campaign Reports', icon: FileText, entitlementKey: 'monthlyReport' },
+  { id: 'package-details', label: '18. Package Details', icon: Package },
+  { id: 'package-expiry', label: '19. Package Expiry', icon: Clock },
+  { id: 'support', label: '20. Support & Help', icon: LifeBuoy },
 ];
 
 export function RetailerDashboardClient() {
@@ -524,6 +526,13 @@ export function RetailerDashboardClient() {
             {['customers', 'tolee-shoot', 'whatsapp-shoot'].includes(activeSection) && (
               <RetailerCustomersAndShootsTab
                 section={activeSection}
+                listing={listing}
+                entitlementState={entitlementState}
+              />
+            )}
+
+            {activeSection === 'whatsapp-crm' && (
+              <RetailerWhatsappCrmTab
                 listing={listing}
                 entitlementState={entitlementState}
               />
