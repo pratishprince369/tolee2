@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { SHOW_PACKAGES } from '@/lib/expoFlags';
+import { RETAIL_HIDE_SIDEBAR_KEY, RETAIL_SIDEBAR_EVENT } from '@/components/MainLayoutWrapper';
 import {
   LayoutDashboard,
   Globe,
@@ -245,10 +246,26 @@ export function RetailerDashboardClient() {
   };
 
   const tourHighlightSection = tourOpen ? EXPO_GUIDED_TOUR_STEPS[tourStep]?.section : null;
+  const [hideMainMenu, setHideMainMenu] = useState(false);
+
+  useEffect(() => {
+    try {
+      setHideMainMenu(window.localStorage.getItem(RETAIL_HIDE_SIDEBAR_KEY) === '1');
+    } catch {}
+  }, []);
+
+  const toggleMainMenu = () => {
+    const next = !hideMainMenu;
+    setHideMainMenu(next);
+    try {
+      window.localStorage.setItem(RETAIL_HIDE_SIDEBAR_KEY, next ? '1' : '0');
+      window.dispatchEvent(new Event(RETAIL_SIDEBAR_EVENT));
+    } catch {}
+  };
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-black text-slate-800 dark:text-zinc-100 py-5 px-4 sm:px-6 pb-24">
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className={`${hideMainMenu ? 'max-w-full' : 'max-w-7xl'} mx-auto space-y-5`}>
         {/* DEMO SALES CONTROL BAR */}
         {isDemoMode && (
           <div className="rounded-3xl bg-gradient-to-r from-amber-500 via-amber-400 to-teal-500 p-[2px] shadow-md">
@@ -378,6 +395,13 @@ export function RetailerDashboardClient() {
                 <Bot className="w-3.5 h-3.5" /> Tolee AI Manager
               </Link>
             )}
+            <button
+              type="button"
+              onClick={toggleMainMenu}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:bg-slate-100 text-slate-700 dark:text-zinc-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>{hideMainMenu ? '☰ Show Menu' : '✕ Hide Menu'}</span>
+            </button>
             <button
               type="button"
               onClick={() => setRetailAiOpen(true)}

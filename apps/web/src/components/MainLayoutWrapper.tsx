@@ -1,8 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
+
+export const RETAIL_HIDE_SIDEBAR_KEY = 'tolee_retail_hide_sidebar';
+export const RETAIL_SIDEBAR_EVENT = 'tolee:retail-sidebar-toggle';
 
 /**
  * Routes where the main top branding header should NOT appear on mobile
@@ -45,10 +48,31 @@ export function MainLayoutWrapper({
   const pathname = usePathname();
   const isReels = pathname?.startsWith('/reels') || pathname?.startsWith('/reel');
   const isAIManager = pathname?.startsWith('/ai-manager');
+  const isRetailDashboard = pathname?.startsWith('/expo/dashboard');
   const isStandaloneMicrosite = isStandaloneMicrositeRoute(pathname);
   const isWorkspace = isReels || isAIManager;
   const hideMobileHeader = isMobileHeaderHiddenRoute(pathname);
 
+  const [hideRetailSidebar, setHideRetailSidebar] = useState(false);
+
+  useEffect(() => {
+    const sync = () => {
+      try {
+        setHideRetailSidebar(window.localStorage.getItem(RETAIL_HIDE_SIDEBAR_KEY) === '1');
+      } catch {
+        setHideRetailSidebar(false);
+      }
+    };
+    sync();
+    window.addEventListener(RETAIL_SIDEBAR_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(RETAIL_SIDEBAR_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, [pathname]);
+
+  const suppressSidebar = isWorkspace || isStandaloneMicrosite || (isRetailDashboard && hideRetailSidebar);
   const isChat = pathname?.startsWith('/chat');
 
   return (
@@ -63,10 +87,10 @@ export function MainLayoutWrapper({
             hideMobileHeader ? "pt-0 md:pt-16" : "pt-14 sm:pt-16"
           )
     )}>
-      {!isWorkspace && !isStandaloneMicrosite && sidebar}
+      {!suppressSidebar && sidebar}
       <div className={cn(
         "flex-grow w-full min-w-0 overflow-x-clip",
-        isWorkspace ? "h-full flex flex-col" : (!isStandaloneMicrosite && isAuthenticated && "lg:pl-64")
+        isWorkspace ? "h-full flex flex-col" : (!suppressSidebar && isAuthenticated && "lg:pl-64")
       )}>
         {children}
       </div>
