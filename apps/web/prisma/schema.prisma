@@ -4470,3 +4470,60 @@ model AdsWalletLedger {
 
   @@index([userId, createdAt])
 }
+
+model SalesProfile {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  name             String
+  email            String   @unique
+  commissionPct    Float    @default(10)
+  isActive         Boolean  @default(true)
+  createdByAdminId String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+model SalesPaymentLink {
+  id                    String    @id @default(cuid())
+  token                 String    @unique
+  salesUserId           String
+  customerEmail         String
+  businessLink          String?
+  durationMonths        Int
+  amount                Float
+  orderId               String?   @unique
+  status                String    @default("PENDING") // "PENDING" | "PAID" | "EXPIRED"
+  isRenewal             Boolean   @default(false)
+  targetListingId       String?
+  createdListingId      String?
+  tempPasswordEncrypted String?   @db.Text
+  expiresAt             DateTime
+  paidAt                DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([salesUserId, createdAt])
+  @@index([customerEmail])
+  @@index([status])
+}
+
+model SalesCustomer {
+  id                String    @id @default(cuid())
+  salesUserId       String
+  customerUserId    String    @unique
+  listingId         String?   @unique
+  customerEmail     String
+  durationMonths    Int
+  totalPaid         Float     @default(0)
+  startDate         DateTime
+  expiryDate        DateTime
+  status            String    @default("ACTIVE") // "ACTIVE" | "EXPIRED"
+  expiryAlertSentAt DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([salesUserId, expiryDate])
+  @@index([status])
+}
