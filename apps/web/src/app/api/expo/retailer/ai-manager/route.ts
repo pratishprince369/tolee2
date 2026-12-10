@@ -9,7 +9,8 @@ import {
   RETAIL_AI_MEMORY_TOOL_DEFINITIONS,
   executeRetailerAiTool,
 } from '@/lib/retailerAiTools';
-import { isRetailAiMemoryEnabled } from '@/lib/expoFlags';
+import { isAiApprovalCardsEnabled, isRetailAiMemoryEnabled } from '@/lib/expoFlags';
+import { createApprovalCard } from '@/lib/aiApprovalCards';
 import { translate } from '@/lib/i18n';
 import { getUserPreferredLanguage } from '@/lib/i18n/server';
 
@@ -298,7 +299,13 @@ STRICT RULES:
     ];
 
     const executedTools: Array<{ name: string; args: any; receipt: any }> = [];
-    let pendingAction: { toolName: string; args: any; summary: string } | null = null;
+    let pendingAction: {
+      toolName: string;
+      args: any;
+      summary: string;
+      approvalCardId?: string;
+      expiresAt?: string;
+    } | null = null;
     let finalText = '';
 
     const activeTools = memoryEnabled
@@ -348,11 +355,37 @@ STRICT RULES:
           if (imageUrl && fnName === 'add_product' && !parsedArgs.imageUrl) parsedArgs.imageUrl = imageUrl;
           if (imageUrl && fnName === 'manage_gallery' && !parsedArgs.mediaUrl) parsedArgs.mediaUrl = imageUrl;
 
-          pendingAction = {
-            toolName: fnName,
-            args: parsedArgs,
-            summary: formatPendingSummary(fnName, parsedArgs),
-          };
+          const summaryText = formatPendingSummary(fnName, parsedArgs);
+          if (isAiApprovalCardsEnabled(listingId)) {
+            const card = await createApprovalCard({
+              scope: 'RETAIL',
+              listingId,
+              userId: effectiveUserId,
+              toolName: fnName,
+              summary: summaryText,
+              payload: {
+                args: parsedArgs,
+                recipients: parsedArgs.customerPhone
+                  ? [{ name: parsedArgs.customerName || 'Customer', phone: parsedArgs.customerPhone }]
+                  : undefined,
+                message: parsedArgs.message || parsedArgs.offerLabel || undefined,
+                amount: parsedArgs.newPrice ?? parsedArgs.price ?? parsedArgs.expoPrice ?? undefined,
+              },
+            });
+            pendingAction = {
+              toolName: fnName,
+              args: parsedArgs,
+              summary: summaryText,
+              approvalCardId: card.id,
+              expiresAt: card.expiresAt.toISOString(),
+            };
+          } else {
+            pendingAction = {
+              toolName: fnName,
+              args: parsedArgs,
+              summary: summaryText,
+            };
+          }
           finalText = `Confirm karein:\n${pendingAction.summary}`;
           hitMutating = true;
           break;

@@ -3844,6 +3844,28 @@ model RetailerAiMemory {
   @@index([listingId, updatedAt])
 }
 
+model AiApprovalCard {
+  id         String    @id @default(cuid())
+  scope      String    @default("RETAIL") // RETAIL | TOLEE
+  listingId  String?
+  userId     String
+  toolName   String
+  summary    String    @db.Text
+  payload    Json      @default("{}")
+  status     String    @default("PENDING") // PENDING | APPROVED | EXECUTED | DENIED | EXPIRED | FAILED
+  denyReason String?   @db.Text
+  receipt    Json?
+  expiresAt  DateTime
+  approvedAt DateTime?
+  executedAt DateTime?
+  deniedAt   DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([userId, status, createdAt])
+  @@index([listingId, createdAt])
+}
+
 model ExpoActivityLog {
   id          String      @id @default(cuid())
   listingId   String

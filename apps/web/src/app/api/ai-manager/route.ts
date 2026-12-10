@@ -5,6 +5,8 @@ import { authOptions } from '@/lib/auth';
 import { apiRateLimiter } from '@/lib/rate-limit';
 import { searchLiveWeb, requiresLiveWebSearch } from '@/lib/web-search';
 import { getAIConfig } from '@/lib/ai-gateway/muse-config';
+import { isAiApprovalCardsEnabled } from '@/lib/expoFlags';
+import { createApprovalCard } from '@/lib/aiApprovalCards';
 
 export async function POST(request: Request) {
   try {
@@ -129,10 +131,23 @@ If the user's query does not require a post/ad draft (e.g. general question, cod
 
     const responseText = (parsedObj && typeof parsedObj.text === 'string') ? parsedObj.text : assistantOutput;
 
+    let approvalCardId: string | null = null;
+    if (isAiApprovalCardsEnabled(null) && parsedObj?.draft?.actionTool) {
+      const card = await createApprovalCard({
+        scope: 'TOLEE',
+        userId,
+        toolName: String(parsedObj.draft.actionTool),
+        summary: String(parsedObj.draft.summary || responseText).slice(0, 300),
+        payload: { args: parsedObj.draft },
+      }).catch(() => null);
+      approvalCardId = card?.id || null;
+    }
+
     return NextResponse.json({
       success: true,
       text: responseText,
-      draft: parsedObj?.draft || null
+      draft: parsedObj?.draft || null,
+      ...(approvalCardId ? { approvalCardId } : {}),
     });
 
   } catch (error: any) {

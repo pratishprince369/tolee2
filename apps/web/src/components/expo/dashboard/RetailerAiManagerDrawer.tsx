@@ -22,6 +22,12 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
   const [attachedUrl, setAttachedUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editCardText, setEditCardText] = useState('');
+  const [denyingCardId, setDenyingCardId] = useState<string | null>(null);
+  const [denyReasonText, setDenyReasonText] = useState('');
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditCards, setAuditCards] = useState<any[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -114,6 +120,73 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
     }
   };
 
+  const loadAuditHistory = async () => {
+    try {
+      const res = await fetch(`/api/ai/approval-cards?listingId=${encodeURIComponent(listing.id)}`, {
+        cache: 'no-store',
+      });
+      const d = await res.json().catch(() => null);
+      if (d?.success && Array.isArray(d.cards)) {
+        setAuditCards(d.cards);
+      }
+    } catch {}
+  };
+
+  const handleApprovalCard = async (
+    cardId: string,
+    action: 'ALLOW' | 'DENY' | 'EDIT',
+    extra?: { reason?: string; editedText?: string }
+  ) => {
+    setSending(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/ai/approval-cards', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          listingId: listing.id,
+          cardId,
+          action,
+          ...(extra?.reason ? { reason: extra.reason } : {}),
+          ...(extra?.editedText ? { editedText: extra.editedText } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setErrorMsg(data?.error || 'Approval action failed.');
+        return;
+      }
+      if (action === 'EDIT' && data.card) {
+        setEditingCardId(null);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.pendingAction?.approvalCardId === cardId
+              ? {
+                  ...m,
+                  pendingAction: {
+                    ...m.pendingAction,
+                    summary: data.card.summary,
+                    args: data.card.payload?.args || m.pendingAction.args,
+                    expiresAt: data.card.expiresAt,
+                  },
+                }
+              : m
+          )
+        );
+        return;
+      }
+      setDenyingCardId(null);
+      setDenyReasonText('');
+      await loadHistory();
+      if (data.mutated) onDataChanged();
+      if (auditOpen) void loadAuditHistory();
+    } catch {
+      setErrorMsg("Couldn't reach the AI service, please try again.");
+    } finally {
+      setSending(false);
+    }
+  };
+
   const handleConfirm = async (msgId: string, approve: boolean) => {
     setSending(true);
     setErrorMsg(null);
@@ -162,6 +235,18 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
             <div className="text-[10px] text-teal-100">Shop-scoped assistant • Products, Offers, WhatsApp, GST Bills</div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !auditOpen;
+                setAuditOpen(next);
+                if (next) void loadAuditHistory();
+              }}
+              className="px-2 py-1 rounded-lg bg-teal-500/40 hover:bg-teal-500 text-[10px] font-bold"
+              title="Approval Audit Log"
+            >
+              Audit
+            </button>
             <button type="button" onClick={handleClearChat} title="Clear chat" className="p-1.5 rounded-lg hover:bg-teal-500">
               <Trash2 className="w-4 h-4" />
             </button>
@@ -170,6 +255,30 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
             </button>
           </div>
         </div>
+
+        {auditOpen && (
+          <div className="px-4 py-2.5 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 max-h-44 overflow-y-auto space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] font-black uppercase text-slate-500">
+              <span>Approval Audit History ({auditCards.length})</span>
+              <button type="button" onClick={() => setAuditOpen(false)} className="underline">Close</button>
+            </div>
+            {auditCards.length === 0 ? (
+              <p className="text-[11px] text-slate-400">No approval cards recorded yet.</p>
+            ) : (
+              auditCards.map((c) => (
+                <div key={c.id} className="p-2 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-[11px] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold truncate">{c.summary}</div>
+                    {c.denyReason && <div className="text-[10px] text-rose-600">Reason: {c.denyReason}</div>}
+                  </div>
+                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 shrink-0">
+                    {c.status}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
 
         {/* Messages */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
@@ -226,7 +335,127 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
                   <div>{m.content}</div>
                 </div>
 
-                {!isUser && pending?.toolName && (
+                {!isUser && pending?.toolName && pending?.approvalCardId ? (
+                  <div className="max-w-[92%] p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-wide text-amber-800 dark:text-amber-300">
+                        Approval Card • 30m Expiry
+                      </span>
+                      {pending.expiresAt && (
+                        <span className="text-[10px] text-amber-700/80">
+                          Exp {new Date(pending.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-bold text-amber-950 dark:text-amber-100 whitespace-pre-wrap">
+                      {pending.summary}
+                    </div>
+                    {pending.args?.customerPhone && (
+                      <div className="text-[10px] text-slate-600 dark:text-zinc-300 bg-white/70 dark:bg-zinc-900/60 px-2.5 py-1.5 rounded-lg">
+                        Recipient: <strong>{pending.args.customerName || 'Customer'}</strong> ({pending.args.customerPhone})
+                      </div>
+                    )}
+
+                    {editingCardId === pending.approvalCardId ? (
+                      <div className="space-y-2">
+                        <textarea
+                          rows={2}
+                          value={editCardText}
+                          onChange={(e) => setEditCardText(e.target.value)}
+                          className="w-full text-[11px] p-2 rounded-lg border border-amber-300 bg-white dark:bg-zinc-900"
+                          placeholder="Edit message or label..."
+                        />
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            disabled={sending || !editCardText.trim()}
+                            onClick={() =>
+                              void handleApprovalCard(pending.approvalCardId, 'EDIT', { editedText: editCardText })
+                            }
+                            className="h-7 px-3 rounded-lg bg-teal-600 text-white text-[11px] font-bold"
+                          >
+                            Save &amp; Re-Confirm
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setEditingCardId(null)}
+                            className="h-7 px-2.5 rounded-lg text-[11px]"
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    ) : denyingCardId === pending.approvalCardId ? (
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          value={denyReasonText}
+                          onChange={(e) => setDenyReasonText(e.target.value)}
+                          placeholder="Optional reason for denying..."
+                          className="w-full text-[11px] px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white dark:bg-zinc-900"
+                        />
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            disabled={sending}
+                            onClick={() =>
+                              void handleApprovalCard(pending.approvalCardId, 'DENY', { reason: denyReasonText })
+                            }
+                            className="h-7 px-3 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
+                          >
+                            Confirm Deny
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setDenyingCardId(null)}
+                            className="h-7 px-2.5 rounded-lg text-[11px]"
+                          >
+                            Back
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          disabled={sending}
+                          onClick={() => void handleApprovalCard(pending.approvalCardId, 'ALLOW')}
+                          className="h-7 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] gap-1"
+                        >
+                          <CheckCircle2 className="w-3 h-3" /> Allow
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={sending}
+                          onClick={() => {
+                            setDenyingCardId(pending.approvalCardId);
+                            setDenyReasonText('');
+                          }}
+                          className="h-7 px-3 rounded-lg text-[11px] font-bold text-rose-700 border-rose-200"
+                        >
+                          Deny
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={sending}
+                          onClick={() => {
+                            setEditingCardId(pending.approvalCardId);
+                            setEditCardText(
+                              String(pending.args?.message || pending.args?.offerLabel || pending.args?.name || pending.summary || '')
+                            );
+                          }}
+                          className="h-7 px-3 rounded-lg text-[11px] font-bold"
+                        >
+                          Edit
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ) : !isUser && pending?.toolName ? (
                   <div className="max-w-[88%] p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 space-y-2">
                     <div className="text-[11px] font-bold text-amber-900 dark:text-amber-200">{pending.summary}</div>
                     <div className="flex flex-wrap gap-2">
@@ -249,7 +478,7 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
                       </Button>
                     </div>
                   </div>
-                )}
+                ) : null}
 
                 {!isUser && receiptSection && (
                   <button

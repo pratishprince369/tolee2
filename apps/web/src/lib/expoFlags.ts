@@ -24,3 +24,24 @@ export function isRetailAiMemoryEnabled(listingId?: string | null): boolean {
   const allowlist = envList.length > 0 ? envList : DEFAULT_TEST_MEMORY_LISTINGS;
   return allowlist.includes(listingId);
 }
+
+/**
+ * OpenMausBot Phase 2: AI Approval Cards (global default OFF).
+ * Enabled only for allowlisted test retailer listing(s) until verified.
+ */
+export const AI_APPROVAL_CARDS_ENABLED = false;
+
+const DEFAULT_TEST_APPROVAL_LISTINGS = ['cmx6dkobz0008hivquztpxd1m'];
+
+export function isAiApprovalCardsEnabled(listingId?: string | null): boolean {
+  if (AI_APPROVAL_CARDS_ENABLED || process.env.AI_APPROVAL_CARDS_ENABLED === 'true') {
+    return true;
+  }
+  if (!listingId) return false;
+  const envList = String(process.env.AI_APPROVAL_CARDS_TEST_LISTINGS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const allowlist = envList.length > 0 ? envList : DEFAULT_TEST_APPROVAL_LISTINGS;
+  return allowlist.includes(listingId);
+}
