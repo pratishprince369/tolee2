@@ -346,6 +346,10 @@ export type BooleanEntitlementKey =
 export interface ResolvedRetailerEntitlements {
   hasAssignment: boolean;
   isActive: boolean;
+  isTrial: boolean;
+  isFrozen: boolean;
+  trialEndsAt: Date | null;
+  renewalSoon: boolean;
   isInGracePeriod: boolean;
   isExpired: boolean;
   isSuspended: boolean;
@@ -366,7 +370,7 @@ export interface ResolvedRetailerEntitlements {
   canUseFeature: (key: BooleanEntitlementKey) => boolean;
 }
 
-const REMINDER_MILESTONES = [30, 15, 7, 1];
+const REMINDER_MILESTONES = [30, 15, 7, 3, 1];
 
 export async function resolveRetailerEntitlements(params: {
   userId?: string | null;
@@ -377,6 +381,10 @@ export async function resolveRetailerEntitlements(params: {
     return {
       hasAssignment: false,
       isActive: false,
+      isTrial: false,
+      isFrozen: false,
+      trialEndsAt: null,
+      renewalSoon: false,
       isInGracePeriod: false,
       isExpired: false,
       isSuspended: false,
@@ -442,18 +450,37 @@ export async function resolveRetailerEntitlements(params: {
           })
         : null;
 
+    const now = new Date();
+    const trialEndsAt = fallbackListing?.trialEndsAt ? new Date(fallbackListing.trialEndsAt) : null;
+    const isDemoListing = Boolean(fallbackListing?.isDemo);
+    const isLegacyPaid = Boolean(
+      fallbackListing &&
+        fallbackListing.paymentStatus === 'PAID' &&
+        (!fallbackListing.packageExpiryDate || new Date(fallbackListing.packageExpiryDate) > now)
+    );
+    const isActiveTrial = Boolean(!isDemoListing && trialEndsAt && trialEndsAt > now);
+    const isTrialExpired = Boolean(!isDemoListing && !isLegacyPaid && trialEndsAt && trialEndsAt <= now);
+    const isTrialExhausted = Boolean(!isDemoListing && !isLegacyPaid && fallbackListing?.paymentStatus === 'TRIAL_EXHAUSTED');
+    const isFrozen = Boolean(isTrialExpired || isTrialExhausted);
+    const isActive = Boolean(isDemoListing || isLegacyPaid || isActiveTrial);
+    const fallbackEnts = isActive ? normalizeEntitlements({ microWebsite: true, qrStandee: true, customerDashboard: true, toleeShoot: true, whatsappShoot: true, whatsappEnquiry: true, scratchCard: true, aiManager: true, monthlyReport: true }) : { ...EMPTY_ENTITLEMENTS };
+
     return {
       hasAssignment: false,
-      isActive: false,
+      isActive,
+      isTrial: isActiveTrial,
+      isFrozen,
+      trialEndsAt,
+      renewalSoon: false,
       isInGracePeriod: false,
-      isExpired: false,
+      isExpired: isFrozen,
       isSuspended: false,
       isCancelled: false,
-      daysRemaining: null,
+      daysRemaining: trialEndsAt ? Math.max(0, Math.ceil((trialEndsAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))) : null,
       expiryMode: 'READ_ONLY',
       assignment: null,
       listing: fallbackListing,
-      entitlements: { ...EMPTY_ENTITLEMENTS },
+      entitlements: fallbackEnts,
       usage: {
         toleeShootsThisMonth: 0,
         whatsappMessagesThisMonth: 0,
@@ -461,31 +488,38 @@ export async function resolveRetailerEntitlements(params: {
         productsCount: fallbackListing?.microsite?._count?.products || 0,
         galleryCount: fallbackListing?.microsite?._count?.gallery || 0,
       },
-      canEditMicrosite: Boolean(fallbackListing && !fallbackListing.packageExpiryDate),
-      canUseFeature: () => false,
+      canEditMicrosite: Boolean(fallbackListing && !isFrozen),
+      canUseFeature: (key) => Boolean(isActive && fallbackEnts[key]),
     };
   }
 
   const now = new Date();
+  const isTrialAssignment = assignment.assignedByEmail === 'FREE_TRIAL';
   const expiryDate = assignment.expiryDate ? new Date(assignment.expiryDate) : null;
-  const graceDays = assignment.package?.gracePeriodDays ?? 7;
-  const graceUntil = assignment.graceUntil
-    ? new Date(assignment.graceUntil)
-    : expiryDate
-      ? new Date(expiryDate.getTime() + graceDays * 24 * 60 * 60 * 1000)
-      : null;
+  const graceDays = isTrialAssignment ? 0 : (assignment.package?.gracePeriodDays ?? 7);
+  const graceUntil = isTrialAssignment
+    ? expiryDate
+    : assignment.graceUntil
+      ? new Date(assignment.graceUntil)
+      : expiryDate
+        ? new Date(expiryDate.getTime() + graceDays * 24 * 60 * 60 * 1000)
+        : null;
 
   const isSuspended = assignment.status === 'SUSPENDED';
   const isCancelled = assignment.status === 'CANCELLED';
   const pastExpiry = Boolean(expiryDate && now > expiryDate);
   const pastGrace = Boolean(graceUntil && now > graceUntil);
-  const isInGracePeriod = !isSuspended && !isCancelled && pastExpiry && !pastGrace;
+  const isInGracePeriod = !isTrialAssignment && !isSuspended && !isCancelled && pastExpiry && !pastGrace;
   const isExpired = assignment.status === 'EXPIRED' || (!isSuspended && !isCancelled && pastGrace);
   const isActive = assignment.status === 'ACTIVE' && !pastExpiry && !isSuspended && !isCancelled;
+  const isDemoListing = Boolean(assignment.listing?.isDemo);
+  const isTrial = Boolean(isTrialAssignment && isActive);
+  const isFrozen = Boolean(!isDemoListing && (isSuspended || isCancelled || (isExpired && !isInGracePeriod)));
 
   const daysRemaining = expiryDate
     ? Math.ceil((expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
     : null;
+  const renewalSoon = Boolean(!isTrialAssignment && isActive && daysRemaining !== null && daysRemaining <= 3);
 
   // Persist EXPIRED transition + send threshold reminder once if crossing milestone
   if (isExpired && assignment.status === 'ACTIVE') {
@@ -563,6 +597,10 @@ export async function resolveRetailerEntitlements(params: {
   return {
     hasAssignment: true,
     isActive,
+    isTrial,
+    isFrozen,
+    trialEndsAt: isTrialAssignment ? expiryDate : null,
+    renewalSoon,
     isInGracePeriod,
     isExpired,
     isSuspended,

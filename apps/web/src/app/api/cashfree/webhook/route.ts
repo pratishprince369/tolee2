@@ -316,14 +316,97 @@ export async function POST(req: NextRequest) {
         if (feePayment.status === 'PAID' || feePayment.status === 'USED') {
           return { duplicate: true, paymentId: feePayment.id };
         }
+        const now = new Date();
         await tx.listingFeePayment.update({
           where: { orderId },
           data: {
             status: 'PAID',
             cfPaymentId: cfPaymentId || feePayment.cfPaymentId,
-            webhookVerifiedAt: new Date(),
+            webhookVerifiedAt: now,
           },
         });
+
+        const months = feePayment.planType === 'YEARLY' ? 12 : 1;
+        let targetListing = feePayment.targetListingId
+          ? await tx.expoListing.findUnique({
+              where: { id: feePayment.targetListingId },
+              select: { id: true, userId: true, brandName: true, category: true, email: true },
+            })
+          : null;
+        if (!targetListing) {
+          targetListing = await tx.expoListing.findFirst({
+            where: { userId: feePayment.userId, isDemo: false },
+            orderBy: { createdAt: 'desc' },
+            select: { id: true, userId: true, brandName: true, category: true, email: true },
+          });
+        }
+
+        if (targetListing) {
+          const existingAssign = await tx.expoPackageAssignment.findFirst({
+            where: { listingId: targetListing.id },
+          });
+          const baseDate =
+            existingAssign &&
+            existingAssign.assignedByEmail !== 'FREE_TRIAL' &&
+            existingAssign.expiryDate &&
+            existingAssign.expiryDate.getTime() > now.getTime()
+              ? new Date(existingAssign.expiryDate)
+              : new Date(now);
+          baseDate.setMonth(baseDate.getMonth() + months);
+
+          await tx.expoListing.update({
+            where: { id: targetListing.id },
+            data: {
+              paymentStatus: 'PAID',
+              amountPaid: grossAmount || feePayment.amount,
+              paymentTxnId: cfPaymentId || orderId,
+              paymentDate: now,
+              packageExpiryDate: baseDate,
+              trialEndsAt: null,
+            },
+          });
+
+          const defaultPkg = await tx.expoPackage.findFirst({
+            where: { isActive: true },
+            orderBy: { price: 'asc' },
+          });
+
+          if (existingAssign) {
+            await tx.expoPackageAssignment.update({
+              where: { id: existingAssign.id },
+              data: {
+                status: 'ACTIVE',
+                expiryDate: baseDate,
+                graceUntil: null,
+                amountConfigured: grossAmount || feePayment.amount,
+                packageNameSnapshot: months === 12 ? 'Yearly Plan (₹12,000/yr)' : 'Monthly Plan (₹999/mo)',
+                assignedByEmail: 'CASHFREE_SUBSCRIPTION',
+                reminderSentDays: [],
+                ...(defaultPkg ? { entitlementsSnapshot: (defaultPkg.entitlements as any) || {} } : {}),
+              },
+            });
+          } else if (defaultPkg) {
+            await tx.expoPackageAssignment.create({
+              data: {
+                userId: targetListing.userId,
+                listingId: targetListing.id,
+                packageId: defaultPkg.id,
+                status: 'ACTIVE',
+                retailerEmail: targetListing.email || '',
+                businessName: targetListing.brandName,
+                businessCategory: targetListing.category || 'general',
+                packageNameSnapshot: months === 12 ? 'Yearly Plan (₹12,000/yr)' : 'Monthly Plan (₹999/mo)',
+                packageTierSnapshot: defaultPkg.tier,
+                amountConfigured: grossAmount || feePayment.amount,
+                entitlementsSnapshot: (defaultPkg.entitlements as any) || {},
+                activationDate: now,
+                expiryDate: baseDate,
+                assignedByEmail: 'CASHFREE_SUBSCRIPTION',
+              },
+            });
+          }
+        }
+
         return { duplicate: false, paymentId: feePayment.id, listingFeePaid: true };
       }
 

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { FREE_TRIAL_HOURS } from '@/lib/cashfree';
+import { normalizeEntitlements } from '@/lib/expoEntitlements';
 
 export const dynamic = 'force-dynamic';
 
@@ -96,35 +98,20 @@ export async function POST(req: Request) {
       listingFeeOrderId,
     } = body;
 
-    if (!listingFeeOrderId || !String(listingFeeOrderId).trim()) {
-      return NextResponse.json(
-        { success: false, error: 'Listing fee payment is required before creating a listing.' },
-        { status: 402 }
-      );
-    }
-
-    const feeOrderId = String(listingFeeOrderId).trim();
-    const verifiedFee = await prisma.listingFeePayment.findFirst({
-      where: {
-        orderId: feeOrderId,
-        userId,
-        status: 'PAID',
-        listingId: null,
-      },
-    });
-    if (!verifiedFee) {
-      return NextResponse.json(
-        { success: false, error: 'Listing fee payment is not verified or has already been used for another listing.' },
-        { status: 402 }
-      );
-    }
-
     if (!brandName?.trim() || !category || !productName?.trim() || !contactNumber || !city) {
       return NextResponse.json(
         { success: false, error: 'Brand name, category, product offer, phone number, and city are required.' },
         { status: 400 }
       );
     }
+
+    const userRow = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { trialUsedAt: true, email: true },
+    });
+    const now = new Date();
+    const grantFreeTrial = !userRow?.trialUsedAt;
+    const trialEndsAt = grantFreeTrial ? new Date(now.getTime() + FREE_TRIAL_HOURS * 60 * 60 * 1000) : null;
 
     // Generate unique slug
     let baseSlug = (customSlug || brandName)
@@ -146,25 +133,18 @@ export async function POST(req: Request) {
     const exp = Number(expoPrice) || orig;
     const computedDiscount = orig > exp ? Math.round(((orig - exp) / orig) * 100) : (discountPct || 0);
 
-    // Save in database inside transaction (atomically consume the 1-time listing fee payment)
+    // Save in database inside transaction (free listing creation + 1-time 24h free trial per account)
     const listing = await prisma.$transaction(async (tx) => {
-      // Ensure payment is still unused inside transaction (1 payment = 1 listing)
-      const lockCheck = await tx.listingFeePayment.findFirst({
-        where: { orderId: feeOrderId, userId, status: 'PAID', listingId: null },
-      });
-      if (!lockCheck) {
-        throw new Error('LISTING_FEE_ALREADY_USED');
-      }
-
-      let resolvedPackageId = packageId || null;
-      if (!resolvedPackageId) {
-        const defaultPkg = await tx.expoPackage.findFirst({
+      let resolvedPackage = packageId
+        ? await tx.expoPackage.findUnique({ where: { id: packageId } })
+        : null;
+      if (!resolvedPackage) {
+        resolvedPackage = await tx.expoPackage.findFirst({
           where: { isActive: true },
           orderBy: { price: 'asc' },
-          select: { id: true },
         });
-        resolvedPackageId = defaultPkg?.id || null;
       }
+      const resolvedPackageId = resolvedPackage?.id || null;
 
       const created = await tx.expoListing.create({
         data: {
@@ -203,11 +183,12 @@ export async function POST(req: Request) {
           tags: Array.isArray(tags) ? tags : [],
           features: Array.isArray(features) ? features : [],
           thumbnailUrl: thumbnailUrl || logoUrl || null,
-          amountPaid: verifiedFee.amount,
-          paymentStatus: 'PAID',
-          paymentTxnId: verifiedFee.cfPaymentId || feeOrderId,
-          paymentDate: verifiedFee.webhookVerifiedAt || new Date(),
-          listingFeeOrderId: feeOrderId,
+          amountPaid: 0,
+          paymentStatus: grantFreeTrial ? 'TRIAL' : 'TRIAL_EXHAUSTED',
+          paymentTxnId: null,
+          paymentDate: null,
+          trialEndsAt,
+          listingFeeOrderId: null,
           microsite: {
             create: {
               template: 'vcard-modern-1',
@@ -253,14 +234,32 @@ export async function POST(req: Request) {
         }
       });
 
-      await tx.listingFeePayment.update({
-        where: { id: lockCheck.id },
-        data: {
-          status: 'USED',
-          listingId: created.id,
-          consumedAt: new Date(),
-        },
-      });
+      if (grantFreeTrial && trialEndsAt) {
+        await tx.user.update({
+          where: { id: userId },
+          data: { trialUsedAt: now },
+        });
+        if (resolvedPackage) {
+          await tx.expoPackageAssignment.create({
+            data: {
+              userId,
+              listingId: created.id,
+              packageId: resolvedPackage.id,
+              status: 'ACTIVE',
+              retailerEmail: email?.trim() || userRow?.email || session?.user?.email || '',
+              businessName: brandName.trim(),
+              businessCategory: category.toLowerCase(),
+              packageNameSnapshot: 'Free Trial (24 Hours)',
+              packageTierSnapshot: resolvedPackage.tier,
+              amountConfigured: 0,
+              entitlementsSnapshot: normalizeEntitlements(resolvedPackage.entitlements) as any,
+              activationDate: now,
+              expiryDate: trialEndsAt,
+              assignedByEmail: 'FREE_TRIAL',
+            },
+          });
+        }
+      }
 
       return created;
     });

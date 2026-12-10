@@ -37,20 +37,6 @@ export default function CreateExpoListingWizard() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [showUrlInput, setShowUrlInput] = useState<{ logoUrl?: boolean; coverUrl?: boolean }>({});
 
-  // Cashfree Listing Fee Gate State
-  const [feeLoading, setFeeLoading] = useState(true);
-  const [feeConfigured, setFeeConfigured] = useState(false);
-  const [feeAmount, setFeeAmount] = useState(999);
-  const [paidFeeOrder, setPaidFeeOrder] = useState<{ orderId: string; amount: number } | null>(null);
-  const [feePayBusy, setFeePayBusy] = useState(false);
-  const [feePayError, setFeePayError] = useState<string | null>(null);
-  const [feePaySession, setFeePaySession] = useState<{
-    orderId: string;
-    amount: number;
-    qrCodeBase64?: string | null;
-    upiIntent?: string | null;
-  } | null>(null);
-
   // Form State
   const [formData, setFormData] = useState({
     // Step 1: Business Information
@@ -105,79 +91,6 @@ export default function CreateExpoListingWizard() {
     durationDays: number;
     features: string[];
   }>>([]);
-
-  useEffect(() => {
-    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-    const returnedOrderId = params?.get('order_id')?.trim();
-    if (returnedOrderId) {
-      setFeePaySession({ orderId: returnedOrderId, amount: feeAmount });
-    }
-    fetch('/api/cashfree/listing-fee')
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.success) {
-          setFeeConfigured(Boolean(d.isSandboxConfigured));
-          setFeeAmount(Number(d.feeAmount || 999));
-          if (d.paidPayment?.orderId) {
-            setPaidFeeOrder({ orderId: d.paidPayment.orderId, amount: Number(d.paidPayment.amount || 999) });
-            setFeePaySession(null);
-          }
-        }
-      })
-      .catch(() => {})
-      .finally(() => setFeeLoading(false));
-  }, []);
-
-  useEffect(() => {
-    if (!feePaySession?.orderId || paidFeeOrder) return;
-    const iv = setInterval(async () => {
-      try {
-        const res = await fetch(`/api/cashfree/listing-fee?orderId=${encodeURIComponent(feePaySession.orderId)}`);
-        const d = await res.json().catch(() => null);
-        if (d?.success && d?.payment?.status === 'PAID') {
-          setPaidFeeOrder({ orderId: d.payment.orderId, amount: Number(d.payment.amount || feeAmount) });
-          setFeePaySession(null);
-        }
-      } catch {}
-    }, 5000);
-    return () => clearInterval(iv);
-  }, [feePaySession?.orderId, paidFeeOrder, feeAmount]);
-
-  const handleInitiateListingFee = async () => {
-    setFeePayBusy(true);
-    setFeePayError(null);
-    try {
-      const res = await fetch('/api/cashfree/listing-fee', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      const d = await res.json().catch(() => null);
-      if (res.ok && d?.success) {
-        if (d.alreadyPaid) {
-          setPaidFeeOrder({ orderId: d.orderId, amount: Number(d.amount || feeAmount) });
-          return;
-        }
-        setFeePaySession({
-          orderId: d.orderId,
-          amount: Number(d.amount || feeAmount),
-        });
-        const { load } = await import('@cashfreepayments/cashfree-js');
-        const cashfree = await load({ mode: d.cashfreeEnv === 'production' ? 'production' : 'sandbox' });
-        if (!cashfree || !d.paymentSessionId) {
-          setFeePayError('Could not open payment checkout. Please try again.');
-          return;
-        }
-        await cashfree.checkout({ paymentSessionId: d.paymentSessionId, redirectTarget: '_self' });
-      } else {
-        setFeePayError(d?.error || 'Could not start fee payment. Please try again.');
-      }
-    } catch {
-      setFeePayError('Could not open payment checkout. Please try again.');
-    } finally {
-      setFeePayBusy(false);
-    }
-  };
 
   useEffect(() => {
     fetch('/api/expo/packages')
@@ -256,11 +169,10 @@ export default function CreateExpoListingWizard() {
     try {
       const payload = {
         ...formData,
-        listingFeeOrderId: paidFeeOrder?.orderId || '',
         originalPrice: Number(formData.originalPrice) || Number(formData.expoPrice),
         expoPrice: Number(formData.expoPrice),
         discountPct: Number(formData.discountPct) || 0,
-        amountPaid: formData.packagePrice,
+        amountPaid: 0,
         tags: formData.tags.split(',').map((s) => s.trim()).filter(Boolean),
         features: formData.features.split(',').map((s) => s.trim()).filter(Boolean),
       };
@@ -371,7 +283,7 @@ export default function CreateExpoListingWizard() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-black py-8 px-4 sm:px-6 lg:px-8 text-slate-800 dark:text-zinc-100">
-      <div className={`${paidFeeOrder && gmbStepDone ? 'max-w-6xl' : 'max-w-4xl'} mx-auto space-y-6`}>
+      <div className={`${gmbStepDone ? 'max-w-6xl' : 'max-w-4xl'} mx-auto space-y-6`}>
 
         {/* TOP BAR */}
         <div className="flex items-center justify-between">
@@ -387,70 +299,13 @@ export default function CreateExpoListingWizard() {
           </span>
         </div>
 
-        {/* LISTING FEE GATE (§1 & §2: locked until Cashfree webhook confirms payment) */}
-        {feeLoading ? (
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-8 text-center text-xs font-bold text-slate-500">
-            Checking listing fee status...
-          </div>
-        ) : !paidFeeOrder ? (
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-6 sm:p-8 shadow-sm space-y-5 max-w-xl mx-auto">
-            <div className="flex items-start gap-3">
-              <div className="p-2.5 rounded-2xl bg-teal-50 dark:bg-teal-950/50 text-teal-600">
-                <CreditCard className="w-6 h-6" />
-              </div>
-              <div>
-                <h2 className="text-lg font-black text-slate-900 dark:text-white">
-                  Expo Listing Fee — ₹{feeAmount}
-                </h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Pay the one-time listing registration fee to unlock the business listing form. One payment creates one listing.
-                </p>
-              </div>
-            </div>
-
-            {feePayError && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
-                {feePayError}
-              </div>
-            )}
-
-            {!feeConfigured ? (
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
-                Listing fee payment is currently unavailable. Please try again later or contact support.
-              </div>
-            ) : !feePaySession ? (
-              <Button
-                type="button"
-                disabled={feePayBusy}
-                onClick={handleInitiateListingFee}
-                className="w-full h-12 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-black text-sm"
-              >
-                {feePayBusy ? 'Creating Payment Order...' : `Pay ₹${feeAmount} Listing Fee`}
-              </Button>
-            ) : (
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700 text-center space-y-3">
-                <div className="text-xs font-black text-slate-900 dark:text-white">
-                  Verifying ₹{feePaySession.amount} Cashfree Payment
-                </div>
-                <div className="text-[11px] font-mono text-slate-500">Order: {feePaySession.orderId}</div>
-                <p className="text-[11px] text-slate-500">Waiting for Cashfree webhook confirmation to unlock the form...</p>
-                <Button
-                  type="button"
-                  disabled={feePayBusy}
-                  onClick={handleInitiateListingFee}
-                  className="w-full h-11 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-black text-xs"
-                >
-                  {feePayBusy ? 'Opening Checkout...' : `Pay ₹${feePaySession.amount} via Cashfree`}
-                </Button>
-              </div>
-            )}
-          </div>
-        ) : !gmbStepDone ? (
+        {/* FREE TRIAL FLOW (No upfront payment required) */}
+        {!gmbStepDone ? (
           <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-6 sm:p-8 shadow-sm space-y-5 max-w-xl mx-auto">
             <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300">
               <span className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                Fee paid (₹{paidFeeOrder.amount}) — Ready to build your microsite
+                24-Hour Free Trial included — Create your listing &amp; microsite free!
               </span>
             </div>
 
@@ -506,9 +361,8 @@ export default function CreateExpoListingWizard() {
             <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300">
               <span className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                Fee paid (₹{paidFeeOrder.amount}) — Listing form unlocked
+                Free Listing Creation — 24-Hour Free Trial of Retail CRM included
               </span>
-              <span className="font-mono text-[11px] opacity-80">{paidFeeOrder.orderId}</span>
             </div>
 
             {gmbNotice && (

@@ -241,3 +241,68 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }
+
+// PATCH: Super Admin manual trial extension/grant for a listing
+export async function PATCH(req: Request) {
+  try {
+    const admin = checkSuperAdmin();
+    if (!admin) {
+      return NextResponse.json({ success: false, error: 'Super Admin unauthorized' }, { status: 401 });
+    }
+    const body = await req.json().catch(() => null);
+    const listingId = String(body?.listingId || '').trim();
+    const hours = Math.min(24 * 90, Math.max(1, Number(body?.hours || 24)));
+    if (!listingId) {
+      return NextResponse.json({ success: false, error: 'listingId required' }, { status: 400 });
+    }
+    const listing = await prisma.expoListing.findUnique({
+      where: { id: listingId },
+      select: { id: true, userId: true, brandName: true, category: true, email: true },
+    });
+    if (!listing) {
+      return NextResponse.json({ success: false, error: 'Listing not found' }, { status: 404 });
+    }
+    const now = new Date();
+    const trialEndsAt = new Date(now.getTime() + hours * 60 * 60 * 1000);
+
+    await prisma.expoListing.update({
+      where: { id: listingId },
+      data: { paymentStatus: 'TRIAL', trialEndsAt },
+    });
+
+    const existingAssign = await prisma.expoPackageAssignment.findFirst({ where: { listingId } });
+    if (existingAssign) {
+      await prisma.expoPackageAssignment.update({
+        where: { id: existingAssign.id },
+        data: { status: 'ACTIVE', expiryDate: trialEndsAt, graceUntil: null, assignedByEmail: 'FREE_TRIAL' },
+      });
+    } else {
+      const defaultPkg = await prisma.expoPackage.findFirst({ where: { isActive: true }, orderBy: { price: 'asc' } });
+      if (defaultPkg) {
+        await prisma.expoPackageAssignment.create({
+          data: {
+            userId: listing.userId,
+            listingId,
+            packageId: defaultPkg.id,
+            status: 'ACTIVE',
+            retailerEmail: listing.email || '',
+            businessName: listing.brandName,
+            businessCategory: listing.category || 'general',
+            packageNameSnapshot: `Manual Trial (${hours}h)`,
+            packageTierSnapshot: defaultPkg.tier,
+            amountConfigured: 0,
+            entitlementsSnapshot: (defaultPkg.entitlements as any) || {},
+            activationDate: now,
+            expiryDate: trialEndsAt,
+            assignedByEmail: 'FREE_TRIAL',
+          },
+        });
+      }
+    }
+
+    return NextResponse.json({ success: true, listingId, trialEndsAt: trialEndsAt.toISOString() });
+  } catch (err: any) {
+    console.error('[PATCH /api/super-admin/expo]:', err);
+    return NextResponse.json({ success: false, error: 'Failed to extend trial' }, { status: 500 });
+  }
+}

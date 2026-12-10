@@ -63,6 +63,7 @@ model User {
   restrictionExpiresAt DateTime?
   lastLoginIp         String?
   lastLoginAt         DateTime?
+  trialUsedAt         DateTime?
   lastLoginDevice     String?
   isDemoAccount       Boolean  @default(false)
 
@@ -3535,6 +3536,7 @@ model ExpoListing {
   paymentTxnId      String?
   paymentDate       DateTime?
   packageExpiryDate DateTime?
+  trialEndsAt       DateTime?
   listingFeeOrderId String?
   cashfreeEnabled   Boolean           @default(false)
 
@@ -4425,6 +4427,8 @@ model ListingFeePayment {
   cfOrderId         String?
   cfPaymentId       String?
   status            String    @default("ACTIVE") // ACTIVE, PAID, USED
+  planType          String    @default("MONTHLY") // MONTHLY, YEARLY
+  targetListingId   String?
   listingId         String?   @unique
   env               String    @default("sandbox")
   webhookVerifiedAt DateTime?

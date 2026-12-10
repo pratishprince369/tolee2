@@ -56,10 +56,10 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
 
-    if (resolved.hasAssignment && !resolved.canUseFeature('customerDashboard') && !resolved.isInGracePeriod) {
+    if (resolved.isFrozen || (resolved.hasAssignment && !resolved.canUseFeature('customerDashboard') && !resolved.isInGracePeriod)) {
       return NextResponse.json(
-        { success: false, error: 'WhatsApp CRM is locked for your current package state.' },
-        { status: 403 }
+        { success: false, error: 'Your free trial or plan has expired. Please renew to continue.' },
+        { status: 402 }
       );
     }
 
@@ -264,10 +264,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
 
-    if (resolved.hasAssignment && !resolved.canUseFeature('customerDashboard') && !resolved.isInGracePeriod) {
+    if (resolved.isFrozen || (resolved.hasAssignment && !resolved.canUseFeature('customerDashboard') && !resolved.isInGracePeriod)) {
       return NextResponse.json(
-        { success: false, error: 'WhatsApp CRM is locked for your current package state.' },
-        { status: 403 }
+        { success: false, error: 'Your free trial or plan has expired. Please renew to continue.' },
+        { status: 402 }
       );
     }
 
@@ -411,10 +411,10 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
     }
 
-    if (resolved.hasAssignment && !resolved.canUseFeature('customerDashboard') && !resolved.isInGracePeriod) {
+    if (resolved.isFrozen || (resolved.hasAssignment && !resolved.canUseFeature('customerDashboard') && !resolved.isInGracePeriod)) {
       return NextResponse.json(
-        { success: false, error: 'WhatsApp CRM is locked for your current package state.' },
-        { status: 403 }
+        { success: false, error: 'Your free trial or plan has expired. Please renew to continue.' },
+        { status: 402 }
       );
     }
 

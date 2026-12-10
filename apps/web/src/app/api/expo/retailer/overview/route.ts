@@ -131,6 +131,10 @@ export async function GET(req: Request) {
       entitlementState: {
         hasAssignment: resolved.hasAssignment,
         isActive: resolved.isActive,
+        isTrial: resolved.isTrial,
+        isFrozen: resolved.isFrozen,
+        trialEndsAt: resolved.trialEndsAt,
+        renewalSoon: resolved.renewalSoon,
         isInGracePeriod: resolved.isInGracePeriod,
         isExpired: resolved.isExpired,
         isSuspended: resolved.isSuspended,

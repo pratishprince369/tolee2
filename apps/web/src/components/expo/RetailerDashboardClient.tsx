@@ -91,12 +91,66 @@ export function RetailerDashboardClient() {
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [retailAiOpen, setRetailAiOpen] = useState(false);
   const [hideMainMenu, setHideMainMenu] = useState(false);
+  const [subPayBusy, setSubPayBusy] = useState<'MONTHLY' | 'YEARLY' | null>(null);
+  const [subPayError, setSubPayError] = useState<string | null>(null);
+  const [subPayOrderId, setSubPayOrderId] = useState<string | null>(searchParams?.get('order_id')?.trim() || null);
+  const [renewalModalOpen, setRenewalModalOpen] = useState(false);
 
   useEffect(() => {
     try {
       setHideMainMenu(window.localStorage.getItem(RETAIL_HIDE_SIDEBAR_KEY) === '1');
     } catch {}
   }, []);
+
+  useEffect(() => {
+    if (!subPayOrderId) return;
+    const iv = window.setInterval(async () => {
+      try {
+        const res = await fetch(`/api/cashfree/listing-fee?orderId=${encodeURIComponent(subPayOrderId)}`, {
+          cache: 'no-store',
+        });
+        const d = await res.json().catch(() => null);
+        if (d?.success && d?.payment?.status === 'PAID') {
+          setSubPayOrderId(null);
+          setRenewalModalOpen(false);
+          void loadOverview(selectedListingId || undefined);
+        }
+      } catch {}
+    }, 4000);
+    return () => window.clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subPayOrderId, selectedListingId]);
+
+  const startSubscriptionCheckout = async (planType: 'MONTHLY' | 'YEARLY') => {
+    const lid = selectedListingId || data?.listing?.id;
+    if (!lid || subPayBusy) return;
+    setSubPayBusy(planType);
+    setSubPayError(null);
+    try {
+      const res = await fetch('/api/cashfree/listing-fee', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ planType, listingId: lid }),
+      });
+      const d = await res.json().catch(() => null);
+      if (!res.ok || !d?.success || !d?.paymentSessionId) {
+        setSubPayError(d?.error || 'Could not start payment checkout.');
+        return;
+      }
+      setSubPayOrderId(d.orderId);
+      const { load } = await import('@cashfreepayments/cashfree-js');
+      const cashfree = await load({ mode: d.cashfreeEnv === 'production' ? 'production' : 'sandbox' });
+      if (!cashfree) {
+        setSubPayError('Could not load Cashfree checkout.');
+        return;
+      }
+      await cashfree.checkout({ paymentSessionId: d.paymentSessionId, redirectTarget: '_self' });
+    } catch {
+      setSubPayError('Payment checkout could not be opened. Please try again.');
+    } finally {
+      setSubPayBusy(null);
+    }
+  };
 
   const toggleMainMenu = () => {
     const next = !hideMainMenu;
@@ -422,6 +476,40 @@ export function RetailerDashboardClient() {
           </div>
         </div>
 
+        {!isDemoMode && !entitlementState.isFrozen && entitlementState.isTrial && (
+          <div className="p-3.5 rounded-2xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 text-teal-900 dark:text-teal-200 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+            <span>
+              24-Hour Free Trial Active
+              {entitlementState.trialEndsAt
+                ? ` — Ends ${new Date(entitlementState.trialEndsAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setRenewalModalOpen(true)}
+              className="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-black"
+            >
+              Subscribe (₹999/mo or ₹12,000/yr)
+            </button>
+          </div>
+        )}
+
+        {!isDemoMode && !entitlementState.isFrozen && entitlementState.renewalSoon && (
+          <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              Your Retail CRM plan expires in {Math.max(Number(entitlementState.daysRemaining || 0), 0)} day(s). Renew now to avoid account freeze.
+            </span>
+            <button
+              type="button"
+              onClick={() => setRenewalModalOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-black"
+            >
+              Renew Now (₹999/mo)
+            </button>
+          </div>
+        )}
+
         {SHOW_PACKAGES && (entitlementState.isExpired || entitlementState.isSuspended || entitlementState.isInGracePeriod) && (
           <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -689,6 +777,78 @@ export function RetailerDashboardClient() {
                 {leadSaving ? 'Saving...' : 'Save Sales Follow-Up Lead'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+      {((!isDemoMode && entitlementState.isFrozen) || renewalModalOpen) && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                    {entitlementState.isFrozen
+                      ? 'Your Free Trial / Plan Has Expired'
+                      : 'Choose Your Retail CRM Plan'}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {entitlementState.isFrozen
+                      ? 'Your Retail CRM & dashboard are frozen, but your data and microsite stay safe. Pay to unlock immediately.'
+                      : 'Extend your Retail CRM access seamlessly with monthly or yearly billing.'}
+                  </p>
+                </div>
+              </div>
+              {!entitlementState.isFrozen && (
+                <button
+                  type="button"
+                  onClick={() => setRenewalModalOpen(false)}
+                  className="p-1 text-slate-400 hover:text-slate-700"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {subPayError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+                {subPayError}
+              </div>
+            )}
+
+            {subPayOrderId && (
+              <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span>Waiting for Cashfree webhook confirmation ({subPayOrderId})...</span>
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={Boolean(subPayBusy)}
+                onClick={() => void startSubscriptionCheckout('MONTHLY')}
+                className="w-full py-3 px-4 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-black text-sm disabled:opacity-60"
+              >
+                {subPayBusy === 'MONTHLY'
+                  ? 'Opening Cashfree Checkout...'
+                  : 'Continue using — Pay ₹999/month'}
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(subPayBusy)}
+                onClick={() => void startSubscriptionCheckout('YEARLY')}
+                className="w-full py-3 px-4 rounded-2xl border-2 border-teal-600 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 font-black text-sm disabled:opacity-60"
+              >
+                {subPayBusy === 'YEARLY'
+                  ? 'Opening Cashfree Checkout...'
+                  : 'Go for yearly package ₹12,000/year'}
+              </button>
+            </div>
           </div>
         </div>
       )}

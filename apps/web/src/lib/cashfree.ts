@@ -3,8 +3,12 @@ import crypto from 'node:crypto';
 export const CASHFREE_API_VERSION = '2023-08-01';
 export const CASHFREE_SANDBOX_BASE_URL = 'https://sandbox.cashfree.com/pg';
 export const CASHFREE_PRODUCTION_BASE_URL = 'https://api.cashfree.com/pg';
-// Single source of truth for Expo Listing Fee (₹999)
-export const LISTING_FEE_AMOUNT = 999;
+// Single source of truth for Expo Subscription Plans
+export const FREE_TRIAL_HOURS = 24;
+export const MONTHLY_PLAN_AMOUNT = 999;
+export const YEARLY_PLAN_AMOUNT = 12000;
+export const LISTING_FEE_AMOUNT = MONTHLY_PLAN_AMOUNT;
+export type SubscriptionPlanType = 'MONTHLY' | 'YEARLY';
 
 export function resolveCashfreeCustomerPhone(rawPhone?: string | null, seed?: string): string {
   const digits = String(rawPhone || '').replace(/\D/g, '').slice(-10);
