@@ -83,6 +83,7 @@ export function RetailerDashboardClient() {
   const [selectedListingId, setSelectedListingId] = useState<string>('');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
 
   // Guided Tour & Sales Lead Capture state
   const [tourOpen, setTourOpen] = useState(searchParams?.get('tour') === '1');
@@ -175,17 +176,22 @@ export function RetailerDashboardClient() {
 
   const loadOverview = async (lid?: string) => {
     setLoading(true);
+    setOverviewError(null);
     try {
       const qs = new URLSearchParams();
       if (lid) qs.set('listingId', lid);
       if (preferDemo) qs.set('demo', '1');
       const query = qs.toString() ? `?${qs.toString()}` : '';
       const res = await fetch(`/api/expo/retailer/overview${query}`, { cache: 'no-store' });
-      const json = await res.json();
-      if (json.success) {
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
         setData(json);
         if (json.listing?.id) setSelectedListingId(json.listing.id);
+      } else {
+        setOverviewError(json?.error || 'Could not load Retail Dashboard right now.');
       }
+    } catch {
+      setOverviewError('Network error while loading Retail Dashboard.');
     } finally {
       setLoading(false);
     }
@@ -287,6 +293,24 @@ export function RetailerDashboardClient() {
   const kpis = data?.kpis || {};
 
   if (!listing) {
+    if (overviewError) {
+      return (
+        <div className="min-h-screen bg-slate-50 dark:bg-black py-12 px-4">
+          <div className="max-w-xl mx-auto bg-white dark:bg-zinc-900 rounded-3xl border border-rose-200 dark:border-rose-900 p-8 text-center space-y-4">
+            <AlertTriangle className="w-10 h-10 text-rose-600 mx-auto" />
+            <h1 className="text-xl font-black">Unable to Load Retail Dashboard</h1>
+            <p className="text-xs text-slate-500 leading-relaxed">{overviewError}</p>
+            <button
+              type="button"
+              onClick={() => void loadOverview(selectedListingId || undefined)}
+              className="px-5 py-2.5 rounded-xl bg-teal-600 text-white text-xs font-black"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-black py-12 px-4">
         <div className="max-w-xl mx-auto bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-8 text-center space-y-4">

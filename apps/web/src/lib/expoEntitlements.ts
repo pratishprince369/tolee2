@@ -455,7 +455,7 @@ export async function resolveRetailerEntitlements(params: {
     const isDemoListing = Boolean(fallbackListing?.isDemo);
     const isLegacyPaid = Boolean(
       fallbackListing &&
-        fallbackListing.paymentStatus === 'PAID' &&
+        ['PAID', 'MANUAL_VERIFIED', 'COMPLETED'].includes(String(fallbackListing.paymentStatus || '')) &&
         (!fallbackListing.packageExpiryDate || new Date(fallbackListing.packageExpiryDate) > now)
     );
     const isActiveTrial = Boolean(!isDemoListing && trialEndsAt && trialEndsAt > now);
