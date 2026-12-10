@@ -3831,6 +3831,19 @@ model RetailerAiMessage {
   @@index([listingId, createdAt])
 }
 
+model RetailerAiMemory {
+  id        String   @id @default(cuid())
+  listingId String
+  userId    String
+  factKey   String
+  factValue String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([listingId, factKey])
+  @@index([listingId, updatedAt])
+}
+
 model ExpoActivityLog {
   id          String      @id @default(cuid())
   listingId   String

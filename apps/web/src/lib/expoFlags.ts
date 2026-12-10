@@ -3,3 +3,24 @@
  * (Silver, Gold, Platinum, Diamond) are visible to retail owners.
  */
 export const SHOW_PACKAGES = false;
+
+/**
+ * OpenMausBot Phase 1: Retail AI Shop Memory (global default OFF).
+ * Enabled only for allowlisted test retailer listing(s) until verified.
+ */
+export const RETAIL_AI_MEMORY_ENABLED = false;
+
+const DEFAULT_TEST_MEMORY_LISTINGS = ['cmx6dkobz0008hivquztpxd1m'];
+
+export function isRetailAiMemoryEnabled(listingId?: string | null): boolean {
+  if (RETAIL_AI_MEMORY_ENABLED || process.env.RETAIL_AI_MEMORY_ENABLED === 'true') {
+    return true;
+  }
+  if (!listingId) return false;
+  const envList = String(process.env.RETAIL_AI_MEMORY_TEST_LISTINGS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const allowlist = envList.length > 0 ? envList : DEFAULT_TEST_MEMORY_LISTINGS;
+  return allowlist.includes(listingId);
+}

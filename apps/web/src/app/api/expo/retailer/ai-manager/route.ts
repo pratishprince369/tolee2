@@ -6,8 +6,10 @@ import {
   MUTATING_TOOLS,
   READ_ONLY_TOOLS,
   RETAILER_AI_TOOL_DEFINITIONS,
+  RETAIL_AI_MEMORY_TOOL_DEFINITIONS,
   executeRetailerAiTool,
 } from '@/lib/retailerAiTools';
+import { isRetailAiMemoryEnabled } from '@/lib/expoFlags';
 import { translate } from '@/lib/i18n';
 import { getUserPreferredLanguage } from '@/lib/i18n/server';
 
@@ -78,7 +80,7 @@ function formatReceiptText(toolName: string, result: any): string {
   }
 }
 
-async function callNimWithTools(messages: any[]) {
+async function callNimWithTools(messages: any[], tools: any[] = RETAILER_AI_TOOL_DEFINITIONS) {
   const cfg = getAIConfig();
   const models = [cfg.primaryModel, cfg.fastModel, cfg.secondFallbackModel].filter(Boolean);
   const keys = cfg.apiKeys;
@@ -99,7 +101,7 @@ async function callNimWithTools(messages: any[]) {
           body: JSON.stringify({
             model,
             messages,
-            tools: RETAILER_AI_TOOL_DEFINITIONS,
+            tools,
             tool_choice: 'auto',
             temperature: 0.2,
             max_tokens: 1500,
@@ -250,6 +252,24 @@ export async function POST(req: Request) {
     });
     const orderedHistory = recentHistory.reverse();
 
+    const memoryEnabled = isRetailAiMemoryEnabled(listingId);
+    const savedMemories = memoryEnabled
+      ? await prisma.retailerAiMemory.findMany({
+          where: { listingId },
+          orderBy: { updatedAt: 'desc' },
+          take: 15,
+          select: { factKey: true, factValue: true },
+        })
+      : [];
+    const memoryBlock =
+      memoryEnabled && savedMemories.length > 0
+        ? `\n9. SAVED SHOP MEMORY (persisted facts for this shop):\n${savedMemories
+            .map((m) => `- ${m.factKey}: ${m.factValue}`)
+            .join('\n')}`
+        : memoryEnabled
+          ? '\n9. Shop Memory is active: if the owner asks you to remember a shop rule/preference, call save_shop_memory.'
+          : '';
+
     const systemPrompt = `You are the Retail AI Manager for "${access.listing.brandName}" (listingId: ${listingId}) inside Tolee Retailer Dashboard.
 STRICT RULES:
 1. Reply in the same language as the shop owner (Hinglish, Hindi, or English). Keep replies crisp and practical.
@@ -259,7 +279,7 @@ STRICT RULES:
 5. Irreversible actions (add_product, update_product_price, delete_product, manage_gallery, update_offer_or_pricing, send_whatsapp_message, issue_and_send_scratch_card, create_and_send_gst_bill): Call the tool with exact parameters so the system can show a Confirmation Card to the owner before executing. Do NOT claim an action is "done" before the owner confirms and a receipt is returned.
 6. If WhatsApp is disconnected (check via get_shop_overview), inform the owner clearly using "${translate(lang, 'retailAi.connectWhatsappPrompt')}" instead of claiming any send.
 7. Never invent a GSTIN or price — if missing, ask the owner.
-8. Never mention packages, plans, upgrades, or pricing tiers (Silver, Gold, Platinum, Diamond) to the retailer.`;
+8. Never mention packages, plans, upgrades, or pricing tiers (Silver, Gold, Platinum, Diamond) to the retailer.${memoryBlock}`;
 
     const llmMessages: any[] = [
       { role: 'system', content: systemPrompt },
@@ -281,8 +301,12 @@ STRICT RULES:
     let pendingAction: { toolName: string; args: any; summary: string } | null = null;
     let finalText = '';
 
+    const activeTools = memoryEnabled
+      ? [...RETAILER_AI_TOOL_DEFINITIONS, ...RETAIL_AI_MEMORY_TOOL_DEFINITIONS]
+      : RETAILER_AI_TOOL_DEFINITIONS;
+
     for (let round = 0; round < 3; round++) {
-      const { choice } = await callNimWithTools(llmMessages);
+      const { choice } = await callNimWithTools(llmMessages, activeTools);
       const toolCalls = Array.isArray(choice.tool_calls) ? choice.tool_calls : [];
 
       if (toolCalls.length === 0) {

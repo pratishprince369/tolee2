@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { isRetailAiMemoryEnabled } from '@/lib/expoFlags';
 import { getWhatsAppStatus, sendWhatsAppMessage } from '@/lib/whatsappConnection';
 import {
   buildNextInvoiceNumber,
@@ -16,6 +17,9 @@ export const READ_ONLY_TOOLS = new Set([
   'list_customers_and_leads',
   'get_qr_and_analytics',
   'get_gst_invoices',
+  'save_shop_memory',
+  'list_shop_memory',
+  'delete_shop_memory',
 ]);
 
 export const MUTATING_TOOLS = new Set([
@@ -28,6 +32,46 @@ export const MUTATING_TOOLS = new Set([
   'issue_and_send_scratch_card',
   'create_and_send_gst_bill',
 ]);
+
+export const RETAIL_AI_MEMORY_TOOL_DEFINITIONS = [
+  {
+    type: 'function',
+    function: {
+      name: 'save_shop_memory',
+      description: 'Save or update a shop preference, rule, or fact (e.g. delivery rule, timings, return policy) for this shop.',
+      parameters: {
+        type: 'object',
+        properties: {
+          factKey: { type: 'string', description: 'Short snake_case key, e.g. delivery_rule or shop_timings' },
+          factValue: { type: 'string', description: 'The shop rule or preference to remember' },
+        },
+        required: ['factKey', 'factValue'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_shop_memory',
+      description: 'List all saved shop memories/preferences for this shop.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_shop_memory',
+      description: 'Delete a saved shop memory by factKey.',
+      parameters: {
+        type: 'object',
+        properties: {
+          factKey: { type: 'string' },
+        },
+        required: ['factKey'],
+      },
+    },
+  },
+];
 
 export const RETAILER_AI_TOOL_DEFINITIONS = [
   {
@@ -748,6 +792,44 @@ export async function executeRetailerAiTool(
       pdfUrl: `${getBaseSiteUrl()}/api/expo/gst-invoices/${created.id}/pdf?token=${created.pdfToken}`,
       section: 'gst-billing',
     };
+  }
+
+  if (toolName === 'save_shop_memory' || toolName === 'list_shop_memory' || toolName === 'delete_shop_memory') {
+    if (!isRetailAiMemoryEnabled(listingId)) {
+      return { success: false, error: 'Shop memory feature is not enabled for this shop.' };
+    }
+    if (toolName === 'list_shop_memory') {
+      const items = await prisma.retailerAiMemory.findMany({
+        where: { listingId },
+        orderBy: { updatedAt: 'desc' },
+        take: 25,
+        select: { factKey: true, factValue: true, updatedAt: true },
+      });
+      return { success: true, memories: items };
+    }
+    if (toolName === 'delete_shop_memory') {
+      const key = String(args?.factKey || '').trim().toLowerCase().slice(0, 80);
+      if (!key) return { success: false, error: 'factKey is required.' };
+      await prisma.retailerAiMemory.deleteMany({ where: { listingId, factKey: key } });
+      return { success: true, deletedKey: key };
+    }
+    const factKey = String(args?.factKey || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 80);
+    const factValue = String(args?.factValue || '').trim().slice(0, 1000);
+    if (!factKey || !factValue) {
+      return { success: false, error: 'factKey and factValue are required.' };
+    }
+    const saved = await prisma.retailerAiMemory.upsert({
+      where: { listingId_factKey: { listingId, factKey } },
+      create: { listingId, userId: listing.userId, factKey, factValue },
+      update: { factValue },
+      select: { factKey: true, factValue: true },
+    });
+    return { success: true, memory: saved };
   }
 
   return { success: false, error: `Unknown tool: ${toolName}` };
