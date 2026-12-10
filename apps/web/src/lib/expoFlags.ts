@@ -45,3 +45,24 @@ export function isAiApprovalCardsEnabled(listingId?: string | null): boolean {
   const allowlist = envList.length > 0 ? envList : DEFAULT_TEST_APPROVAL_LISTINGS;
   return allowlist.includes(listingId);
 }
+
+/**
+ * OpenMausBot Phase 3: Connected Apps — Gmail (global default OFF).
+ * Enabled only for allowlisted test retailer listing(s) until verified.
+ */
+export const CONNECTED_APPS_GMAIL_ENABLED = false;
+
+const DEFAULT_TEST_GMAIL_LISTINGS = ['cmx6dkobz0008hivquztpxd1m'];
+
+export function isConnectedAppsGmailEnabled(listingId?: string | null): boolean {
+  if (CONNECTED_APPS_GMAIL_ENABLED || process.env.CONNECTED_APPS_GMAIL_ENABLED === 'true') {
+    return true;
+  }
+  if (!listingId) return false;
+  const envList = String(process.env.CONNECTED_APPS_GMAIL_TEST_LISTINGS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const allowlist = envList.length > 0 ? envList : DEFAULT_TEST_GMAIL_LISTINGS;
+  return allowlist.includes(listingId);
+}

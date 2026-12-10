@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
-import { isRetailAiMemoryEnabled } from '@/lib/expoFlags';
+import { isConnectedAppsGmailEnabled, isRetailAiMemoryEnabled } from '@/lib/expoFlags';
+import { searchShopGmail, sendShopGmail } from '@/lib/gmailConnectedService';
 import { getWhatsAppStatus, sendWhatsAppMessage } from '@/lib/whatsappConnection';
 import {
   buildNextInvoiceNumber,
@@ -20,6 +21,7 @@ export const READ_ONLY_TOOLS = new Set([
   'save_shop_memory',
   'list_shop_memory',
   'delete_shop_memory',
+  'search_shop_gmail',
 ]);
 
 export const MUTATING_TOOLS = new Set([
@@ -31,6 +33,7 @@ export const MUTATING_TOOLS = new Set([
   'send_whatsapp_message',
   'issue_and_send_scratch_card',
   'create_and_send_gst_bill',
+  'send_shop_gmail',
 ]);
 
 export const RETAIL_AI_MEMORY_TOOL_DEFINITIONS = [
@@ -68,6 +71,39 @@ export const RETAIL_AI_MEMORY_TOOL_DEFINITIONS = [
           factKey: { type: 'string' },
         },
         required: ['factKey'],
+      },
+    },
+  },
+];
+
+export const CONNECTED_GMAIL_TOOL_DEFINITIONS = [
+  {
+    type: 'function',
+    function: {
+      name: 'search_shop_gmail',
+      description: 'Search the shop owner connected Gmail inbox for bills, orders, or customer emails.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Gmail search query, e.g. invoice, order, or sender email' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'send_shop_gmail',
+      description: 'Draft and send an email from the shop connected Gmail (always requires Approval Card before sending).',
+      parameters: {
+        type: 'object',
+        properties: {
+          to: { type: 'string', description: 'Recipient email address' },
+          subject: { type: 'string', description: 'Email subject line' },
+          body: { type: 'string', description: 'Email body text' },
+        },
+        required: ['to', 'subject', 'body'],
       },
     },
   },
@@ -830,6 +866,24 @@ export async function executeRetailerAiTool(
       select: { factKey: true, factValue: true },
     });
     return { success: true, memory: saved };
+  }
+
+  if (toolName === 'search_shop_gmail') {
+    if (!isConnectedAppsGmailEnabled(listingId)) {
+      return { success: false, error: 'Gmail integration is not enabled for this shop.' };
+    }
+    return searchShopGmail(listingId, String(args?.query || 'in:inbox'));
+  }
+
+  if (toolName === 'send_shop_gmail') {
+    if (!isConnectedAppsGmailEnabled(listingId)) {
+      return { success: false, error: 'Gmail integration is not enabled for this shop.' };
+    }
+    return sendShopGmail(listingId, {
+      to: String(args?.to || ''),
+      subject: String(args?.subject || ''),
+      body: String(args?.body || ''),
+    });
   }
 
   return { success: false, error: `Unknown tool: ${toolName}` };

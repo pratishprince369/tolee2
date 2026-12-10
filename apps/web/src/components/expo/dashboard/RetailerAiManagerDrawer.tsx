@@ -28,6 +28,12 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
   const [denyReasonText, setDenyReasonText] = useState('');
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditCards, setAuditCards] = useState<any[]>([]);
+  const [gmailState, setGmailState] = useState<{
+    enabled: boolean;
+    connected: boolean;
+    email: string | null;
+    authUrl: string | null;
+  }>({ enabled: false, connected: false, email: null, authUrl: null });
   const fileRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -51,6 +57,21 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
   useEffect(() => {
     if (open && listing?.id) {
       loadHistory();
+      fetch(`/api/ai/connected-apps/gmail?listingId=${encodeURIComponent(listing.id)}`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d) => {
+          if (d?.success && d.enabled) {
+            setGmailState({
+              enabled: true,
+              connected: Boolean(d.connected),
+              email: d.email || null,
+              authUrl: d.authUrl || null,
+            });
+          } else {
+            setGmailState({ enabled: false, connected: false, email: null, authUrl: null });
+          }
+        })
+        .catch(() => {});
     }
   }, [open, listing?.id]);
 
@@ -255,6 +276,41 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
             </button>
           </div>
         </div>
+
+        {gmailState.enabled && (
+          <div className="px-4 py-2 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2 text-[11px]">
+            <span className="truncate text-slate-600 dark:text-zinc-300">
+              {gmailState.connected ? (
+                <>
+                  <strong className="text-emerald-700 dark:text-emerald-400">Gmail Connected</strong> ({gmailState.email})
+                </>
+              ) : (
+                'Gmail: Not connected'
+              )}
+            </span>
+            {gmailState.connected ? (
+              <button
+                type="button"
+                onClick={async () => {
+                  await fetch(`/api/ai/connected-apps/gmail?listingId=${encodeURIComponent(listing.id)}`, {
+                    method: 'DELETE',
+                  }).catch(() => {});
+                  setGmailState((prev) => ({ ...prev, connected: false, email: null }));
+                }}
+                className="text-[10px] font-bold text-rose-600 hover:underline shrink-0"
+              >
+                Disconnect
+              </button>
+            ) : gmailState.authUrl ? (
+              <a
+                href={gmailState.authUrl}
+                className="px-2.5 py-1 rounded-lg bg-teal-600 text-white text-[10px] font-black shrink-0"
+              >
+                Connect Gmail
+              </a>
+            ) : null}
+          </div>
+        )}
 
         {auditOpen && (
           <div className="px-4 py-2.5 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 max-h-44 overflow-y-auto space-y-1.5">

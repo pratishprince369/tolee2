@@ -3866,6 +3866,24 @@ model AiApprovalCard {
   @@index([listingId, createdAt])
 }
 
+model ConnectedAccount {
+  id                    String    @id @default(cuid())
+  listingId             String
+  userId                String
+  provider              String    @default("GMAIL")
+  accountEmail          String
+  scopes                String[]  @default([])
+  accessTokenEncrypted  String    @db.Text
+  refreshTokenEncrypted String?   @db.Text
+  tokenExpiresAt        DateTime?
+  status                String    @default("CONNECTED") // CONNECTED | DISCONNECTED
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([listingId, provider])
+  @@index([userId, provider])
+}
+
 model ExpoActivityLog {
   id          String      @id @default(cuid())
   listingId   String

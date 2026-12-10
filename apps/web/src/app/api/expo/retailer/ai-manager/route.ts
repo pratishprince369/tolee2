@@ -3,13 +3,18 @@ import { prisma } from '@/lib/prisma';
 import { verifyExpoListingAccess } from '@/lib/expoListingAuth';
 import { getAIConfig } from '@/lib/ai-gateway/muse-config';
 import {
+  CONNECTED_GMAIL_TOOL_DEFINITIONS,
   MUTATING_TOOLS,
   READ_ONLY_TOOLS,
   RETAILER_AI_TOOL_DEFINITIONS,
   RETAIL_AI_MEMORY_TOOL_DEFINITIONS,
   executeRetailerAiTool,
 } from '@/lib/retailerAiTools';
-import { isAiApprovalCardsEnabled, isRetailAiMemoryEnabled } from '@/lib/expoFlags';
+import {
+  isAiApprovalCardsEnabled,
+  isConnectedAppsGmailEnabled,
+  isRetailAiMemoryEnabled,
+} from '@/lib/expoFlags';
 import { createApprovalCard } from '@/lib/aiApprovalCards';
 import { translate } from '@/lib/i18n';
 import { getUserPreferredLanguage } from '@/lib/i18n/server';
@@ -44,6 +49,8 @@ function formatPendingSummary(toolName: string, args: any): string {
       return `Create GST Bill & Send PDF on WhatsApp to ${args.customerName} (${args.customerPhone}) — Items: ${(args.items || [])
         .map((i: any) => `${i.name} x${i.quantity} @ ₹${i.rate}`)
         .join(', ')}`;
+    case 'send_shop_gmail':
+      return `Send Gmail to ${args.to}\nSubject: ${args.subject}\nBody:\n${String(args.body || '').slice(0, 500)}`;
     default:
       return `${toolName}: ${JSON.stringify(args)}`;
   }
@@ -76,6 +83,8 @@ function formatReceiptText(toolName: string, result: any): string {
         .join('\n')}`;
     case 'create_and_send_gst_bill':
       return `Done ✓ GST Bill ${result.invoiceNumber} (₹${Number(result.grandTotal).toFixed(2)}) ban gaya aur WhatsApp par PDF bhej diya gaya.\n• Message ID: ${result.messageId}\n• PDF: ${result.pdfUrl}`;
+    case 'send_shop_gmail':
+      return `Done ✓ Email bhej diya gaya (${result.to})\n• Subject: ${result.subject}\n• Gmail ID: ${result.messageId}`;
     default:
       return `Done ✓ ${JSON.stringify(result)}`;
   }
@@ -308,9 +317,12 @@ STRICT RULES:
     } | null = null;
     let finalText = '';
 
-    const activeTools = memoryEnabled
-      ? [...RETAILER_AI_TOOL_DEFINITIONS, ...RETAIL_AI_MEMORY_TOOL_DEFINITIONS]
-      : RETAILER_AI_TOOL_DEFINITIONS;
+    const gmailEnabled = isConnectedAppsGmailEnabled(listingId);
+    const activeTools = [
+      ...RETAILER_AI_TOOL_DEFINITIONS,
+      ...(memoryEnabled ? RETAIL_AI_MEMORY_TOOL_DEFINITIONS : []),
+      ...(gmailEnabled ? CONNECTED_GMAIL_TOOL_DEFINITIONS : []),
+    ];
 
     for (let round = 0; round < 3; round++) {
       const { choice } = await callNimWithTools(llmMessages, activeTools);
