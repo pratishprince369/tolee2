@@ -143,15 +143,16 @@ export async function exchangeAndSaveGmailCode(params: {
 export async function getGmailConnectionStatus(listingId: string): Promise<{
   connected: boolean;
   email: string | null;
+  scopes: string[];
 }> {
   const acc = await prisma.connectedAccount.findUnique({
     where: { listingId_provider: { listingId, provider: 'GMAIL' } },
-    select: { status: true, accountEmail: true },
+    select: { status: true, accountEmail: true, scopes: true },
   });
   if (!acc || acc.status !== 'CONNECTED') {
-    return { connected: false, email: null };
+    return { connected: false, email: null, scopes: [] };
   }
-  return { connected: true, email: acc.accountEmail };
+  return { connected: true, email: acc.accountEmail, scopes: acc.scopes || [] };
 }
 
 export async function disconnectGmail(listingId: string): Promise<void> {
@@ -302,6 +303,21 @@ export async function sendShopGmail(
   });
   const sendJson = await sendRes.json().catch(() => null);
   if (!sendRes.ok || !sendJson?.id) {
+    const apiErrMsg = String(sendJson?.error?.message || '');
+    const apiReason = String(sendJson?.error?.errors?.[0]?.reason || '');
+    console.error('[sendShopGmail]', { listingId, status: sendRes.status, reason: apiReason, message: apiErrMsg });
+    if (/has not been used in project|is disabled/i.test(apiErrMsg) || apiReason === 'accessNotConfigured') {
+      return {
+        success: false,
+        error: 'Gmail API is disabled in the Google Cloud project. Enable Gmail API in Google Cloud Console and retry.',
+      };
+    }
+    if (sendRes.status === 403 || /insufficient|permission/i.test(apiErrMsg)) {
+      return {
+        success: false,
+        error: 'Gmail send permission is missing. Disconnect and reconnect Gmail to grant send permission.',
+      };
+    }
     return { success: false, error: 'Gmail send failed. Please reconnect Gmail if permissions expired.' };
   }
 

@@ -31,6 +31,7 @@ export async function GET(req: NextRequest) {
       enabled: true,
       connected: status.connected,
       email: status.email,
+      scopes: status.scopes,
       authUrl,
     });
   } catch (err: any) {
