@@ -29,7 +29,7 @@ export function isRetailAiMemoryEnabled(listingId?: string | null): boolean {
  * OpenMausBot Phase 2: AI Approval Cards (global default OFF).
  * Enabled only for allowlisted test retailer listing(s) until verified.
  */
-export const AI_APPROVAL_CARDS_ENABLED = false;
+export const AI_APPROVAL_CARDS_ENABLED = true;
 
 const DEFAULT_TEST_APPROVAL_LISTINGS = ['cmx6dkobz0008hivquztpxd1m'];
 
@@ -50,7 +50,7 @@ export function isAiApprovalCardsEnabled(listingId?: string | null): boolean {
  * OpenMausBot Phase 3: Connected Apps — Gmail (global default OFF).
  * Enabled only for allowlisted test retailer listing(s) until verified.
  */
-export const CONNECTED_APPS_GMAIL_ENABLED = false;
+export const CONNECTED_APPS_GMAIL_ENABLED = true;
 
 const DEFAULT_TEST_GMAIL_LISTINGS = ['cmx6dkobz0008hivquztpxd1m'];
 
