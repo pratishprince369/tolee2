@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Award,
   CheckCircle2,
@@ -11,10 +12,12 @@ import {
   Facebook,
   Instagram,
   Laptop,
+  Loader2,
   Mail,
   MapPin,
   Menu,
   MessageCircle,
+  Pencil,
   Percent,
   Phone,
   Search,
@@ -22,6 +25,7 @@ import {
   Sparkles,
   Star,
   Store,
+  Upload,
   X,
   Youtube,
   Zap,
@@ -83,8 +87,76 @@ export function Boutique79MicrositeView({
   isOffersScan = false,
   cashfreeActive = false,
 }: Boutique79MicrositeViewProps) {
+  const router = useRouter();
   const [effectiveCounterScan, setEffectiveCounterScan] = useState(isCounterScan);
   const [effectiveOffersScan, setEffectiveOffersScan] = useState(isOffersScan);
+  const [displayBrandName, setDisplayBrandName] = useState<string>(listing.brandName || '');
+  const [displayLogoUrl, setDisplayLogoUrl] = useState<string | null>(listing.logoUrl || listing.thumbnailUrl || null);
+  const [headerEditOpen, setHeaderEditOpen] = useState(false);
+  const [editNameDraft, setEditNameDraft] = useState<string>(listing.brandName || '');
+  const [editLogoDraft, setEditLogoDraft] = useState<string>(listing.logoUrl || listing.thumbnailUrl || '');
+  const [headerUploading, setHeaderUploading] = useState(false);
+  const [headerSaving, setHeaderSaving] = useState(false);
+  const [headerEditError, setHeaderEditError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDisplayBrandName(listing.brandName || '');
+    setDisplayLogoUrl(listing.logoUrl || listing.thumbnailUrl || null);
+  }, [listing.brandName, listing.logoUrl, listing.thumbnailUrl]);
+
+  const handleHeaderLogoUpload = async (file: File) => {
+    setHeaderUploading(true);
+    setHeaderEditError(null);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch('/api/upload', { method: 'POST', body: form });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.url) {
+        setHeaderEditError(data?.error || 'Could not upload logo image.');
+        return;
+      }
+      setEditLogoDraft(String(data.url));
+    } catch {
+      setHeaderEditError('Upload failed. Please try again.');
+    } finally {
+      setHeaderUploading(false);
+    }
+  };
+
+  const handleSaveHeader = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = editNameDraft.trim();
+    if (!cleanName) {
+      setHeaderEditError('Business name cannot be empty.');
+      return;
+    }
+    setHeaderSaving(true);
+    setHeaderEditError(null);
+    try {
+      const res = await fetch(`/api/expo/listings/${listing.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          brandName: cleanName,
+          logoUrl: editLogoDraft.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setHeaderEditError(data?.error || 'Could not update header details.');
+        return;
+      }
+      setDisplayBrandName(cleanName);
+      setDisplayLogoUrl(editLogoDraft.trim() || null);
+      setHeaderEditOpen(false);
+      router.refresh();
+    } catch {
+      setHeaderEditError('Network error while saving.');
+    } finally {
+      setHeaderSaving(false);
+    }
+  };
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     if (sp.get('scan') === '1') setEffectiveCounterScan(true);
@@ -300,23 +372,41 @@ export function Boutique79MicrositeView({
       {/* NAVBAR (Fixed at top) */}
       <header className="fixed top-0 left-0 right-0 z-40 bg-white/95 backdrop-blur border-b border-gray-100 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 h-20 flex items-center justify-between gap-3">
-          <Link href="#home" className="flex items-center gap-3 min-w-0">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border border-emerald-100 bg-white shrink-0 shadow-sm">
-              <SafeImage
-                src={listing.logoUrl || listing.thumbnailUrl}
-                alt={listing.brandName}
-                className="w-full h-full object-contain p-1"
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-emerald-600 to-teal-600 bg-clip-text text-transparent truncate">
-                {listing.brandName}
+          <div className="flex items-center gap-2 min-w-0">
+            <Link href="#home" className="flex items-center gap-3 min-w-0">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border border-emerald-100 bg-white shrink-0 shadow-sm">
+                <SafeImage
+                  src={displayLogoUrl}
+                  alt={displayBrandName}
+                  className="w-full h-full object-cover"
+                />
               </div>
-              {listing.subcategory && (
-                <div className="text-[11px] sm:text-xs text-gray-500 font-medium truncate">{listing.subcategory}</div>
-              )}
-            </div>
-          </Link>
+              <div className="min-w-0">
+                <div className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-emerald-600 to-teal-600 bg-clip-text text-transparent truncate">
+                  {displayBrandName}
+                </div>
+                {listing.subcategory && (
+                  <div className="text-[11px] sm:text-xs text-gray-500 font-medium truncate">{listing.subcategory}</div>
+                )}
+              </div>
+            </Link>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditNameDraft(displayBrandName);
+                  setEditLogoDraft(displayLogoUrl || '');
+                  setHeaderEditError(null);
+                  setHeaderEditOpen(true);
+                }}
+                title="Edit Header Logo & Business Name"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold shrink-0"
+              >
+                <Pencil className="w-3 h-3" />
+                <span className="hidden sm:inline">Edit Header</span>
+              </button>
+            )}
+          </div>
 
           <nav className="hidden md:flex items-center gap-1">
             {navItems.map((item) => (
@@ -1046,6 +1136,90 @@ export function Boutique79MicrositeView({
         >
           <MessageCircle className="w-6 h-6" />
         </a>
+      )}
+
+      {isOwner && headerEditOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-gray-200 max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-gray-900">Edit Microsite Header</h3>
+              <button
+                type="button"
+                onClick={() => setHeaderEditOpen(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {headerEditError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                {headerEditError}
+              </div>
+            )}
+
+            <form onSubmit={(e) => void handleSaveHeader(e)} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Business Name</label>
+                <input
+                  type="text"
+                  value={editNameDraft}
+                  onChange={(e) => setEditNameDraft(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  placeholder="Enter business name"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-gray-700">Header Logo</label>
+                <div className="flex items-center gap-3">
+                  <div className="w-14 h-14 rounded-full overflow-hidden border border-gray-200 bg-gray-50 shrink-0">
+                    <SafeImage src={editLogoDraft || null} alt="Logo preview" className="w-full h-full object-cover" />
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer">
+                    {headerUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                    <span>{headerUploading ? 'Uploading...' : 'Upload New Logo'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      disabled={headerUploading}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleHeaderLogoUpload(f);
+                      }}
+                    />
+                  </label>
+                </div>
+                <input
+                  type="url"
+                  value={editLogoDraft}
+                  onChange={(e) => setEditLogoDraft(e.target.value)}
+                  placeholder="Or paste logo image URL"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs text-gray-700"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setHeaderEditOpen(false)}
+                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={headerSaving || headerUploading}
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50"
+                >
+                  {headerSaving ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
