@@ -364,6 +364,7 @@ export function Boutique79MicrositeView({
       ) : (
         <StandeeLeadPopup
           listingId={listing.id}
+          slug={listing.slug}
           brandName={listing.brandName}
           logoUrl={listing.logoUrl || listing.thumbnailUrl}
           qrStandeeCode={qrStandeeCode}

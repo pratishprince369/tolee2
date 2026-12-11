@@ -22,6 +22,8 @@ export async function POST(req: Request) {
       mobileNumber,
       emailAddress,
       productInterest,
+      serviceCategory,
+      serviceName,
       message,
       preferredMethod,
       qrStandeeCode,
@@ -57,6 +59,27 @@ export async function POST(req: Request) {
       );
     }
 
+    const cleanServiceCategory = typeof serviceCategory === 'string' ? serviceCategory.trim() : '';
+    const cleanServiceName = typeof serviceName === 'string' ? serviceName.trim() : '';
+    const formattedService =
+      cleanServiceCategory && cleanServiceName
+        ? `${cleanServiceCategory} — ${cleanServiceName}`
+        : null;
+
+    if (
+      listing.slug === 'she-and-he-family-salon' &&
+      leadSource === 'Standee QR scan' &&
+      !formattedService
+    ) {
+      return NextResponse.json(
+        { success: false, error: 'Please select a service' },
+        { status: 400 }
+      );
+    }
+
+    const resolvedProductInterest =
+      formattedService || (typeof productInterest === 'string' ? productInterest.trim() : '');
+
     // Dedupe ExpoEnquiry per shop (listingId) + normalized phone (either +91XXXXXXXXXX or 10-digit)
     const existingEnquiry = await prisma.expoEnquiry.findFirst({
       where: {
@@ -76,7 +99,7 @@ export async function POST(req: Request) {
           mobileNumber: phoneCheck.fullPlus91,
           source: leadSource,
           ...(emailAddress?.trim() ? { emailAddress: emailAddress.trim() } : {}),
-          ...(productInterest?.trim() ? { productInterest: productInterest.trim() } : {}),
+          ...(resolvedProductInterest ? { productInterest: resolvedProductInterest } : {}),
           ...(message?.trim() ? { message: message.trim() } : {}),
           updatedAt: new Date(),
         },
@@ -92,7 +115,7 @@ export async function POST(req: Request) {
           customerName: nameCheck.name,
           mobileNumber: phoneCheck.fullPlus91,
           emailAddress: emailAddress?.trim() || null,
-          productInterest: productInterest?.trim() || 'Offers & Updates',
+          productInterest: resolvedProductInterest || 'Offers & Updates',
           message: message?.trim() || 'Standee QR scan follow & offers subscription.',
           preferredMethod: preferredMethod || 'whatsapp',
           source: leadSource,
@@ -109,10 +132,20 @@ export async function POST(req: Request) {
         listingId: listing.id,
         OR: [{ phone: phoneCheck.fullPlus91 }, { phone: phoneCheck.digits10 }],
       },
-      select: { id: true },
+      select: { id: true, notes: true },
     });
 
+    const serviceNote = formattedService ? `Service: ${formattedService}` : null;
+
     if (existingCust) {
+      const nextNotes = serviceNote
+        ? existingCust.notes?.includes(serviceNote)
+          ? existingCust.notes
+          : existingCust.notes?.trim()
+            ? `${serviceNote}\n${existingCust.notes.trim()}`
+            : serviceNote
+        : undefined;
+
       await prisma.retailerCustomer.update({
         where: { id: existingCust.id },
         data: {
@@ -123,6 +156,7 @@ export async function POST(req: Request) {
           toleeShootOptIn: true,
           lastInteractionAt: new Date(),
           ...(emailAddress?.trim() ? { email: emailAddress.trim() } : {}),
+          ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
         },
       });
     } else {
@@ -136,6 +170,7 @@ export async function POST(req: Request) {
           source: leadSource,
           whatsappOptIn: true,
           toleeShootOptIn: true,
+          ...(serviceNote ? { notes: serviceNote } : {}),
         },
       });
     }
@@ -189,7 +224,7 @@ export async function POST(req: Request) {
         data: {
           userId: listing.userId,
           type: 'expo_enquiry',
-          message: `New ${leadSource} Lead from ${nameCheck.name} for ${listing.brandName}. Mobile: ${phoneCheck.fullPlus91}`,
+          message: `New ${leadSource} Lead from ${nameCheck.name} for ${listing.brandName}. Mobile: ${phoneCheck.fullPlus91}${formattedService ? ` | Service: ${formattedService}` : ''}`,
           link: `/expo/dashboard?section=enquiries`,
         },
       })
