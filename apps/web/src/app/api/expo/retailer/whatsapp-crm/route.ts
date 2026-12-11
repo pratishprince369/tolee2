@@ -31,12 +31,25 @@ function phoneMatchKey(raw: string | null | undefined): string {
   return digits.length >= 10 ? digits.slice(-10) : digits;
 }
 
-// GET /api/expo/retailer/whatsapp-crm?listingId=...&q=...&customerId=...&sync=1&ensureWebhook=1
+const DEFAULT_PRESET_TAGS = [
+  { name: 'VIP', color: '#f59e0b' },
+  { name: 'New', color: '#3b82f6' },
+  { name: 'Pending Payment', color: '#ef4444' },
+  { name: 'Regular', color: '#10b981' },
+];
+
+function sanitizeTagColor(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return /^#[0-9a-fA-F]{6}$/.test(s) ? s : '#10b981';
+}
+
+// GET /api/expo/retailer/whatsapp-crm?listingId=...&q=...&tag=...&customerId=...&sync=1&ensureWebhook=1
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const listingId = searchParams.get('listingId');
     const q = (searchParams.get('q') || '').trim();
+    const tagFilter = (searchParams.get('tag') || '').trim();
     const customerId = (searchParams.get('customerId') || '').trim();
     const shouldSync = searchParams.get('sync') === '1';
     const shouldEnsureWebhook = searchParams.get('ensureWebhook') === '1';
@@ -86,8 +99,11 @@ export async function GET(req: Request) {
         { notes: { contains: q, mode: 'insensitive' } },
       ];
     }
+    if (tagFilter) {
+      where.tags = { has: tagFilter };
+    }
 
-    const [customers, chats, whatsappConfig] = await Promise.all([
+    const [customers, chats, whatsappConfig, existingTagDefs] = await Promise.all([
       prisma.retailerCustomer.findMany({
         where,
         orderBy: [{ lastInteractionAt: 'desc' }, { updatedAt: 'desc' }],
@@ -116,7 +132,32 @@ export async function GET(req: Request) {
           mode: true,
         },
       }),
+      prisma.retailerTag.findMany({
+        where: { listingId: resolved.listing.id, ownerUserId: userId },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true, name: true, color: true },
+      }),
     ]);
+
+    let tagDefs = existingTagDefs;
+    if (tagDefs.length === 0) {
+      await prisma.retailerTag
+        .createMany({
+          data: DEFAULT_PRESET_TAGS.map((t) => ({
+            listingId: resolved.listing!.id,
+            ownerUserId: userId,
+            name: t.name,
+            color: t.color,
+          })),
+          skipDuplicates: true,
+        })
+        .catch(() => {});
+      tagDefs = await prisma.retailerTag.findMany({
+        where: { listingId: resolved.listing.id, ownerUserId: userId },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true, name: true, color: true },
+      });
+    }
 
     const chatByPhoneKey = new Map<string, (typeof chats)[number]>();
     for (const ch of chats) {
@@ -208,6 +249,7 @@ export async function GET(req: Request) {
       success: true,
       customers: enrichedCustomers,
       messages,
+      tagDefs,
       syncSummary,
       whatsappStatus: whatsappConfig
         ? {
@@ -227,10 +269,11 @@ export async function GET(req: Request) {
   }
 }
 
-// POST /api/expo/retailer/whatsapp-crm — manual 1-to-1 reply only
+// POST /api/expo/retailer/whatsapp-crm — manual 1-to-1 reply OR tag management
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => null);
+    const action = typeof body?.action === 'string' ? body.action.trim() : '';
     const listingId = typeof body?.listingId === 'string' ? body.listingId : null;
     const customerId = typeof body?.customerId === 'string' ? body.customerId.trim() : '';
     const messageText = typeof body?.messageText === 'string' ? body.messageText.trim() : '';
@@ -239,6 +282,91 @@ export async function POST(req: Request) {
     const userId = actor.userId;
     if (!userId) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (action === 'CREATE_TAG' || action === 'UPDATE_TAG' || action === 'DELETE_TAG') {
+      const resolved = await resolveRetailerEntitlements({ userId, listingId });
+      if (
+        !resolved.listing ||
+        resolved.listing.userId !== userId ||
+        Boolean(resolved.listing.isDemo) !== actor.isDemoActor
+      ) {
+        return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
+      }
+      const shopId = resolved.listing.id;
+
+      if (action === 'CREATE_TAG') {
+        const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 32) : '';
+        if (!name) {
+          return NextResponse.json({ success: false, error: 'Tag name is required' }, { status: 400 });
+        }
+        const color = sanitizeTagColor(body?.color);
+        const tag = await prisma.retailerTag.upsert({
+          where: { listingId_name: { listingId: shopId, name } },
+          create: { listingId: shopId, ownerUserId: userId, name, color },
+          update: { color },
+          select: { id: true, name: true, color: true },
+        });
+        return NextResponse.json({ success: true, tag });
+      }
+
+      if (action === 'UPDATE_TAG') {
+        const tagId = typeof body?.tagId === 'string' ? body.tagId.trim() : '';
+        const newName = typeof body?.name === 'string' ? body.name.trim().slice(0, 32) : '';
+        const color = sanitizeTagColor(body?.color);
+        if (!tagId || !newName) {
+          return NextResponse.json({ success: false, error: 'tagId and name are required' }, { status: 400 });
+        }
+        const existing = await prisma.retailerTag.findFirst({
+          where: { id: tagId, listingId: shopId, ownerUserId: userId },
+          select: { id: true, name: true },
+        });
+        if (!existing) {
+          return NextResponse.json({ success: false, error: 'Tag not found' }, { status: 404 });
+        }
+        const updated = await prisma.retailerTag.update({
+          where: { id: existing.id },
+          data: { name: newName, color },
+          select: { id: true, name: true, color: true },
+        });
+        if (existing.name !== newName) {
+          const affected = await prisma.retailerCustomer.findMany({
+            where: { listingId: shopId, ownerUserId: userId, tags: { has: existing.name } },
+            select: { id: true, tags: true },
+          });
+          for (const cust of affected) {
+            const nextTags = Array.from(new Set(cust.tags.map((t) => (t === existing.name ? newName : t))));
+            await prisma.retailerCustomer.update({ where: { id: cust.id }, data: { tags: nextTags } });
+          }
+        }
+        return NextResponse.json({ success: true, tag: updated });
+      }
+
+      if (action === 'DELETE_TAG') {
+        const tagId = typeof body?.tagId === 'string' ? body.tagId.trim() : '';
+        if (!tagId) {
+          return NextResponse.json({ success: false, error: 'tagId is required' }, { status: 400 });
+        }
+        const existing = await prisma.retailerTag.findFirst({
+          where: { id: tagId, listingId: shopId, ownerUserId: userId },
+          select: { id: true, name: true },
+        });
+        if (!existing) {
+          return NextResponse.json({ success: false, error: 'Tag not found' }, { status: 404 });
+        }
+        await prisma.retailerTag.delete({ where: { id: existing.id } });
+        const affected = await prisma.retailerCustomer.findMany({
+          where: { listingId: shopId, ownerUserId: userId, tags: { has: existing.name } },
+          select: { id: true, tags: true },
+        });
+        for (const cust of affected) {
+          await prisma.retailerCustomer.update({
+            where: { id: cust.id },
+            data: { tags: cust.tags.filter((t) => t !== existing.name) },
+          });
+        }
+        return NextResponse.json({ success: true });
+      }
     }
 
     if (!customerId || !messageText) {
@@ -431,8 +559,20 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ success: false, error: 'Customer not found' }, { status: 404 });
     }
 
-    const rawNotes = typeof body?.notes === 'string' ? body.notes.trim() : '';
-    const normalizedNotes = rawNotes ? rawNotes.slice(0, 4000) : null;
+    const dataUpdate: Record<string, unknown> = {};
+    if (body?.notes !== undefined) {
+      const rawNotes = typeof body?.notes === 'string' ? body.notes.trim() : '';
+      dataUpdate.notes = rawNotes ? rawNotes.slice(0, 4000) : null;
+    }
+    if (Array.isArray(body?.tags)) {
+      dataUpdate.tags = Array.from(
+        new Set(
+          body.tags
+            .map((t: unknown) => (typeof t === 'string' ? t.trim().slice(0, 32) : ''))
+            .filter(Boolean)
+        )
+      ).slice(0, 15);
+    }
 
     await prisma.retailerCustomer.updateMany({
       where: {
@@ -440,9 +580,7 @@ export async function PATCH(req: Request) {
         listingId: resolved.listing.id,
         ownerUserId: userId,
       },
-      data: {
-        notes: normalizedNotes,
-      },
+      data: dataUpdate,
     });
 
     const updated = await prisma.retailerCustomer.findFirst({
