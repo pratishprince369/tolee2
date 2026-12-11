@@ -240,7 +240,9 @@ export function calculateGstInvoice(params: {
   customerGstin?: string | null;
   customerState?: string | null;
   items: GstLineInput[];
+  withoutGst?: boolean;
 }): GstCalculationResult {
+  const isWithoutGst = Boolean(params.withoutGst);
   const sellerStateCode = getStateCode(params.sellerGstin) || getStateCode(params.sellerState) || '27';
   const customerStateCode =
     getStateCode(params.customerGstin || '') ||
@@ -266,9 +268,9 @@ export function calculateGstInvoice(params: {
     const gross = r2(quantity * rate);
     const discount = Math.min(gross, Math.max(0, Number(raw.discount) || 0));
     const taxableValue = r2(Math.max(0, gross - discount));
-    const taxPercent = Math.max(0, Number(raw.taxPercent) || 0);
+    const taxPercent = isWithoutGst ? 0 : Math.max(0, Number(raw.taxPercent) || 0);
 
-    const rawTaxPaise = Math.round((taxableValue * taxPercent / 100) * 100);
+    const rawTaxPaise = isWithoutGst ? 0 : Math.round((taxableValue * taxPercent / 100) * 100);
     const lineTax = rawTaxPaise / 100;
 
     let cgstAmount = 0;
@@ -630,6 +632,7 @@ export function buildUpiPayLink(invoice: {
 export async function generateGstInvoicePdfBase64(invoice: {
   invoiceNumber: string;
   invoiceDate: Date | string;
+  gstMode?: string | null;
   sellerName: string;
   sellerGstin: string;
   sellerState: string;
@@ -697,17 +700,24 @@ export async function generateGstInvoicePdfBase64(invoice: {
   const addrLines = addrText ? doc.splitTextToSize(addrText, innerW - 6).slice(0, 2) : [];
   const headerH = 26 + addrLines.length * 3.8;
   doc.setFillColor(13, 148, 136);
+  const isWithoutGst = invoice.gstMode === 'WITHOUT_GST' || !String(invoice.sellerGstin || '').trim();
   doc.roundedRect(M, y, innerW, headerH, 2.5, 2.5, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(12.5);
   doc.setFont('helvetica', 'bold');
   doc.text(invoice.sellerName.slice(0, 28), M + 3.5, y + 6.5);
   doc.setFontSize(8.5);
-  doc.text('TAX INVOICE', W - M - 3.5, y + 6.5, { align: 'right' });
+  doc.text(isWithoutGst ? 'INVOICE' : 'TAX INVOICE', W - M - 3.5, y + 6.5, { align: 'right' });
 
   doc.setFontSize(7.8);
   doc.setFont('helvetica', 'normal');
-  doc.text(`GSTIN: ${invoice.sellerGstin}  |  State: ${invoice.sellerState} (${invoice.sellerStateCode})`, M + 3.5, y + 12);
+  doc.text(
+    isWithoutGst
+      ? `State: ${invoice.sellerState || 'India'}  |  GST Not Applicable`
+      : `GSTIN: ${invoice.sellerGstin}  |  State: ${invoice.sellerState} (${invoice.sellerStateCode})`,
+    M + 3.5,
+    y + 12
+  );
   doc.text(`Bill No: ${invoice.invoiceNumber}   |   Date: ${formatDateGST(invoice.invoiceDate)}`, M + 3.5, y + 16.5);
   if (addrLines.length > 0) {
     doc.setFontSize(7.2);
@@ -727,8 +737,15 @@ export async function generateGstInvoicePdfBase64(invoice: {
   doc.setFont('helvetica', 'normal');
   doc.text(`${invoice.customerName} (${invoice.customerPhone})`, M + 16, y + 5);
   doc.setFontSize(7.5);
-  doc.text(`Place of Supply: ${invoice.placeOfSupply} (${invoice.customerStateCode})`, M + 3, y + 10);
-  doc.text(invoice.customerGstin ? `Customer GSTIN: ${invoice.customerGstin}` : 'Buyer Type: Unregistered (B2C)', M + 3, y + 14.5);
+  if (isWithoutGst) {
+    if (invoice.placeOfSupply) {
+      doc.text(`Place of Supply: ${invoice.placeOfSupply}`, M + 3, y + 10);
+    }
+    doc.text('Tax Regime: GST Not Applicable', M + 3, y + 14.5);
+  } else {
+    doc.text(`Place of Supply: ${invoice.placeOfSupply} (${invoice.customerStateCode})`, M + 3, y + 10);
+    doc.text(invoice.customerGstin ? `Customer GSTIN: ${invoice.customerGstin}` : 'Buyer Type: Unregistered (B2C)', M + 3, y + 14.5);
+  }
 
   y += 22;
 
@@ -737,7 +754,7 @@ export async function generateGstInvoicePdfBase64(invoice: {
   doc.rect(M, y, innerW, 6.5, 'FD');
   doc.setFontSize(7.5);
   doc.setFont('helvetica', 'bold');
-  doc.text('ITEMS & TAX BREAKUP', M + 2.5, y + 4.4);
+  doc.text(isWithoutGst ? 'ITEMS' : 'ITEMS & TAX BREAKUP', M + 2.5, y + 4.4);
   doc.text('TOTAL', W - M - 2.5, y + 4.4, { align: 'right' });
   y += 6.5;
 
@@ -756,7 +773,9 @@ export async function generateGstInvoicePdfBase64(invoice: {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.8);
     doc.setTextColor(71, 85, 105);
-    const meta = `HSN: ${it.hsnSac || '-'} | ${it.quantity} ${it.unit} x ${it.rate.toFixed(2)} | CGST ${halfRate}%: ${it.cgstAmount.toFixed(2)} | SGST ${halfRate}%: ${it.sgstAmount.toFixed(2)}`;
+    const meta = isWithoutGst
+      ? `${it.quantity} ${it.unit} x ${it.rate.toFixed(2)}`
+      : `HSN: ${it.hsnSac || '-'} | ${it.quantity} ${it.unit} x ${it.rate.toFixed(2)} | CGST ${halfRate}%: ${it.cgstAmount.toFixed(2)} | SGST ${halfRate}%: ${it.sgstAmount.toFixed(2)}`;
     doc.text(meta.slice(0, 96), M + 2.5, y + 10.2);
     y += 13.5;
   }
@@ -773,10 +792,14 @@ export async function generateGstInvoicePdfBase64(invoice: {
   if (invoice.totalDiscount > 0) {
     rows.push(['Discount', `- INR ${invoice.totalDiscount.toFixed(2)}`]);
   }
-  rows.push(['Base Amount / Taxable Value', `INR ${invoice.taxableAmount.toFixed(2)}`]);
-  rows.push(['(+) CGST: 9.00%', `INR ${invoice.cgstTotal.toFixed(2)}`]);
-  rows.push(['(+) SGST: 9.00%', `INR ${invoice.sgstTotal.toFixed(2)}`]);
-  rows.push(['Total', `INR ${preRoundTotal.toFixed(2)}`]);
+  if (isWithoutGst) {
+    rows.push(['Total', `INR ${invoice.taxableAmount.toFixed(2)}`]);
+  } else {
+    rows.push(['Base Amount / Taxable Value', `INR ${invoice.taxableAmount.toFixed(2)}`]);
+    rows.push(['(+) CGST: 9.00%', `INR ${invoice.cgstTotal.toFixed(2)}`]);
+    rows.push(['(+) SGST: 9.00%', `INR ${invoice.sgstTotal.toFixed(2)}`]);
+    rows.push(['Total', `INR ${preRoundTotal.toFixed(2)}`]);
+  }
   if (invoice.roundOff !== 0) {
     rows.push(['Round Off', `INR ${invoice.roundOff.toFixed(2)}`]);
   }

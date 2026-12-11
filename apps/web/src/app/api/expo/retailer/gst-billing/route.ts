@@ -55,6 +55,7 @@ export async function GET(req: Request) {
           id: true,
           brandName: true,
           gstin: true,
+          gstMode: true,
           upiId: true,
           gstInvoiceTerms: true,
           state: true,
@@ -102,9 +103,10 @@ export async function GET(req: Request) {
       return d >= monthStart && d < monthEnd;
     });
 
-    const gstr1 = listing.gstin
-      ? buildGstr1Json({ gstin: listing.gstin, fp, invoices: monthInvoices })
-      : null;
+    const gstr1 =
+      listing.gstMode !== 'WITHOUT_GST' && listing.gstin
+        ? buildGstr1Json({ gstin: listing.gstin, fp, invoices: monthInvoices })
+        : null;
     const gstr3b = buildGstr3bSummary(monthInvoices);
 
     return NextResponse.json(
@@ -144,21 +146,32 @@ export async function POST(req: Request) {
     const lang = await getUserPreferredLanguage(access.userId);
 
     if (action === 'SAVE_GST_SETTINGS') {
-      const gstin = cleanGstin(body.gstin);
-      if (!gstin || !gstinChecksumOk(gstin)) {
+      const gstMode = body.gstMode === 'WITHOUT_GST' ? 'WITHOUT_GST' : 'GST_ENABLED';
+      const rawGstin = cleanGstin(body.gstin);
+      if (gstMode === 'GST_ENABLED') {
+        if (!rawGstin || !gstinChecksumOk(rawGstin)) {
+          return NextResponse.json(
+            { success: false, error: 'Valid 15-character Indian GSTIN required (e.g. 27ABCDE1234F1Z5).' },
+            { status: 400 }
+          );
+        }
+      } else if (rawGstin && !gstinChecksumOk(rawGstin)) {
         return NextResponse.json(
-          { success: false, error: 'Valid 15-character Indian GSTIN required (e.g. 27ABCDE1234F1Z5).' },
+          { success: false, error: 'GSTIN format/checksum is invalid (leave blank for Without GST).' },
           { status: 400 }
         );
       }
+      const gstin = rawGstin || null;
       const upiId = body.upiId ? String(body.upiId).trim() : null;
       const gstInvoiceTerms = body.gstInvoiceTerms ? String(body.gstInvoiceTerms).trim() : null;
-      const state = body.state ? String(body.state).trim() : stateNameForCode(getStateCode(gstin)) || access.listing.state;
+      const state = body.state
+        ? String(body.state).trim()
+        : (gstin ? stateNameForCode(getStateCode(gstin)) : '') || access.listing.state;
 
       const updated = await prisma.expoListing.update({
         where: { id: listingId },
-        data: { gstin, upiId, gstInvoiceTerms, state },
-        select: { id: true, gstin: true, upiId: true, gstInvoiceTerms: true, state: true },
+        data: { gstin, gstMode, upiId, gstInvoiceTerms, state },
+        select: { id: true, gstin: true, gstMode: true, upiId: true, gstInvoiceTerms: true, state: true },
       });
       return NextResponse.json({ success: true, shop: updated });
     }
@@ -234,6 +247,7 @@ export async function POST(req: Request) {
           userId: true,
           brandName: true,
           gstin: true,
+          gstMode: true,
           upiId: true,
           gstInvoiceTerms: true,
           state: true,
@@ -246,7 +260,8 @@ export async function POST(req: Request) {
       if (!shop) {
         return NextResponse.json({ success: false, error: 'Shop not found' }, { status: 404 });
       }
-      if (!shop.gstin || !gstinChecksumOk(shop.gstin)) {
+      const isWithoutGst = shop.gstMode === 'WITHOUT_GST';
+      if (!isWithoutGst && (!shop.gstin || !gstinChecksumOk(shop.gstin))) {
         return NextResponse.json(
           { success: false, missingGstin: true, error: translate(lang, 'gst.missingGstin') },
           { status: 400 }
@@ -259,7 +274,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: false, error: 'Valid customer name and 10-digit mobile number required.' }, { status: 400 });
       }
       const customerPhone = `+91${digits10}`;
-      const customerGstin = body.customerGstin ? cleanGstin(body.customerGstin) : null;
+      const customerGstin = !isWithoutGst && body.customerGstin ? cleanGstin(body.customerGstin) : null;
       if (customerGstin && !gstinChecksumOk(customerGstin)) {
         return NextResponse.json({ success: false, error: 'Invalid customer GSTIN.' }, { status: 400 });
       }
@@ -275,11 +290,12 @@ export async function POST(req: Request) {
         shop.state;
 
       const calc = calculateGstInvoice({
-        sellerGstin: shop.gstin,
+        sellerGstin: shop.gstin || '',
         sellerState: shop.state,
         customerGstin,
         customerState,
         items: validItems,
+        withoutGst: isWithoutGst,
       });
 
       const invDate = body.invoiceDate ? new Date(body.invoiceDate) : new Date();
@@ -300,10 +316,11 @@ export async function POST(req: Request) {
           enquiryId: body.enquiryId ? String(body.enquiryId) : null,
           invoiceNumber,
           invoiceDate: invDate,
-          invoiceType: 'tax-invoice',
+          invoiceType: isWithoutGst ? 'bill-of-supply' : 'tax-invoice',
+          gstMode: isWithoutGst ? 'WITHOUT_GST' : 'GST_ENABLED',
           isB2B: Boolean(customerGstin),
           sellerName: shop.brandName,
-          sellerGstin: shop.gstin,
+          sellerGstin: isWithoutGst ? '' : (shop.gstin || ''),
           sellerState: shop.state,
           sellerStateCode: calc.sellerStateCode,
           sellerAddress,
@@ -396,10 +413,13 @@ export async function POST(req: Request) {
 
       const safeFileName = `${invoice.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
       const payLink = buildUpiPayLink(invoice);
-      const taxBreakup = `Base Amount: ₹${invoice.taxableAmount.toFixed(2)} | (+) CGST (9.00%): ₹${invoice.cgstTotal.toFixed(2)} | (+) SGST (9.00%): ₹${invoice.sgstTotal.toFixed(2)}`;
+      const isInvoiceWithoutGst = invoice.gstMode === 'WITHOUT_GST' || !String(invoice.sellerGstin || '').trim();
+      const taxBreakup = isInvoiceWithoutGst
+        ? `Base Amount: ₹${invoice.taxableAmount.toFixed(2)} (GST Not Applicable)`
+        : `Base Amount: ₹${invoice.taxableAmount.toFixed(2)} | (+) CGST (9.00%): ₹${invoice.cgstTotal.toFixed(2)} | (+) SGST (9.00%): ₹${invoice.sgstTotal.toFixed(2)}`;
       const caption = payLink
         ? `Your bill from ${invoice.sellerName} — ₹${invoice.grandTotal.toFixed(2)} (${invoice.invoiceNumber}).\n${taxBreakup}\nPay Now: ${payLink}\nUPI ID: ${String(invoice.sellerUpiId).trim()} (or scan the QR in the PDF)`
-        : `Your bill from ${invoice.sellerName} — ₹${invoice.grandTotal.toFixed(2)} (${invoice.invoiceNumber}).\n${taxBreakup}\nYour GST bill PDF is attached.`;
+        : `Your bill from ${invoice.sellerName} — ₹${invoice.grandTotal.toFixed(2)} (${invoice.invoiceNumber}).\n${taxBreakup}\n${isInvoiceWithoutGst ? 'Your bill PDF is attached.' : 'Your GST bill PDF is attached.'}`;
       const baseSite = (process.env.NEXT_PUBLIC_APP_URL || 'https://www.tolee.in').replace(/\/+$/, '');
       const signedPdfUrl = `${baseSite}/api/expo/gst-invoices/${invoice.id}/pdf?token=${invoice.pdfToken}`;
 

@@ -58,6 +58,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
 
   // Settings panel
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [gstModeInput, setGstModeInput] = useState<'GST_ENABLED' | 'WITHOUT_GST'>('GST_ENABLED');
   const [gstinInput, setGstinInput] = useState('');
   const [upiInput, setUpiInput] = useState('');
   const [stateInput, setStateInput] = useState('');
@@ -124,6 +125,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
         setGstr3b(data.gstr3b || null);
         setWhatsapp(data.whatsapp || { connected: false, phoneNumber: null });
         if (!silent && data.shop) {
+          setGstModeInput(data.shop.gstMode === 'WITHOUT_GST' ? 'WITHOUT_GST' : 'GST_ENABLED');
           setGstinInput(data.shop.gstin || '');
           setUpiInput(data.shop.upiId || '');
           setStateInput(data.shop.state || '');
@@ -149,16 +151,19 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
     return () => clearInterval(timer);
   }, [listing?.id, month]);
 
+  const isWithoutGst = (shop?.gstMode || 'GST_ENABLED') === 'WITHOUT_GST';
+
   const liveCalc = useMemo(() => {
     if (!shop) return null;
     return calculateGstInvoice({
       sellerGstin: shop.gstin || '',
       sellerState: shop.state || 'Maharashtra',
-      customerGstin: custGstin,
+      customerGstin: isWithoutGst ? null : custGstin,
       customerState: custState || shop.state || 'Maharashtra',
       items,
+      withoutGst: isWithoutGst,
     });
-  }, [shop, custGstin, custState, items]);
+  }, [shop, custGstin, custState, items, isWithoutGst]);
 
   const selectLeadForBilling = (enq: any) => {
     setSelectedEnquiryId(enq.id);
@@ -184,6 +189,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
         body: JSON.stringify({
           action: 'SAVE_GST_SETTINGS',
           listingId: listing.id,
+          gstMode: gstModeInput,
           gstin: gstinInput,
           upiId: upiInput,
           state: stateInput,
@@ -298,7 +304,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
       }
     }
 
-    if (!shop?.gstin || !gstinChecksumOk(shop.gstin)) {
+    if (!isWithoutGst && (!shop?.gstin || !gstinChecksumOk(shop.gstin))) {
       setSettingsOpen(true);
       setErrorMsg(t('gst.missingGstin'));
       return;
@@ -447,7 +453,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
           </div>
         </div>
 
-        {!shop?.gstin && !loading && (
+        {!isWithoutGst && !shop?.gstin && !loading && (
           <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
@@ -499,11 +505,22 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
           <form onSubmit={handleSaveSettings} className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-200 dark:border-zinc-700 space-y-3">
             <div className="font-black text-sm">Shop GST &amp; UPI Settings</div>
             <div className="grid sm:grid-cols-2 gap-3">
+              <div className="space-y-1 sm:col-span-2">
+                <label className="font-bold">Billing Mode</label>
+                <select
+                  value={gstModeInput}
+                  onChange={(e) => setGstModeInput(e.target.value === 'WITHOUT_GST' ? 'WITHOUT_GST' : 'GST_ENABLED')}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                >
+                  <option value="GST_ENABLED">With GST (GSTIN + CGST/SGST)</option>
+                  <option value="WITHOUT_GST">Without GST (No GSTIN / 0% Tax)</option>
+                </select>
+              </div>
               <div className="space-y-1">
-                <label className="font-bold">Shop GSTIN *</label>
+                <label className="font-bold">Shop GSTIN {gstModeInput === 'WITHOUT_GST' ? '(Optional)' : '*'}</label>
                 <input
                   type="text"
-                  required
+                  required={gstModeInput !== 'WITHOUT_GST'}
                   maxLength={15}
                   placeholder="27ABCDE1234F1Z5"
                   value={gstinInput}
@@ -559,7 +576,14 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
       {/* New GST Invoice (full width) */}
       <div>
         <form noValidate onSubmit={handleCreateBill} className="w-full bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-4 sm:p-6 space-y-5">
-          <div className="font-black text-base">New GST Invoice</div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-black text-base">{isWithoutGst ? 'New Invoice (Without GST)' : 'New GST Invoice'}</div>
+            {isWithoutGst && (
+              <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 text-[11px] font-bold">
+                GST Not Applicable (0% Tax)
+              </span>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label htmlFor="gst-cust-name" className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer Name *</label>
@@ -595,12 +619,14 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
               />
               {fieldErrors.custPhone && <p className="text-[11px] font-semibold text-rose-600 mt-1">{fieldErrors.custPhone}</p>}
             </div>
+            {!isWithoutGst && (
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer GSTIN (optional)</label>
+                <input type="text" maxLength={15} placeholder="Customer GSTIN (for B2B)" value={custGstin} onChange={(e) => setCustGstin(e.target.value.toUpperCase())} className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 font-mono" />
+              </div>
+            )}
             <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Customer GSTIN (optional)</label>
-              <input type="text" maxLength={15} placeholder="Customer GSTIN (for B2B)" value={custGstin} onChange={(e) => setCustGstin(e.target.value.toUpperCase())} className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 font-mono" />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Place of Supply (State)</label>
+              <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">Place of Supply (State){isWithoutGst ? ' (optional)' : ''}</label>
               <select value={custState} onChange={(e) => setCustState(e.target.value)} className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800">
                 {INDIAN_STATES.map((st) => <option key={st} value={st}>{st}</option>)}
               </select>
@@ -657,7 +683,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                     )}
                   </div>
                   <div className="lg:col-span-2">
-                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">HSN / SAC</label>
+                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">HSN / SAC{isWithoutGst ? ' (optional)' : ''}</label>
                     <input
                       type="text"
                       placeholder="e.g. 8471"
@@ -693,15 +719,21 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                     />
                   </div>
                   <div className="lg:col-span-2">
-                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">GST %</label>
+                    <label className="block text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">{isWithoutGst ? 'Tax' : 'GST %'}</label>
                     <div className="flex items-center gap-2">
-                      <select
-                        value={it.taxPercent}
-                        onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, taxPercent: Number(e.target.value) } : x)))}
-                        className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                      >
-                        {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
-                      </select>
+                      {isWithoutGst ? (
+                        <div className="w-full h-11 px-3.5 py-2.5 text-xs font-bold text-slate-500 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-100 dark:bg-zinc-800 flex items-center">
+                          0% (No GST)
+                        </div>
+                      ) : (
+                        <select
+                          value={it.taxPercent}
+                          onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, taxPercent: Number(e.target.value) } : x)))}
+                          className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                        >
+                          {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
+                        </select>
+                      )}
                       {items.length > 1 && (
                         <button type="button" aria-label="Remove item" onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))} className="h-11 w-11 shrink-0 flex items-center justify-center rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50">
                           <Trash2 className="w-4 h-4" />
@@ -713,7 +745,9 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                 {liveCalc?.items[idx] && (
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 dark:text-zinc-400 pt-1">
                     <span>
-                      Base: ₹{liveCalc.items[idx].taxableValue.toFixed(2)} | CGST {(liveCalc.items[idx].taxPercent / 2).toFixed(2)}%: ₹{liveCalc.items[idx].cgstAmount.toFixed(2)} | SGST {(liveCalc.items[idx].taxPercent / 2).toFixed(2)}%: ₹{liveCalc.items[idx].sgstAmount.toFixed(2)}
+                      {isWithoutGst
+                        ? `Qty × Rate: ₹${liveCalc.items[idx].taxableValue.toFixed(2)} (No GST)`
+                        : `Base: ₹${liveCalc.items[idx].taxableValue.toFixed(2)} | CGST ${(liveCalc.items[idx].taxPercent / 2).toFixed(2)}%: ₹${liveCalc.items[idx].cgstAmount.toFixed(2)} | SGST ${(liveCalc.items[idx].taxPercent / 2).toFixed(2)}%: ₹${liveCalc.items[idx].sgstAmount.toFixed(2)}`}
                     </span>
                     <strong className="text-slate-900 dark:text-white">Line Total: ₹{liveCalc.items[idx].lineTotal.toFixed(2)}</strong>
                   </div>
@@ -724,17 +758,21 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
 
           <div className="p-3.5 rounded-2xl bg-teal-50/70 dark:bg-teal-950/20 border border-teal-200 space-y-1 text-[11px]">
             <div className="flex justify-between">
-              <span>Base Amount / Taxable Value:</span>
+              <span>{isWithoutGst ? 'Base Amount:' : 'Base Amount / Taxable Value:'}</span>
               <strong>₹{(liveCalc?.taxableAmount ?? 0).toFixed(2)}</strong>
             </div>
-            <div className="flex justify-between">
-              <span>(+) CGST: 9.00%:</span>
-              <strong>₹{(liveCalc?.cgstTotal ?? 0).toFixed(2)}</strong>
-            </div>
-            <div className="flex justify-between">
-              <span>(+) SGST: 9.00%:</span>
-              <strong>₹{(liveCalc?.sgstTotal ?? 0).toFixed(2)}</strong>
-            </div>
+            {!isWithoutGst && (
+              <>
+                <div className="flex justify-between">
+                  <span>(+) CGST: 9.00%:</span>
+                  <strong>₹{(liveCalc?.cgstTotal ?? 0).toFixed(2)}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>(+) SGST: 9.00%:</span>
+                  <strong>₹{(liveCalc?.sgstTotal ?? 0).toFixed(2)}</strong>
+                </div>
+              </>
+            )}
             <div className="flex justify-between pt-1 border-t border-teal-200/70">
               <span>Total:</span>
               <strong>₹{(((liveCalc?.taxableAmount ?? 0) + (liveCalc?.cgstTotal ?? 0) + (liveCalc?.sgstTotal ?? 0))).toFixed(2)}</strong>
@@ -747,7 +785,7 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
           </div>
 
           <Button type="submit" disabled={creatingBill} className="w-full sm:w-auto bg-teal-600 hover:bg-teal-500 text-white font-black rounded-xl text-xs px-5">
-            {creatingBill ? 'Generating GST Bill...' : 'Generate GST Bill'}
+            {creatingBill ? (isWithoutGst ? 'Generating Bill...' : 'Generating GST Bill...') : (isWithoutGst ? 'Generate Bill' : 'Generate GST Bill')}
           </Button>
         </form>
       </div>

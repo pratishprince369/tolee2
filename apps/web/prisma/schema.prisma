@@ -3492,6 +3492,7 @@ model ExpoListing {
   country           String            @default("India")
   googleMapsUrl     String?
   gstin             String?
+  gstMode           String            @default("GST_ENABLED")
   upiId             String?
   gstInvoiceTerms   String?           @db.Text
   quotationPrefix      String?
@@ -3676,6 +3677,7 @@ model GstInvoice {
   invoiceNumber     String
   invoiceDate       DateTime         @default(now())
   invoiceType       String           @default("tax-invoice")
+  gstMode           String           @default("GST_ENABLED")
   isB2B             Boolean          @default(false)
 
   sellerName        String
