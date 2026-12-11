@@ -4072,6 +4072,18 @@ model RetailerCustomer {
   @@index([linkedUserId])
 }
 
+model RetailerTag {
+  id          String   @id @default(cuid())
+  listingId   String
+  ownerUserId String
+  name        String
+  color       String   @default("#10b981")
+  createdAt   DateTime @default(now())
+
+  @@unique([listingId, name])
+  @@index([listingId, ownerUserId])
+}
+
 model QRStandee {
   id                  String        @id @default(cuid())
   listingId           String        @unique

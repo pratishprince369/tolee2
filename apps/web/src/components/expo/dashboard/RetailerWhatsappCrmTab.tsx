@@ -12,12 +12,26 @@ import {
   Search,
   Send,
   StickyNote,
+  Tag,
   Trash2,
   User,
   Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
+
+interface TagDef {
+  id: string;
+  name: string;
+  color: string;
+}
+
+const TAG_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#64748b'];
+
+function isValidShootPhone(raw: string | null | undefined): boolean {
+  const digits = String(raw || '').replace(/\D/g, '');
+  return digits.length >= 10 && digits.length <= 15;
+}
 
 interface CrmCustomer {
   id: string;
@@ -100,6 +114,28 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
   const [savingNote, setSavingNote] = useState(false);
   const [noteFeedback, setNoteFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  // Phase 3: Tags + Tag-wise Shoot
+  const [tagDefs, setTagDefs] = useState<TagDef[]>([]);
+  const [activeTagFilter, setActiveTagFilter] = useState<string>('');
+  const [manageTagsOpen, setManageTagsOpen] = useState(false);
+  const [tagFormName, setTagFormName] = useState('');
+  const [tagFormColor, setTagFormColor] = useState('#10b981');
+  const [editingTagId, setEditingTagId] = useState<string | null>(null);
+  const [tagBusy, setTagBusy] = useState(false);
+  const [tagError, setTagError] = useState<string | null>(null);
+
+  const [shootModalOpen, setShootModalOpen] = useState(false);
+  const [shootTag, setShootTag] = useState('');
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
+  const [shootMessage, setShootMessage] = useState('');
+  const [shootSpeed, setShootSpeed] = useState<'safe' | 'normal'>('safe');
+  const [shootStep, setShootStep] = useState<'compose' | 'confirm' | 'running'>('compose');
+  const [shootConfirmed, setShootConfirmed] = useState(false);
+  const [shootCap, setShootCap] = useState<{ dailyCap: number; remainingToday: number; remainingHour: number } | null>(null);
+  const [shootError, setShootError] = useState<string | null>(null);
+  const [shootStatus, setShootStatus] = useState<{ sent: number; failed: number; total: number; done: boolean; current?: string } | null>(null);
+  const shootAbortRef = useRef(false);
+
   const webhookEnsuredRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -141,6 +177,9 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
 
         const list: CrmCustomer[] = Array.isArray(data.customers) ? data.customers : [];
         setCustomers(list);
+        if (Array.isArray(data.tagDefs)) {
+          setTagDefs(data.tagDefs);
+        }
         if (data.whatsappStatus) {
           setWhatsappStatus(data.whatsappStatus);
         }
@@ -209,18 +248,48 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, selectedId]);
 
+  const tagColorMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const td of tagDefs) m.set(td.name, td.color);
+    return m;
+  }, [tagDefs]);
+
   const filteredCustomers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return customers;
-    return customers.filter(
-      (c) =>
+    return customers.filter((c) => {
+      if (activeTagFilter && !(c.tags || []).includes(activeTagFilter)) return false;
+      if (!q) return true;
+      return (
         c.name.toLowerCase().includes(q) ||
         c.phone.toLowerCase().includes(q) ||
         (c.email || '').toLowerCase().includes(q) ||
         (c.notes || '').toLowerCase().includes(q) ||
-        (c.lastMessageText || '').toLowerCase().includes(q)
-    );
-  }, [customers, searchQuery]);
+        (c.lastMessageText || '').toLowerCase().includes(q) ||
+        (c.tags || []).some((tg) => tg.toLowerCase().includes(q))
+      );
+    });
+  }, [customers, searchQuery, activeTagFilter]);
+
+  const tagShootCandidates = useMemo(() => {
+    if (!shootTag) return { valid: [] as CrmCustomer[], excludedCount: 0 };
+    const inTag = customers.filter((c) => (c.tags || []).includes(shootTag));
+    const valid = inTag.filter((c) => c.whatsappOptIn && isValidShootPhone(c.phone));
+    return { valid, excludedCount: inTag.length - valid.length };
+  }, [customers, shootTag]);
+
+  const checkedShootRecipients = useMemo(
+    () => tagShootCandidates.valid.filter((c) => checkedIds.includes(c.id)),
+    [tagShootCandidates.valid, checkedIds]
+  );
+
+  const preview3Samples = useMemo(() => {
+    const tpl = shootMessage.trim() || `Hello {{name}}, check out ${listing.businessName || 'our shop'}!`;
+    return checkedShootRecipients.slice(0, 3).map((c) => ({
+      name: c.name || 'Customer',
+      phone: c.phone,
+      text: tpl.replace(/\{\{name\}\}/gi, c.name || 'Customer'),
+    }));
+  }, [checkedShootRecipients, shootMessage, listing.businessName]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === selectedId) || null,
@@ -321,6 +390,170 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
     }
   };
 
+  const handleToggleCustomerTag = async (tagName: string) => {
+    if (!selectedCustomer || tagBusy) return;
+    const current = selectedCustomer.tags || [];
+    const nextTags = current.includes(tagName)
+      ? current.filter((t) => t !== tagName)
+      : [...current, tagName];
+    setTagBusy(true);
+    try {
+      const res = await fetch('/api/expo/retailer/whatsapp-crm', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ listingId: listing.id, customerId: selectedCustomer.id, tags: nextTags }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success && data?.customer) {
+        setCustomers((prev) => prev.map((c) => (c.id === selectedCustomer.id ? { ...c, tags: data.customer.tags || nextTags } : c)));
+      }
+    } finally {
+      setTagBusy(false);
+    }
+  };
+
+  const handleSaveTagDef = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = tagFormName.trim();
+    if (!name || tagBusy) return;
+    setTagBusy(true);
+    setTagError(null);
+    try {
+      const res = await fetch('/api/expo/retailer/whatsapp-crm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: editingTagId ? 'UPDATE_TAG' : 'CREATE_TAG',
+          listingId: listing.id,
+          tagId: editingTagId || undefined,
+          name,
+          color: tagFormColor,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setTagError(data?.error || 'Could not save tag');
+        return;
+      }
+      setTagFormName('');
+      setEditingTagId(null);
+      await fetchCrmData({ silent: true });
+    } finally {
+      setTagBusy(false);
+    }
+  };
+
+  const handleDeleteTagDef = async (tagId: string) => {
+    if (tagBusy) return;
+    setTagBusy(true);
+    try {
+      const res = await fetch('/api/expo/retailer/whatsapp-crm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'DELETE_TAG', listingId: listing.id, tagId }),
+      });
+      if (res.ok) {
+        await fetchCrmData({ silent: true });
+      }
+    } finally {
+      setTagBusy(false);
+    }
+  };
+
+  const openTagShootModal = async (initialTag?: string) => {
+    const firstTag = initialTag || activeTagFilter || tagDefs[0]?.name || '';
+    setShootTag(firstTag);
+    const initialValid = customers
+      .filter((c) => (c.tags || []).includes(firstTag) && c.whatsappOptIn && isValidShootPhone(c.phone))
+      .map((c) => c.id);
+    setCheckedIds(initialValid);
+    setShootStep('compose');
+    setShootConfirmed(false);
+    setShootError(null);
+    setShootStatus(null);
+    setShootModalOpen(true);
+    const res = await fetch(`/api/expo/retailer/whatsapp?listingId=${encodeURIComponent(listing.id)}`, { cache: 'no-store' }).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (data?.antiBlockStats) {
+      setShootCap(data.antiBlockStats);
+    }
+  };
+
+  const startTagShoot = async () => {
+    if (!shootConfirmed || checkedShootRecipients.length === 0 || !shootMessage.trim()) return;
+    setShootError(null);
+    setShootStep('running');
+    shootAbortRef.current = false;
+
+    try {
+      const initRes = await fetch('/api/expo/retailer/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'INIT_CAMPAIGN',
+          listingId: listing.id,
+          title: `Tag Shoot: ${shootTag}`,
+          message: shootMessage.trim(),
+          targetType: 'SELECTED',
+          selectedCustomerIds: checkedShootRecipients.map((c) => c.id),
+        }),
+      });
+      const initData = await initRes.json().catch(() => null);
+      if (!initRes.ok || !initData?.success || !Array.isArray(initData.recipients)) {
+        setShootError(initData?.error || 'Could not start tag shoot.');
+        setShootStep('confirm');
+        return;
+      }
+
+      const queue: Array<{ id: string; recipientName?: string; recipient: string }> = initData.recipients;
+      let sent = 0;
+      let failed = 0;
+      setShootStatus({ sent: 0, failed: 0, total: queue.length, done: false });
+      const usedVariants: string[] = [];
+      const usedGreetings: string[] = [];
+
+      for (let i = 0; i < queue.length; i++) {
+        if (shootAbortRef.current) break;
+        const item = queue[i];
+        setShootStatus({ sent, failed, total: queue.length, done: false, current: `${item.recipientName || 'Customer'} (${item.recipient})` });
+        if (i > 0) {
+          const minSec = shootSpeed === 'safe' ? 60 : 30;
+          const maxSec = shootSpeed === 'safe' ? 150 : 60;
+          const waitMs = (minSec + Math.floor(Math.random() * (maxSec - minSec + 1))) * 1000;
+          await new Promise((r) => setTimeout(r, waitMs));
+          if (shootAbortRef.current) break;
+        }
+        const stepRes = await fetch('/api/expo/retailer/whatsapp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'SEND_CAMPAIGN_STEP',
+            listingId: listing.id,
+            shootId: initData.shootId,
+            messageId: item.id,
+            aiRewrite: true,
+            usedVariants,
+            usedGreetings,
+            variationSeed: i + 1,
+          }),
+        });
+        const stepData = await stepRes.json().catch(() => null);
+        if (stepData?.delivered) sent++;
+        else failed++;
+        if (stepData?.variantUsed) usedVariants.push(stepData.variantUsed);
+        if (stepData?.greetingUsed) usedGreetings.push(stepData.greetingUsed);
+        if (stepData?.blockSignal) {
+          setShootError(stepData.error || 'Shoot stopped due to WhatsApp rate-limit/block signal.');
+          break;
+        }
+      }
+      setShootStatus({ sent, failed, total: queue.length, done: true });
+    } catch {
+      setShootError('Network error during tag shoot.');
+      setShootStep('confirm');
+    }
+  };
+
   const isConnected = whatsappStatus.connectionStatus === 'CONNECTED';
 
   return (
@@ -338,6 +571,26 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setManageTagsOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+          >
+            <Tag className="w-3.5 h-3.5 text-emerald-600" />
+            Manage Tags
+          </button>
+
+          <button
+            type="button"
+            disabled={!isConnected}
+            onClick={() => void openTagShootModal()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+            title={isConnected ? 'Send safe paced shoot to a customer tag' : 'Pair WhatsApp in 8. WhatsApp Shoot first'}
+          >
+            <Send className="w-3.5 h-3.5" />
+            Shoot to Tag
+          </button>
+
           <button
             type="button"
             disabled={syncing || !isConnected}
@@ -421,6 +674,37 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
               <span>{filteredCustomers.length} customer{filteredCustomers.length === 1 ? '' : 's'}</span>
               <span>Live inbox</span>
             </div>
+            {tagDefs.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTagFilter('')}
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    !activeTagFilter
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  All
+                </button>
+                {tagDefs.map((tg) => {
+                  const active = activeTagFilter === tg.name;
+                  return (
+                    <button
+                      key={tg.id}
+                      type="button"
+                      onClick={() => setActiveTagFilter(active ? '' : tg.name)}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        active ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: tg.color }} />
+                      <span>{tg.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="flex-1 overflow-y-auto max-h-[540px] divide-y divide-slate-100">
@@ -465,6 +749,22 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
                         </div>
                       </div>
                       <p className="text-xs text-slate-500 truncate mt-0.5">{customer.phone}</p>
+                      {(customer.tags || []).length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {customer.tags.map((tg) => (
+                            <span
+                              key={tg}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-700"
+                            >
+                              <span
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{ backgroundColor: tagColorMap.get(tg) || '#10b981' }}
+                              />
+                              {tg}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <div className="flex items-center justify-between gap-2 mt-1">
                         <p className="text-xs text-slate-600 truncate">
                           {customer.lastMessageText
@@ -541,6 +841,33 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
                     {selectedCustomer.whatsappOptIn ? 'WhatsApp Opt-In' : 'Opt-Out'}
                   </span>
                 </div>
+              </div>
+
+              {/* Customer Tags Assignment */}
+              <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-slate-600 inline-flex items-center gap-1 mr-1">
+                  <Tag className="w-3.5 h-3.5 text-emerald-600" /> Tags:
+                </span>
+                {tagDefs.map((tg) => {
+                  const assigned = (selectedCustomer.tags || []).includes(tg.name);
+                  return (
+                    <button
+                      key={tg.id}
+                      type="button"
+                      disabled={tagBusy}
+                      onClick={() => void handleToggleCustomerTag(tg.name)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${
+                        assigned
+                          ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                          : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: tg.color }} />
+                      <span>{tg.name}</span>
+                      {assigned && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Conversation Thread + 1-to-1 Reply Box */}
@@ -725,6 +1052,336 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
           )}
         </div>
       </div>
+
+      {/* Manage Tags Modal */}
+      {manageTagsOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                <Tag className="w-4 h-4 text-emerald-600" />
+                Manage CRM Tags
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setManageTagsOpen(false);
+                  setEditingTagId(null);
+                  setTagFormName('');
+                  setTagError(null);
+                }}
+                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveTagDef(e)} className="space-y-2.5">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  maxLength={32}
+                  value={tagFormName}
+                  onChange={(e) => setTagFormName(e.target.value)}
+                  placeholder="Tag name (e.g. Bridal, Follow-up)"
+                  className="flex-1 h-9 px-3 rounded-lg border border-slate-200 text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={tagBusy || !tagFormName.trim()}
+                  className="h-9 px-3.5 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50"
+                >
+                  {editingTagId ? 'Update' : 'Add Tag'}
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-500 mr-1">Colour:</span>
+                {TAG_COLORS.map((col) => (
+                  <button
+                    key={col}
+                    type="button"
+                    onClick={() => setTagFormColor(col)}
+                    className={`w-5 h-5 rounded-full border-2 ${tagFormColor === col ? 'border-slate-900 scale-110' : 'border-transparent'}`}
+                    style={{ backgroundColor: col }}
+                    aria-label={`Select color ${col}`}
+                  />
+                ))}
+              </div>
+              {tagError && <p className="text-xs text-rose-600 font-semibold">{tagError}</p>}
+            </form>
+
+            <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+              {tagDefs.map((tg) => (
+                <div key={tg.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: tg.color }} />
+                    <span className="font-semibold text-slate-800 truncate">{tg.name}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTagId(tg.id);
+                        setTagFormName(tg.name);
+                        setTagFormColor(tg.color);
+                      }}
+                      className="p-1 text-slate-500 hover:text-slate-800"
+                      title="Edit tag"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={tagBusy}
+                      onClick={() => void handleDeleteTagDef(tg.id)}
+                      className="p-1 text-rose-500 hover:text-rose-700"
+                      title="Delete tag"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tag-Wise Shoot Modal (with Checked-Only + Preview 3 Samples + Exact Confirmation) */}
+      {shootModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3">
+          <div className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-2xl p-4 sm:p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                <Send className="w-4 h-4 text-emerald-600" />
+                Tag-wise WhatsApp Shoot
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  if (shootStep === 'running' && !shootStatus?.done) {
+                    shootAbortRef.current = true;
+                  }
+                  setShootModalOpen(false);
+                }}
+                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {shootCap && (
+              <div className="text-[11px] bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2 font-medium">
+                Today&apos;s limit: <strong>{shootCap.dailyCap}</strong> • Remaining today: <strong>{shootCap.remainingToday}</strong> • Hourly left: <strong>{shootCap.remainingHour}</strong>
+              </div>
+            )}
+
+            {shootError && (
+              <div className="text-xs bg-rose-50 border border-rose-200 text-rose-700 rounded-lg px-3 py-2 font-semibold">
+                {shootError}
+              </div>
+            )}
+
+            {shootStep === 'compose' && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Select Tag</label>
+                  <select
+                    value={shootTag}
+                    onChange={(e) => {
+                      const nextTag = e.target.value;
+                      setShootTag(nextTag);
+                      const validIds = customers
+                        .filter((c) => (c.tags || []).includes(nextTag) && c.whatsappOptIn && isValidShootPhone(c.phone))
+                        .map((c) => c.id);
+                      setCheckedIds(validIds);
+                    }}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 text-xs"
+                  >
+                    {tagDefs.map((tg) => (
+                      <option key={tg.id} value={tg.name}>{tg.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1">
+                    <span>Checked Recipients ({checkedShootRecipients.length} of {tagShootCandidates.valid.length} valid)</span>
+                    {tagShootCandidates.excludedCount > 0 && (
+                      <span className="text-[10px] font-medium text-amber-700">
+                        {tagShootCandidates.excludedCount} invalid/opted-out excluded
+                      </span>
+                    )}
+                  </div>
+                  <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+                    {tagShootCandidates.valid.length === 0 ? (
+                      <p className="p-3 text-xs text-slate-400">No opted-in customers with valid 10–15 digit numbers in this tag.</p>
+                    ) : (
+                      tagShootCandidates.valid.map((c) => {
+                        const checked = checkedIds.includes(c.id);
+                        return (
+                          <label key={c.id} className="px-3 py-1.5 flex items-center gap-2 text-xs cursor-pointer hover:bg-slate-50">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setCheckedIds((prev) =>
+                                  checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]
+                                )
+                              }
+                            />
+                            <span className="font-semibold text-slate-800 truncate">{c.name || 'Customer'}</span>
+                            <span className="text-slate-500 ml-auto shrink-0">{c.phone}</span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Message (use {'{{name}}'})</label>
+                  <textarea
+                    rows={3}
+                    value={shootMessage}
+                    onChange={(e) => setShootMessage(e.target.value)}
+                    placeholder="Hello {{name}}, special offer at our shop this weekend!"
+                    className="w-full p-2.5 rounded-lg border border-slate-200 text-xs"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Anti-Block Speed</label>
+                    <select
+                      value={shootSpeed}
+                      onChange={(e) => setShootSpeed(e.target.value === 'normal' ? 'normal' : 'safe')}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 text-xs"
+                    >
+                      <option value="safe">Safe (60–150s gap, Recommended)</option>
+                      <option value="normal">Normal (30–60s gap)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {preview3Samples.length > 0 && (
+                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-slate-500">Preview 3 Samples</div>
+                    {preview3Samples.map((s, i) => (
+                      <div key={i} className="text-[11px] text-slate-700">
+                        <strong>{s.name} ({s.phone}):</strong> {s.text}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShootModalOpen(false)}
+                    className="h-9 px-3 rounded-lg border border-slate-200 text-xs font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      checkedShootRecipients.length === 0 ||
+                      !shootMessage.trim() ||
+                      Boolean(shootCap && checkedShootRecipients.length > shootCap.remainingToday)
+                    }
+                    onClick={() => {
+                      setShootConfirmed(false);
+                      setShootStep('confirm');
+                    }}
+                    className="h-9 px-4 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    Review &amp; Confirm ({checkedShootRecipients.length})
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {shootStep === 'confirm' && (
+              <div className="space-y-3">
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                  Confirm exact recipients for tag <strong>{shootTag}</strong> ({checkedShootRecipients.length} total • {shootSpeed === 'safe' ? 'Safe 60–150s' : 'Normal 30–60s'} pacing + AI rewrite + warm-up greeting):
+                </div>
+                <div className="max-h-44 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+                  {checkedShootRecipients.map((c, idx) => (
+                    <div key={c.id} className="px-3 py-1.5 flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-800">{idx + 1}. {c.name || 'Customer'}</span>
+                      <span className="text-slate-600">{c.phone}</span>
+                    </div>
+                  ))}
+                </div>
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={shootConfirmed}
+                    onChange={(e) => setShootConfirmed(e.target.checked)}
+                  />
+                  <span>I confirm sending this WhatsApp shoot to these {checkedShootRecipients.length} recipient(s).</span>
+                </label>
+                <div className="flex justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShootStep('compose')}
+                    className="h-9 px-3 rounded-lg border border-slate-200 text-xs font-semibold"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!shootConfirmed}
+                    onClick={() => void startTagShoot()}
+                    className="h-9 px-4 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    Start Tag Shoot ({checkedShootRecipients.length})
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {shootStep === 'running' && shootStatus && (
+              <div className="space-y-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                  <div className="font-bold text-slate-900">
+                    {shootStatus.done ? 'Tag Shoot Finished' : 'Sending with Anti-Block Pacing...'}
+                  </div>
+                  <div>
+                    Sent: <strong className="text-emerald-700">{shootStatus.sent}</strong> • Failed: <strong className="text-rose-600">{shootStatus.failed}</strong> • Total: <strong>{shootStatus.total}</strong>
+                  </div>
+                  {shootStatus.current && !shootStatus.done && (
+                    <div className="text-slate-500">Current: {shootStatus.current}</div>
+                  )}
+                </div>
+                <div className="flex justify-end gap-2">
+                  {!shootStatus.done ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        shootAbortRef.current = true;
+                      }}
+                      className="h-9 px-3.5 rounded-lg bg-rose-600 text-white font-bold"
+                    >
+                      Stop Shoot
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShootModalOpen(false)}
+                      className="h-9 px-4 rounded-lg bg-slate-900 text-white font-bold"
+                    >
+                      Close
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
