@@ -33,6 +33,10 @@ interface DraftItem {
   rate: number;
   discount: number;
   taxPercent: number;
+  offerOpen?: boolean;
+  offerType?: 'FREE' | 'PERCENT_OFF' | 'FLAT_OFF' | '';
+  offerValue?: number;
+  offerLabel?: string;
 }
 
 export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
@@ -713,9 +717,10 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                       min="0"
                       step="any"
                       placeholder="Rate (₹)"
-                      value={it.rate}
+                      value={it.offerType === 'FREE' ? 0 : it.rate}
+                      disabled={it.offerType === 'FREE'}
                       onChange={(e) => setItems((prev) => prev.map((x, i) => (i === idx ? { ...x, rate: Number(e.target.value) } : x)))}
-                      className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                      className="w-full h-11 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 disabled:bg-slate-100 dark:disabled:bg-zinc-800 disabled:text-slate-400"
                     />
                   </div>
                   <div className="lg:col-span-2">
@@ -742,14 +747,112 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
                     </div>
                   </div>
                 </div>
+                <div className="pt-1">
+                  {!it.offerOpen ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setItems((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, offerOpen: true, offerType: x.offerType || 'FREE' } : x))
+                        )
+                      }
+                      className="text-[11px] font-bold text-teal-700 dark:text-teal-400 hover:underline inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Offer (FREE / % Off / ₹ Off)
+                    </button>
+                  ) : (
+                    <div className="p-3 rounded-xl bg-teal-50/60 dark:bg-teal-950/20 border border-teal-200/80 dark:border-teal-800/60 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-black text-teal-800 dark:text-teal-300">Item Offer / Discount</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItems((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? { ...x, offerOpen: false, offerType: '', offerValue: 0, offerLabel: '' }
+                                  : x
+                              )
+                            )
+                          }
+                          className="text-[11px] font-bold text-rose-600 hover:underline"
+                        >
+                          Remove Offer
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <select
+                          value={it.offerType || ''}
+                          onChange={(e) => {
+                            const nextType = e.target.value as 'FREE' | 'PERCENT_OFF' | 'FLAT_OFF' | '';
+                            setItems((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? {
+                                      ...x,
+                                      offerType: nextType,
+                                      rate: nextType === 'FREE' ? 0 : x.rate,
+                                      offerValue: nextType === 'FREE' ? 0 : x.offerValue,
+                                    }
+                                  : x
+                              )
+                            );
+                          }}
+                          className="h-9 px-2.5 text-xs rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                        >
+                          <option value="FREE">FREE Item / Service (₹0)</option>
+                          <option value="PERCENT_OFF">Discount %</option>
+                          <option value="FLAT_OFF">Flat Discount (₹)</option>
+                        </select>
+                        {it.offerType && it.offerType !== 'FREE' && (
+                          <input
+                            type="number"
+                            min="0"
+                            max={it.offerType === 'PERCENT_OFF' ? 100 : undefined}
+                            step="any"
+                            placeholder={it.offerType === 'PERCENT_OFF' ? 'Discount % (e.g. 10)' : 'Flat ₹ Off (e.g. 100)'}
+                            value={it.offerValue ?? ''}
+                            onChange={(e) =>
+                              setItems((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, offerValue: Number(e.target.value) } : x))
+                              )
+                            }
+                            className="h-9 px-2.5 text-xs rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                          />
+                        )}
+                        <input
+                          type="text"
+                          placeholder="Offer note (e.g. Makeup ke saath Hairstyle FREE)"
+                          value={it.offerLabel || ''}
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, offerLabel: e.target.value } : x))
+                            )
+                          }
+                          className={`h-9 px-2.5 text-xs rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 ${
+                            it.offerType === 'FREE' ? 'sm:col-span-2' : ''
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {liveCalc?.items[idx] && (
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 dark:text-zinc-400 pt-1">
                     <span>
                       {isWithoutGst
                         ? `Qty × Rate: ₹${liveCalc.items[idx].taxableValue.toFixed(2)} (No GST)`
                         : `Base: ₹${liveCalc.items[idx].taxableValue.toFixed(2)} | CGST ${(liveCalc.items[idx].taxPercent / 2).toFixed(2)}%: ₹${liveCalc.items[idx].cgstAmount.toFixed(2)} | SGST ${(liveCalc.items[idx].taxPercent / 2).toFixed(2)}%: ₹${liveCalc.items[idx].sgstAmount.toFixed(2)}`}
+                      {liveCalc.items[idx].discount > 0 && ` | Discount: -₹${liveCalc.items[idx].discount.toFixed(2)}`}
                     </span>
-                    <strong className="text-slate-900 dark:text-white">Line Total: ₹{liveCalc.items[idx].lineTotal.toFixed(2)}</strong>
+                    <strong className="text-slate-900 dark:text-white">
+                      {liveCalc.items[idx].offerType === 'FREE' ? (
+                        <span className="text-emerald-700 dark:text-emerald-400">FREE (₹0.00)</span>
+                      ) : (
+                        `Line Total: ₹${liveCalc.items[idx].lineTotal.toFixed(2)}`
+                      )}
+                    </strong>
                   </div>
                 )}
               </div>
@@ -757,6 +860,18 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
           </div>
 
           <div className="p-3.5 rounded-2xl bg-teal-50/70 dark:bg-teal-950/20 border border-teal-200 space-y-1 text-[11px]">
+            {(liveCalc?.totalDiscount ?? 0) > 0 && (
+              <>
+                <div className="flex justify-between">
+                  <span>Subtotal (Gross):</span>
+                  <strong>₹{(liveCalc?.subtotal ?? 0).toFixed(2)}</strong>
+                </div>
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                  <span>(-) Offer / Discount:</span>
+                  <strong>-₹{(liveCalc?.totalDiscount ?? 0).toFixed(2)}</strong>
+                </div>
+              </>
+            )}
             <div className="flex justify-between">
               <span>{isWithoutGst ? 'Base Amount:' : 'Base Amount / Taxable Value:'}</span>
               <strong>₹{(liveCalc?.taxableAmount ?? 0).toFixed(2)}</strong>
@@ -817,7 +932,14 @@ export function RetailerGstBillingTab({ listing, onNavigateSection }: Props) {
             <div key={inv.id} className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-200 dark:border-zinc-700 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="font-black text-sm">{inv.invoiceNumber} • ₹{Number(inv.grandTotal).toFixed(2)}</div>
+                  <div className="font-black text-sm">
+                    {inv.invoiceNumber} • ₹{Number(inv.grandTotal).toFixed(2)}
+                    {Number(inv.totalDiscount) > 0 && (
+                      <span className="ml-2 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                        Discount -₹{Number(inv.totalDiscount).toFixed(2)}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-slate-500">
                     {inv.customerName} ({inv.customerPhone}) • {new Date(inv.invoiceDate).toLocaleDateString('en-IN')}
                   </div>

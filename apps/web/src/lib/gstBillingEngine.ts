@@ -200,6 +200,9 @@ export interface GstLineInput {
   unit?: string;
   rate: number;
   discount?: number;
+  offerType?: string | null;
+  offerValue?: number;
+  offerLabel?: string | null;
   taxPercent: number;
 }
 
@@ -207,6 +210,8 @@ export interface ComputedGstLine extends GstLineInput {
   hsnSac: string;
   unit: string;
   discount: number;
+  offerType: string | null;
+  offerLabel: string | null;
   taxableValue: number;
   cgstAmount: number;
   sgstAmount: number;
@@ -264,9 +269,30 @@ export function calculateGstInvoice(params: {
 
   const computedItems: ComputedGstLine[] = (params.items || []).map((raw) => {
     const quantity = Math.max(0, Number(raw.quantity) || 0);
-    const rate = Math.max(0, Number(raw.rate) || 0);
+    const offerType =
+      raw.offerType === 'FREE' || raw.offerType === 'PERCENT_OFF' || raw.offerType === 'FLAT_OFF'
+        ? raw.offerType
+        : null;
+    const rate = offerType === 'FREE' ? 0 : Math.max(0, Number(raw.rate) || 0);
     const gross = r2(quantity * rate);
-    const discount = Math.min(gross, Math.max(0, Number(raw.discount) || 0));
+
+    let discount = 0;
+    let offerLabel = raw.offerLabel ? String(raw.offerLabel).trim() : null;
+    if (offerType === 'FREE') {
+      discount = 0;
+      if (!offerLabel) offerLabel = 'FREE';
+    } else if (offerType === 'PERCENT_OFF') {
+      const pct = Math.min(100, Math.max(0, Number(raw.offerValue) || 0));
+      discount = r2((gross * pct) / 100);
+      if (!offerLabel && pct > 0) offerLabel = `${pct}% Off`;
+    } else if (offerType === 'FLAT_OFF') {
+      const flat = Math.max(0, Number(raw.offerValue) || 0);
+      discount = Math.min(gross, r2(flat));
+      if (!offerLabel && discount > 0) offerLabel = `₹${discount.toFixed(0)} Off`;
+    } else {
+      discount = Math.min(gross, Math.max(0, Number(raw.discount) || 0));
+    }
+
     const taxableValue = r2(Math.max(0, gross - discount));
     const taxPercent = isWithoutGst ? 0 : Math.max(0, Number(raw.taxPercent) || 0);
 
@@ -307,6 +333,8 @@ export function calculateGstInvoice(params: {
       unit: (raw.unit || 'PCS').trim() || 'PCS',
       rate,
       discount,
+      offerType,
+      offerLabel,
       taxPercent,
       taxableValue,
       cgstAmount,
@@ -666,6 +694,8 @@ export async function generateGstInvoicePdfBase64(invoice: {
     unit: string;
     rate: number;
     discount: number;
+    offerType?: string | null;
+    offerLabel?: string | null;
     taxPercent: number;
     taxableValue: number;
     cgstAmount: number;
@@ -758,17 +788,24 @@ export async function generateGstInvoicePdfBase64(invoice: {
   doc.text('TOTAL', W - M - 2.5, y + 4.4, { align: 'right' });
   y += 6.5;
 
-  // Compact 2-line mobile rows per item
+  // Compact 2-line (or 3-line with offer) mobile rows per item
   for (let idx = 0; idx < invoice.items.length; idx++) {
     const it = invoice.items[idx];
     const halfRate = (r2((Number(it.taxPercent) || 18) / 2)).toFixed(2);
+    const isFreeItem = it.offerType === 'FREE';
+    const offerText = isFreeItem
+      ? `Offer: ${it.offerLabel || 'FREE'} (FREE)`
+      : it.offerLabel || it.discount > 0
+        ? `Offer: ${it.offerLabel || 'Discount'}${it.discount > 0 ? ` (-INR ${it.discount.toFixed(2)})` : ''}`
+        : null;
+    const rowH = offerText ? 17.5 : 13.5;
     doc.setDrawColor(226, 232, 240);
-    doc.rect(M, y, innerW, 13.5);
+    doc.rect(M, y, innerW, rowH);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.2);
     doc.setTextColor(15, 23, 42);
     doc.text(`${idx + 1}. ${it.name.slice(0, 32)}`, M + 2.5, y + 5);
-    doc.text(`INR ${it.lineTotal.toFixed(2)}`, W - M - 2.5, y + 5, { align: 'right' });
+    doc.text(isFreeItem ? 'FREE (INR 0.00)' : `INR ${it.lineTotal.toFixed(2)}`, W - M - 2.5, y + 5, { align: 'right' });
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.8);
@@ -777,7 +814,12 @@ export async function generateGstInvoicePdfBase64(invoice: {
       ? `${it.quantity} ${it.unit} x ${it.rate.toFixed(2)}`
       : `HSN: ${it.hsnSac || '-'} | ${it.quantity} ${it.unit} x ${it.rate.toFixed(2)} | CGST ${halfRate}%: ${it.cgstAmount.toFixed(2)} | SGST ${halfRate}%: ${it.sgstAmount.toFixed(2)}`;
     doc.text(meta.slice(0, 96), M + 2.5, y + 10.2);
-    y += 13.5;
+    if (offerText) {
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(5, 150, 105);
+      doc.text(offerText.slice(0, 96), M + 2.5, y + 14.5);
+    }
+    y += rowH;
   }
 
   y += 4;
