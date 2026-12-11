@@ -6,9 +6,72 @@ import { normalizeIndianMobileInput, validateLeadName } from '@/lib/standeeLeadV
 import { useLanguage } from '@/components/LanguageProvider';
 
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=in.tolee.app';
+const SALON_SERVICE_SLUG = 'she-and-he-family-salon';
+
+const SALON_SERVICE_GROUPS = [
+  {
+    category: 'Hair Treatments',
+    options: [
+      { value: 'hair-treatments-smoothing', label: 'Smoothing' },
+      { value: 'hair-treatments-botox', label: 'Botox' },
+      { value: 'hair-treatments-nanoplastia', label: 'Nanoplastia' },
+    ],
+  },
+  {
+    category: 'Hair Spa',
+    options: [
+      { value: 'hair-spa-loreal', label: "L'Oreal" },
+      { value: 'hair-spa-keratine', label: 'Keratine' },
+      { value: 'hair-spa-botox', label: 'Botox' },
+      { value: 'hair-spa-dandruff', label: 'Dandruff' },
+      { value: 'hair-spa-luxury', label: 'Luxury Hair Spa' },
+    ],
+  },
+  {
+    category: 'Hair Wash',
+    options: [
+      { value: 'hair-wash-normal', label: 'Normal Hair Wash' },
+      { value: 'hair-wash-sulfate-free', label: 'Sulfate Free Hair Wash' },
+      { value: 'hair-wash-dandruff-hairfall', label: 'Dandruff / Hairfall Shampoo Wash' },
+    ],
+  },
+  {
+    category: 'Relaxation',
+    options: [
+      { value: 'relaxation-relaxation', label: 'Relaxation' },
+      { value: 'relaxation-head-massage', label: 'Head Massage' },
+    ],
+  },
+  {
+    category: 'Waxing',
+    options: [
+      { value: 'waxing-stripless', label: 'Stripless Wax' },
+      { value: 'waxing-honey', label: 'Honey Wax' },
+      { value: 'waxing-premium', label: 'Premium Wax' },
+    ],
+  },
+  {
+    category: 'Skin',
+    options: [
+      { value: 'skin-facials', label: 'Facials' },
+      { value: 'skin-cleanup', label: 'Cleanup' },
+      { value: 'skin-threading', label: 'Threading' },
+    ],
+  },
+] as const;
+
+const SALON_SERVICE_MAP = new Map<string, { category: string; name: string }>(
+  SALON_SERVICE_GROUPS.flatMap((group) =>
+    group.options.map((opt): [string, { category: string; name: string }] => [
+      opt.value,
+      { category: group.category, name: opt.label },
+    ])
+  )
+);
 
 interface StandeeLeadPopupProps {
   listingId: string;
+  slug?: string;
   brandName: string;
   logoUrl?: string | null;
   qrStandeeCode?: string | null;
@@ -17,17 +80,20 @@ interface StandeeLeadPopupProps {
 
 export function StandeeLeadPopup({
   listingId,
+  slug,
   brandName,
   logoUrl,
   qrStandeeCode,
   isOwner = false,
 }: StandeeLeadPopupProps) {
   const { t } = useLanguage();
+  const isSalonPopup = slug === SALON_SERVICE_SLUG;
   const storageKey = `tolee_lead_${listingId}`;
   const [isOpen, setIsOpen] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [selectedServiceValue, setSelectedServiceValue] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -67,6 +133,12 @@ export function StandeeLeadPopup({
       return;
     }
 
+    const selectedService = isSalonPopup ? SALON_SERVICE_MAP.get(selectedServiceValue) : undefined;
+    if (isSalonPopup && !selectedService) {
+      setValidationError('Please select a service');
+      return;
+    }
+
     setIsSaving(true);
     try {
       const res = await fetch('/api/expo/enquiry', {
@@ -78,6 +150,13 @@ export function StandeeLeadPopup({
           mobileNumber: phoneCheck.digits10,
           source: 'Standee QR scan',
           qrStandeeCode: qrStandeeCode || undefined,
+          ...(selectedService
+            ? {
+                serviceCategory: selectedService.category,
+                serviceName: selectedService.name,
+                productInterest: `${selectedService.category} — ${selectedService.name}`,
+              }
+            : {}),
         }),
       });
       const data = await res.json().catch(() => null);
@@ -175,6 +254,34 @@ export function StandeeLeadPopup({
                   className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
                 />
               </div>
+
+              {isSalonPopup && (
+                <div>
+                  <label
+                    htmlFor="standee-salon-service"
+                    className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1"
+                  >
+                    Service Select Karein *
+                  </label>
+                  <select
+                    id="standee-salon-service"
+                    value={selectedServiceValue}
+                    onChange={(e) => setSelectedServiceValue(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  >
+                    <option value="">Select a service</option>
+                    {SALON_SERVICE_GROUPS.map((group) => (
+                      <optgroup key={group.category} label={group.category}>
+                        {group.options.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {validationError && (
                 <div className="text-xs font-semibold text-rose-600 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-lg px-2.5 py-1.5">

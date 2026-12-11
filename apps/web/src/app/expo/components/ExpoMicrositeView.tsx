@@ -263,6 +263,7 @@ export function ExpoMicrositeView({
       ) : (
         <StandeeLeadPopup
           listingId={listing.id}
+          slug={listing.slug}
           brandName={listing.brandName}
           logoUrl={listing.logoUrl || listing.thumbnailUrl}
           qrStandeeCode={qrStandeeCode}
