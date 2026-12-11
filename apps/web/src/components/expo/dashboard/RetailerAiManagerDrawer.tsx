@@ -28,17 +28,6 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
   const [denyReasonText, setDenyReasonText] = useState('');
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditCards, setAuditCards] = useState<any[]>([]);
-  const [triggersOpen, setTriggersOpen] = useState(false);
-  const [triggersState, setTriggersState] = useState<{
-    enabled: boolean;
-    triggers: any[];
-    triggerTypes: Array<{ value: string; label: string; kind: string }>;
-  }>({ enabled: false, triggers: [], triggerTypes: [] });
-  const [newTriggerType, setNewTriggerType] = useState('WEEKDAY_SALES_SUMMARY');
-  const [newTriggerTime, setNewTriggerTime] = useState('09:00');
-  const [newTriggerTemplate, setNewTriggerTemplate] = useState('');
-  const [triggerBusy, setTriggerBusy] = useState(false);
-  const [triggerFeedback, setTriggerFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [gmailState, setGmailState] = useState<{
     enabled: boolean;
     connected: boolean;
@@ -65,21 +54,9 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
     }
   };
 
-  const loadTriggers = async () => {
-    if (!listing?.id) return;
-    const r = await fetch(`/api/expo/retailer/triggers?listingId=${encodeURIComponent(listing.id)}`, { cache: 'no-store' });
-    const d = await r.json().catch(() => null);
-    if (d?.success && d.enabled) {
-      setTriggersState({ enabled: true, triggers: d.triggers || [], triggerTypes: d.triggerTypes || [] });
-    } else {
-      setTriggersState({ enabled: false, triggers: [], triggerTypes: [] });
-    }
-  };
-
   useEffect(() => {
     if (open && listing?.id) {
       loadHistory();
-      void loadTriggers();
       fetch(`/api/ai/connected-apps/gmail?listingId=${encodeURIComponent(listing.id)}`, { cache: 'no-store' })
         .then((r) => r.json())
         .then((d) => {
@@ -279,20 +256,6 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
             <div className="text-[10px] text-teal-100">Shop-scoped assistant • Products, Offers, WhatsApp, GST Bills</div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {triggersState.enabled && (
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !triggersOpen;
-                  setTriggersOpen(next);
-                  if (next) void loadTriggers();
-                }}
-                className="px-2 py-1 rounded-lg bg-teal-500/40 hover:bg-teal-500 text-[10px] font-bold"
-                title="Routines & Triggers (Draft-Only)"
-              >
-                Routines ({triggersState.triggers.length})
-              </button>
-            )}
             <button
               type="button"
               onClick={() => {
@@ -346,183 +309,6 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
                 Connect Gmail
               </a>
             ) : null}
-          </div>
-        )}
-
-        {triggersState.enabled && triggersOpen && (
-          <div className="px-4 py-3 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 max-h-72 overflow-y-auto space-y-2.5 text-[11px]">
-            <div className="flex items-center justify-between text-[10px] font-black uppercase text-slate-500">
-              <span>Routines &amp; Triggers (Draft-Only • Quiet 22:00–08:00 IST)</span>
-              <button type="button" onClick={() => setTriggersOpen(false)} className="underline">Close</button>
-            </div>
-            <div className="p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                <select
-                  value={newTriggerType}
-                  onChange={(e) => setNewTriggerType(e.target.value)}
-                  className="sm:col-span-2 h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-[11px]"
-                >
-                  {triggersState.triggerTypes.map((tt) => (
-                    <option key={tt.value} value={tt.value}>{tt.label}</option>
-                  ))}
-                </select>
-                <input
-                  type="time"
-                  value={newTriggerTime}
-                  onChange={(e) => setNewTriggerTime(e.target.value)}
-                  className="h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-[11px]"
-                />
-              </div>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  placeholder="Optional custom template text..."
-                  value={newTriggerTemplate}
-                  onChange={(e) => setNewTriggerTemplate(e.target.value)}
-                  className="flex-1 h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-[11px]"
-                />
-                <button
-                  type="button"
-                  disabled={triggerBusy}
-                  onClick={async () => {
-                    setTriggerBusy(true);
-                    setTriggerFeedback(null);
-                    try {
-                      const res = await fetch('/api/expo/retailer/triggers', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          listingId: listing.id,
-                          triggerType: newTriggerType,
-                          scheduleTimeIst: newTriggerTime,
-                          templateText: newTriggerTemplate || undefined,
-                        }),
-                      });
-                      const data = await res.json().catch(() => null);
-                      if (!res.ok || !data?.success) {
-                        setTriggerFeedback({ type: 'err', text: data?.error || 'Could not save routine.' });
-                        return;
-                      }
-                      setNewTriggerTemplate('');
-                      if (data.trigger) {
-                        setTriggersState((prev) => ({
-                          ...prev,
-                          triggers: [data.trigger, ...prev.triggers.filter((t) => t.id !== data.trigger.id)],
-                        }));
-                      } else {
-                        await loadTriggers();
-                      }
-                      setTriggerFeedback({ type: 'ok', text: 'Routine saved!' });
-                    } catch {
-                      setTriggerFeedback({ type: 'err', text: 'Network error while saving routine.' });
-                    } finally {
-                      setTriggerBusy(false);
-                    }
-                  }}
-                  className="h-8 px-3 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-black text-[10px] shrink-0 disabled:opacity-50"
-                >
-                  {triggerBusy ? 'Saving...' : 'Save Routine'}
-                </button>
-              </div>
-              {triggerFeedback && (
-                <div
-                  className={`text-[10px] font-bold px-2 py-1 rounded ${
-                    triggerFeedback.type === 'ok'
-                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-400'
-                      : 'bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-400'
-                  }`}
-                >
-                  {triggerFeedback.text}
-                </div>
-              )}
-            </div>
-            {triggersState.triggers.map((tr) => (
-              <div key={tr.id} className="p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="font-bold truncate">{tr.title}</div>
-                    <div className="text-[10px] text-slate-500">
-                      {tr.kind} {tr.scheduleTimeIst ? `• ${tr.scheduleTimeIst} IST` : ''} • {tr.enabled ? 'Active' : 'Paused'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      disabled={triggerBusy}
-                      onClick={async () => {
-                        setTriggerBusy(true);
-                        try {
-                          await fetch('/api/expo/retailer/triggers', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              action: 'RUN_DRAFT_NOW',
-                              listingId: listing.id,
-                              triggerId: tr.id,
-                              bypassQuietHours: true,
-                            }),
-                          });
-                          await Promise.all([loadTriggers(), loadHistory()]);
-                        } finally {
-                          setTriggerBusy(false);
-                        }
-                      }}
-                      className="px-2 py-1 rounded bg-teal-600 text-white text-[10px] font-bold"
-                    >
-                      Run Draft
-                    </button>
-                    <button
-                      type="button"
-                      disabled={triggerBusy}
-                      onClick={async () => {
-                        setTriggerBusy(true);
-                        try {
-                          await fetch('/api/expo/retailer/triggers', {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              listingId: listing.id,
-                              triggerId: tr.id,
-                              enabled: !tr.enabled,
-                            }),
-                          });
-                          await loadTriggers();
-                        } finally {
-                          setTriggerBusy(false);
-                        }
-                      }}
-                      className="px-2 py-1 rounded border border-slate-200 dark:border-zinc-700 text-[10px] font-bold"
-                    >
-                      {tr.enabled ? 'Pause' : 'Resume'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={triggerBusy}
-                      onClick={async () => {
-                        setTriggerBusy(true);
-                        try {
-                          await fetch(
-                            `/api/expo/retailer/triggers?listingId=${encodeURIComponent(listing.id)}&triggerId=${encodeURIComponent(tr.id)}`,
-                            { method: 'DELETE' }
-                          );
-                          await loadTriggers();
-                        } finally {
-                          setTriggerBusy(false);
-                        }
-                      }}
-                      className="px-2 py-1 rounded text-rose-600 text-[10px] font-bold hover:bg-rose-50"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-                {Array.isArray(tr.runs) && tr.runs.length > 0 && (
-                  <div className="text-[10px] text-slate-500 pt-1 border-t border-slate-100 dark:border-zinc-800">
-                    Last run: <span className="font-bold">{tr.runs[0].status}</span> — {tr.runs[0].summary}
-                  </div>
-                )}
-              </div>
-            ))}
           </div>
         )}
 

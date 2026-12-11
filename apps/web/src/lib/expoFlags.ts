@@ -73,7 +73,7 @@ export function isConnectedAppsGmailEnabled(listingId?: string | null): boolean 
  */
 export const TRIGGERS_ENABLED = false;
 
-const DEFAULT_TEST_TRIGGER_LISTINGS = ['cmx6dkobz0008hivquztpxd1m'];
+const DEFAULT_TEST_TRIGGER_LISTINGS: string[] = [];
 
 export function isTriggersEnabled(listingId?: string | null): boolean {
   if (TRIGGERS_ENABLED || process.env.TRIGGERS_ENABLED === 'true') {
