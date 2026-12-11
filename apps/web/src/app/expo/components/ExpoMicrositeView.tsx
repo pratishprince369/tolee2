@@ -34,6 +34,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toggleFollow } from '@/actions/user';
 import { StandeeLeadPopup } from './StandeeLeadPopup';
+import { GalleryLightboxModal } from './GalleryLightboxModal';
 import { CounterScanPayPopup } from './CounterScanPayPopup';
 import { OffersScanPopup } from './OffersScanPopup';
 
@@ -81,7 +82,7 @@ export function ExpoMicrositeView({
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
   const [enquiryError, setEnquiryError] = useState<string | null>(null);
   const [copiedCoupon, setCopiedCoupon] = useState(false);
-  const [activeGalleryModal, setActiveGalleryModal] = useState<string | null>(null);
+  const [activeGalleryIndex, setActiveGalleryIndex] = useState<number | null>(null);
 
   const microsite = listing.microsite || {};
   const products = microsite.products || [];
@@ -572,12 +573,12 @@ export function ExpoMicrositeView({
               </h2>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {gallery.map((img: any) => (
+                {gallery.map((img: any, idx: number) => (
                   <div 
                     key={img.id}
                     onClick={() => {
                       trackMicrositeEvent('gallery_view', { galleryId: img.id });
-                      setActiveGalleryModal(img.mediaUrl);
+                      setActiveGalleryIndex(idx);
                     }}
                     className="relative h-28 sm:h-36 rounded-xl overflow-hidden cursor-pointer group bg-slate-200 dark:bg-zinc-800"
                   >
@@ -977,6 +978,13 @@ export function ExpoMicrositeView({
         </div>
       )}
 
+      <GalleryLightboxModal
+        images={(gallery || [])
+          .filter((img: any) => img?.mediaUrl)
+          .map((img: any) => ({ id: img.id, url: img.mediaUrl, title: img.title || listing.brandName }))}
+        initialIndex={activeGalleryIndex}
+        onClose={() => setActiveGalleryIndex(null)}
+      />
     </div>
   );
 }

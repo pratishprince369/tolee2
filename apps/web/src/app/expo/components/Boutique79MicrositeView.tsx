@@ -33,6 +33,7 @@ import {
 import { StandeeLeadPopup } from './StandeeLeadPopup';
 import { CounterScanPayPopup } from './CounterScanPayPopup';
 import { OffersScanPopup } from './OffersScanPopup';
+import { GalleryLightboxModal } from './GalleryLightboxModal';
 
 interface Boutique79MicrositeViewProps {
   listing: any;
@@ -169,6 +170,7 @@ export function Boutique79MicrositeView({
   const [heroIndex, setHeroIndex] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
   const [heroTouchStartX, setHeroTouchStartX] = useState<number | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   const microsite = listing.microsite || {};
   const products: any[] = microsite.products || [];
@@ -768,10 +770,22 @@ export function Boutique79MicrositeView({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {gallery.map((g) => (
-                <div key={g.id} className="rounded-lg bg-white shadow-xl overflow-hidden flex flex-col">
-                  <div className="relative h-56 bg-gray-100">
-                    <SafeImage src={g.mediaUrl} alt={g.title || listing.brandName} className="w-full h-full object-cover" />
+              {gallery.map((g, idx) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => {
+                    trackMicrositeEvent('gallery_view', { galleryId: g.id });
+                    setLightboxIndex(idx);
+                  }}
+                  className="group text-left rounded-lg bg-white shadow-xl overflow-hidden flex flex-col cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  <div className="relative h-56 w-full bg-gray-100 overflow-hidden">
+                    <SafeImage
+                      src={g.mediaUrl}
+                      alt={g.title || listing.brandName}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
                     <span className="absolute top-3 left-3 rounded-full bg-gradient-to-r from-pink-500 to-orange-500 text-white text-xs font-semibold px-3 py-1">
                       Showcase
                     </span>
@@ -783,7 +797,7 @@ export function Boutique79MicrositeView({
                       {listing.city || 'Store Gallery'}
                     </span>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -1137,6 +1151,14 @@ export function Boutique79MicrositeView({
           <MessageCircle className="w-6 h-6" />
         </a>
       )}
+
+      <GalleryLightboxModal
+        images={gallery
+          .filter((g) => g.mediaUrl)
+          .map((g) => ({ id: g.id, url: g.mediaUrl, title: g.title || listing.brandName }))}
+        initialIndex={lightboxIndex}
+        onClose={() => setLightboxIndex(null)}
+      />
 
       {isOwner && headerEditOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
