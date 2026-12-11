@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   CheckCircle2,
+  Download,
   Loader2,
   MessageSquare,
   Pencil,
@@ -14,6 +15,7 @@ import {
   StickyNote,
   Tag,
   Trash2,
+  Upload,
   User,
   Wifi,
   WifiOff,
@@ -31,6 +33,52 @@ const TAG_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4
 function isValidShootPhone(raw: string | null | undefined): boolean {
   const digits = String(raw || '').replace(/\D/g, '');
   return digits.length >= 10 && digits.length <= 15;
+}
+
+function parseCsvLines(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field.trim());
+      field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(field.trim());
+      if (row.some((cell) => cell.length > 0)) rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  row.push(field.trim());
+  if (row.some((cell) => cell.length > 0)) rows.push(row);
+  return rows;
+}
+
+interface CsvPreviewRow {
+  rowNum: number;
+  name: string;
+  phone: string;
+  tags: string[];
+  notes: string;
+  status: 'valid' | 'duplicate' | 'invalid';
+  reason?: string;
 }
 
 interface CrmCustomer {
@@ -135,6 +183,14 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
   const [shootError, setShootError] = useState<string | null>(null);
   const [shootStatus, setShootStatus] = useState<{ sent: number; failed: number; total: number; done: boolean; current?: string } | null>(null);
   const shootAbortRef = useRef(false);
+
+  // Phase 4: CSV Import
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [csvPreview, setCsvPreview] = useState<CsvPreviewRow[]>([]);
+  const [csvDuplicateMode, setCsvDuplicateMode] = useState<'skip' | 'update'>('skip');
+  const [csvFileError, setCsvFileError] = useState<string | null>(null);
+  const [csvImporting, setCsvImporting] = useState(false);
+  const [csvResult, setCsvResult] = useState<{ imported: number; updated: number; skipped: number; invalid: number } | null>(null);
 
   const webhookEnsuredRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -554,6 +610,114 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
     }
   };
 
+  const downloadSampleCsv = () => {
+    const csv = 'Name,Phone,Tags,Notes\nRahul Sharma,9876543210,"VIP,Regular",Prefers evening calls\nPriya Patel,919812345678,New,Interested in bridal package\n';
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'whatsapp-crm-sample.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCsvFileChange = async (file: File | null) => {
+    setCsvFileError(null);
+    setCsvResult(null);
+    setCsvPreview([]);
+    if (!file) return;
+    if (file.size > 1024 * 1024) {
+      setCsvFileError('CSV file size must be 1 MB or less.');
+      return;
+    }
+    const text = await file.text();
+    const grid = parseCsvLines(text);
+    if (grid.length < 2) {
+      setCsvFileError('CSV must have a header row and at least 1 customer row.');
+      return;
+    }
+    const header = grid[0].map((h) => h.toLowerCase().replace(/[^a-z]/g, ''));
+    const nameIdx = header.findIndex((h) => h.includes('name'));
+    const phoneIdx = header.findIndex((h) => h.includes('phone') || h.includes('mobile') || h.includes('number'));
+    const tagsIdx = header.findIndex((h) => h.includes('tag'));
+    const notesIdx = header.findIndex((h) => h.includes('note'));
+    if (nameIdx === -1 || phoneIdx === -1) {
+      setCsvFileError('CSV header must include Name and Phone columns.');
+      return;
+    }
+    const dataRows = grid.slice(1);
+    if (dataRows.length > 500) {
+      setCsvFileError(`Too many rows (${dataRows.length}). Maximum 500 rows allowed per import.`);
+      return;
+    }
+
+    const existingKeys = new Set(
+      customers.map((c) => {
+        const d = String(c.phone || '').replace(/\D/g, '');
+        return d.length >= 10 ? d.slice(-10) : d;
+      }).filter(Boolean)
+    );
+    const seenKeys = new Set<string>();
+
+    const parsed: CsvPreviewRow[] = dataRows.map((cols, i) => {
+      const name = (cols[nameIdx] || '').trim();
+      const rawPhone = (cols[phoneIdx] || '').trim();
+      const digits = rawPhone.replace(/\D/g, '');
+      const key = digits.length >= 10 ? digits.slice(-10) : digits;
+      const tags = tagsIdx >= 0 && cols[tagsIdx]
+        ? cols[tagsIdx].split(',').map((t) => t.trim()).filter(Boolean)
+        : [];
+      const notes = notesIdx >= 0 ? (cols[notesIdx] || '').trim() : '';
+
+      if (!name) {
+        return { rowNum: i + 2, name, phone: rawPhone, tags, notes, status: 'invalid', reason: 'Empty name' };
+      }
+      if (digits.length < 10 || digits.length > 15) {
+        return { rowNum: i + 2, name, phone: rawPhone, tags, notes, status: 'invalid', reason: 'Phone must be 10–15 digits' };
+      }
+      if (seenKeys.has(key) || existingKeys.has(key)) {
+        seenKeys.add(key);
+        return { rowNum: i + 2, name, phone: rawPhone, tags, notes, status: 'duplicate', reason: 'Duplicate phone' };
+      }
+      seenKeys.add(key);
+      return { rowNum: i + 2, name, phone: rawPhone, tags, notes, status: 'valid' };
+    });
+    setCsvPreview(parsed);
+  };
+
+  const handleConfirmCsvImport = async () => {
+    const rowsToSend = csvPreview.filter((r) => r.status === 'valid' || (r.status === 'duplicate' && csvDuplicateMode === 'update'));
+    if (rowsToSend.length === 0 || csvImporting) return;
+    setCsvImporting(true);
+    setCsvFileError(null);
+    try {
+      const res = await fetch('/api/expo/retailer/whatsapp-crm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'IMPORT_CSV',
+          listingId: listing.id,
+          duplicateMode: csvDuplicateMode,
+          rows: rowsToSend.map((r) => ({ name: r.name, phone: r.phone, tags: r.tags, notes: r.notes })),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setCsvFileError(data?.error || 'CSV import failed.');
+        return;
+      }
+      setCsvResult({
+        imported: Number(data.imported || 0),
+        updated: Number(data.updated || 0),
+        skipped: Number(data.skipped || 0),
+        invalid: Number(data.invalid || 0) + csvPreview.filter((r) => r.status === 'invalid').length,
+      });
+      await fetchCrmData({ silent: true });
+    } finally {
+      setCsvImporting(false);
+    }
+  };
+
   const isConnected = whatsappStatus.connectionStatus === 'CONNECTED';
 
   return (
@@ -571,6 +735,21 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setCsvPreview([]);
+              setCsvFileError(null);
+              setCsvResult(null);
+              setCsvDuplicateMode('skip');
+              setCsvModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+          >
+            <Upload className="w-3.5 h-3.5 text-emerald-600" />
+            Import CSV
+          </button>
+
           <button
             type="button"
             onClick={() => setManageTagsOpen(true)}
@@ -1379,6 +1558,140 @@ export function RetailerWhatsappCrmTab({ listing }: Props) {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* CSV Import Modal */}
+      {csvModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3">
+          <div className="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 shadow-2xl p-4 sm:p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                <Upload className="w-4 h-4 text-emerald-600" />
+                Import Customers from CSV
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCsvModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+              <span className="text-slate-600">
+                Columns: <strong>Name</strong>, <strong>Phone</strong> (10–15 digit), <strong>Tags</strong> (optional), <strong>Notes</strong> (optional). Max 1 MB / 500 rows.
+              </span>
+              <button
+                type="button"
+                onClick={downloadSampleCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700 shrink-0"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-600" />
+                Download Sample CSV
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 text-xs">
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                onChange={(e) => void handleCsvFileChange(e.target.files?.[0] || null)}
+                className="flex-1 text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:text-emerald-700 file:font-bold hover:file:bg-emerald-100"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="font-semibold text-slate-600">Duplicates:</span>
+                <select
+                  value={csvDuplicateMode}
+                  onChange={(e) => setCsvDuplicateMode(e.target.value === 'update' ? 'update' : 'skip')}
+                  className="h-8 px-2 rounded-lg border border-slate-200 text-xs"
+                >
+                  <option value="skip">Skip (Default)</option>
+                  <option value="update">Update existing</option>
+                </select>
+              </div>
+            </div>
+
+            {csvFileError && (
+              <div className="text-xs bg-rose-50 border border-rose-200 text-rose-700 rounded-lg px-3 py-2 font-semibold">
+                {csvFileError}
+              </div>
+            )}
+
+            {csvResult && (
+              <div className="text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2.5 font-semibold">
+                Import complete: Imported <strong>{csvResult.imported}</strong> • Updated <strong>{csvResult.updated}</strong> • Skipped <strong>{csvResult.skipped}</strong> • Invalid <strong>{csvResult.invalid}</strong>
+              </div>
+            )}
+
+            {csvPreview.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
+                    Valid: {csvPreview.filter((r) => r.status === 'valid').length}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800">
+                    Duplicate: {csvPreview.filter((r) => r.status === 'duplicate').length}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700">
+                    Invalid: {csvPreview.filter((r) => r.status === 'invalid').length}
+                  </span>
+                </div>
+
+                <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 text-xs">
+                  {csvPreview.slice(0, 100).map((r) => (
+                    <div key={r.rowNum} className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 truncate">
+                          Row {r.rowNum}: {r.name || '(Empty name)'} • {r.phone || '(No phone)'}
+                        </div>
+                        {(r.tags.length > 0 || r.notes) && (
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {r.tags.length > 0 ? `Tags: ${r.tags.join(', ')}` : ''} {r.notes ? `• ${r.notes}` : ''}
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          r.status === 'valid'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : r.status === 'duplicate'
+                              ? 'bg-amber-50 text-amber-700'
+                              : 'bg-rose-50 text-rose-700'
+                        }`}
+                      >
+                        {r.status === 'valid' ? 'VALID' : r.status === 'duplicate' ? 'DUPLICATE' : `INVALID: ${r.reason}`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCsvModalOpen(false)}
+                className="h-9 px-3 rounded-lg border border-slate-200 text-xs font-semibold"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={
+                  csvImporting ||
+                  csvPreview.filter((r) => r.status === 'valid' || (r.status === 'duplicate' && csvDuplicateMode === 'update')).length === 0
+                }
+                onClick={() => void handleConfirmCsvImport()}
+                className="h-9 px-4 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {csvImporting
+                  ? 'Importing...'
+                  : `Import ${csvPreview.filter((r) => r.status === 'valid' || (r.status === 'duplicate' && csvDuplicateMode === 'update')).length} Customer(s)`}
+              </button>
+            </div>
           </div>
         </div>
       )}
