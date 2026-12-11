@@ -38,6 +38,7 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
   const [newTriggerTime, setNewTriggerTime] = useState('09:00');
   const [newTriggerTemplate, setNewTriggerTemplate] = useState('');
   const [triggerBusy, setTriggerBusy] = useState(false);
+  const [triggerFeedback, setTriggerFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [gmailState, setGmailState] = useState<{
     enabled: boolean;
     connected: boolean;
@@ -385,8 +386,9 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
                   disabled={triggerBusy}
                   onClick={async () => {
                     setTriggerBusy(true);
+                    setTriggerFeedback(null);
                     try {
-                      await fetch('/api/expo/retailer/triggers', {
+                      const res = await fetch('/api/expo/retailer/triggers', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -396,17 +398,43 @@ export function RetailerAiManagerDrawer({ open, onClose, listing, onDataChanged,
                           templateText: newTriggerTemplate || undefined,
                         }),
                       });
+                      const data = await res.json().catch(() => null);
+                      if (!res.ok || !data?.success) {
+                        setTriggerFeedback({ type: 'err', text: data?.error || 'Could not save routine.' });
+                        return;
+                      }
                       setNewTriggerTemplate('');
-                      await loadTriggers();
+                      if (data.trigger) {
+                        setTriggersState((prev) => ({
+                          ...prev,
+                          triggers: [data.trigger, ...prev.triggers.filter((t) => t.id !== data.trigger.id)],
+                        }));
+                      } else {
+                        await loadTriggers();
+                      }
+                      setTriggerFeedback({ type: 'ok', text: 'Routine saved!' });
+                    } catch {
+                      setTriggerFeedback({ type: 'err', text: 'Network error while saving routine.' });
                     } finally {
                       setTriggerBusy(false);
                     }
                   }}
-                  className="h-8 px-3 rounded-lg bg-teal-600 text-white font-black text-[10px] shrink-0 disabled:opacity-50"
+                  className="h-8 px-3 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-black text-[10px] shrink-0 disabled:opacity-50"
                 >
-                  + Add
+                  {triggerBusy ? 'Saving...' : 'Save Routine'}
                 </button>
               </div>
+              {triggerFeedback && (
+                <div
+                  className={`text-[10px] font-bold px-2 py-1 rounded ${
+                    triggerFeedback.type === 'ok'
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-400'
+                      : 'bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-400'
+                  }`}
+                >
+                  {triggerFeedback.text}
+                </div>
+              )}
             </div>
             {triggersState.triggers.map((tr) => (
               <div key={tr.id} className="p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-1.5">
