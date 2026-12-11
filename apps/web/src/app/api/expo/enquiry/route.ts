@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { apiRateLimiter, createRateLimitResponse, getClientIp } from '@/lib/rate-limit';
 import { cookies } from 'next/headers';
 import { normalizeIndianMobileInput, validateLeadName } from '@/lib/standeeLeadValidation';
+import { fireAiTriggerEvent } from '@/lib/aiTriggersService';
 
 export const dynamic = 'force-dynamic';
 
@@ -229,6 +230,12 @@ export async function POST(req: Request) {
         },
       })
       .catch(() => {});
+
+    fireAiTriggerEvent({
+      listingId: listing.id,
+      triggerType: 'NEW_CUSTOMER_WELCOME',
+      eventData: { customerName: nameCheck.name, customerPhone: phoneCheck.digits10 },
+    }).catch(() => {});
 
     return NextResponse.json({
       success: true,
