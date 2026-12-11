@@ -3888,6 +3888,47 @@ model ConnectedAccount {
   @@index([userId, provider])
 }
 
+model AiTrigger {
+  id              String         @id @default(cuid())
+  listingId       String?
+  ownerUserId     String
+  scope           String         @default("RETAIL") // "RETAIL" | "PERSONAL"
+  kind            String         @default("SCHEDULED") // "SCHEDULED" | "EVENT"
+  triggerType     String         // "WEEKDAY_SALES_SUMMARY" | "PENDING_PAYMENT_FOLLOWUP" | "REVIEW_REPLY" | "RENEWAL_REMINDER" | "NEW_ORDER_THANKYOU" | "NEW_CUSTOMER_WELCOME"
+  title           String
+  enabled         Boolean        @default(false)
+  scheduleTimeIst String?        @default("09:00")
+  templateText    String?        @db.Text
+  quietStartIst   Int            @default(22)
+  quietEndIst     Int            @default(8)
+  isRunning       Boolean        @default(false)
+  lastRunAt       DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  runs            AiTriggerRun[]
+
+  @@index([listingId, enabled])
+  @@index([ownerUserId, scope])
+}
+
+model AiTriggerRun {
+  id             String    @id @default(cuid())
+  triggerId      String
+  listingId      String?
+  status         String    // "DRAFTED" | "SKIPPED_QUIET" | "SKIPPED_RUNNING" | "SKIPPED_EMPTY" | "FAILED"
+  approvalCardId String?
+  dedupeKey      String?
+  summary        String    @db.Text
+  error          String?   @db.Text
+  createdAt      DateTime  @default(now())
+
+  trigger        AiTrigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+
+  @@index([triggerId, createdAt])
+  @@index([listingId, dedupeKey])
+}
+
 model ExpoActivityLog {
   id          String      @id @default(cuid())
   listingId   String
