@@ -16,6 +16,8 @@ export function isStandaloneMicrositeRoute(pathname: string | null): boolean {
   return (
     pathname === '/expo/krishna-laptops' ||
     pathname.startsWith('/expo/krishna-laptops/') ||
+    pathname === '/expo/she-and-he-family-salon' ||
+    pathname.startsWith('/expo/she-and-he-family-salon/') ||
     /^\/expo\/[^/]+\/offers\/?$/.test(pathname)
   );
 }
