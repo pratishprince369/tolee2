@@ -3803,6 +3803,8 @@ model GstInvoiceItem {
   unit          String     @default("PCS")
   rate          Float      @default(0)
   discount      Float      @default(0)
+  offerType     String?
+  offerLabel    String?
   taxPercent    Float      @default(18)
   taxableValue  Float      @default(0)
   cgstAmount    Float      @default(0)
