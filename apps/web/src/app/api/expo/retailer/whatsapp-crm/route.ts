@@ -284,7 +284,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    if (action === 'CREATE_TAG' || action === 'UPDATE_TAG' || action === 'DELETE_TAG') {
+    if (action === 'CREATE_TAG' || action === 'UPDATE_TAG' || action === 'DELETE_TAG' || action === 'IMPORT_CSV') {
       const resolved = await resolveRetailerEntitlements({ userId, listingId });
       if (
         !resolved.listing ||
@@ -292,6 +292,12 @@ export async function POST(req: Request) {
         Boolean(resolved.listing.isDemo) !== actor.isDemoActor
       ) {
         return NextResponse.json({ success: false, error: 'Retailer listing not found' }, { status: 404 });
+      }
+      if (resolved.isFrozen || (resolved.hasAssignment && !resolved.canUseFeature('customerDashboard') && !resolved.isInGracePeriod)) {
+        return NextResponse.json(
+          { success: false, error: 'Your free trial or plan has expired. Please renew to continue.' },
+          { status: 402 }
+        );
       }
       const shopId = resolved.listing.id;
 
@@ -366,6 +372,117 @@ export async function POST(req: Request) {
           });
         }
         return NextResponse.json({ success: true });
+      }
+
+      if (action === 'IMPORT_CSV') {
+        const rawRows = Array.isArray(body?.rows) ? body.rows : [];
+        if (rawRows.length === 0) {
+          return NextResponse.json({ success: false, error: 'No CSV rows provided' }, { status: 400 });
+        }
+        if (rawRows.length > 500) {
+          return NextResponse.json({ success: false, error: 'Maximum 500 rows allowed per CSV import' }, { status: 400 });
+        }
+        const duplicateMode = body?.duplicateMode === 'update' ? 'update' : 'skip';
+
+        const existingCusts = await prisma.retailerCustomer.findMany({
+          where: { listingId: shopId, ownerUserId: userId },
+          select: { id: true, phone: true, tags: true, notes: true },
+        });
+        const existingByKey = new Map<string, (typeof existingCusts)[number]>();
+        for (const c of existingCusts) {
+          const k = phoneMatchKey(c.phone);
+          if (k && !existingByKey.has(k)) existingByKey.set(k, c);
+        }
+
+        const seenInBatch = new Set<string>();
+        const newTagNames = new Set<string>();
+        let imported = 0;
+        let updated = 0;
+        let skipped = 0;
+        let invalid = 0;
+
+        for (const raw of rawRows) {
+          const name = typeof raw?.name === 'string' ? raw.name.trim().slice(0, 120) : '';
+          const digits = String(raw?.phone || '').replace(/\D/g, '');
+          const key = phoneMatchKey(digits);
+          if (!name || digits.length < 10 || digits.length > 15 || !key) {
+            invalid++;
+            continue;
+          }
+          if (seenInBatch.has(key)) {
+            skipped++;
+            continue;
+          }
+          seenInBatch.add(key);
+
+          const fullPhone = digits.length === 10 ? `+91${digits}` : `+${digits}`;
+          const rawTags = Array.isArray(raw?.tags)
+            ? raw.tags
+            : typeof raw?.tags === 'string'
+              ? raw.tags.split(',')
+              : [];
+          const cleanTags: string[] = Array.from(
+            new Set<string>(
+              rawTags
+                .map((t: unknown) => (typeof t === 'string' ? t.trim().slice(0, 32) : ''))
+                .filter(Boolean)
+            )
+          ).slice(0, 15);
+          cleanTags.forEach((t) => newTagNames.add(t));
+
+          const cleanNotes = typeof raw?.notes === 'string' && raw.notes.trim()
+            ? raw.notes.trim().slice(0, 4000)
+            : null;
+
+          const existing = existingByKey.get(key);
+          if (existing) {
+            if (duplicateMode === 'skip') {
+              skipped++;
+              continue;
+            }
+            const mergedTags = Array.from(new Set([...(existing.tags || []), ...cleanTags])).slice(0, 15);
+            await prisma.retailerCustomer.update({
+              where: { id: existing.id },
+              data: {
+                name,
+                tags: mergedTags,
+                ...(cleanNotes ? { notes: cleanNotes } : {}),
+              },
+            });
+            updated++;
+          } else {
+            await prisma.retailerCustomer.create({
+              data: {
+                listingId: shopId,
+                ownerUserId: userId,
+                name,
+                phone: fullPhone,
+                tags: cleanTags,
+                notes: cleanNotes,
+                source: 'CSV_IMPORT',
+                whatsappOptIn: true,
+                toleeShootOptIn: true,
+              },
+            });
+            imported++;
+          }
+        }
+
+        if (newTagNames.size > 0) {
+          await prisma.retailerTag
+            .createMany({
+              data: Array.from(newTagNames).map((name) => ({
+                listingId: shopId,
+                ownerUserId: userId,
+                name,
+                color: '#10b981',
+              })),
+              skipDuplicates: true,
+            })
+            .catch(() => {});
+        }
+
+        return NextResponse.json({ success: true, imported, updated, skipped, invalid });
       }
     }
 
