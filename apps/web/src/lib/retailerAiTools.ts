@@ -696,7 +696,8 @@ export async function executeRetailerAiTool(
   }
 
   if (toolName === 'create_and_send_gst_bill') {
-    if (!listing.gstin || !gstinChecksumOk(listing.gstin)) {
+    const isWithoutGst = (listing as any).gstMode === 'WITHOUT_GST';
+    if (!isWithoutGst && (!listing.gstin || !gstinChecksumOk(listing.gstin))) {
       return { success: false, missingGstin: true, error: 'Please enter your GSTIN in Section 11 (GST Billing) settings first.' };
     }
     const wa = await getWhatsAppStatus({ kind: 'retailer', listingId });
@@ -710,17 +711,18 @@ export async function executeRetailerAiTool(
 
     const customerState = String(args.customerState || listing.state || 'Maharashtra');
     const calc = calculateGstInvoice({
-      sellerGstin: listing.gstin,
+      sellerGstin: listing.gstin || '',
       sellerState: listing.state,
-      customerGstin: args.customerGstin || null,
+      customerGstin: isWithoutGst ? null : (args.customerGstin || null),
       customerState,
       items: rawItems.map((it: any) => ({
         name: String(it.name || 'Item'),
         hsnSac: String(it.hsnSac || ''),
         quantity: Number(it.quantity || 1),
         rate: Number(it.rate || 0),
-        taxPercent: Number(it.taxPercent ?? 18),
+        taxPercent: isWithoutGst ? 0 : Number(it.taxPercent ?? 18),
       })),
+      withoutGst: isWithoutGst,
     });
 
     const existingNums = await prisma.gstInvoice.findMany({ where: { listingId }, select: { invoiceNumber: true } });
@@ -731,10 +733,11 @@ export async function executeRetailerAiTool(
         ownerUserId: listing.userId,
         invoiceNumber,
         invoiceDate: new Date(),
-        invoiceType: 'tax-invoice',
-        isB2B: Boolean(args.customerGstin),
+        invoiceType: isWithoutGst ? 'bill-of-supply' : 'tax-invoice',
+        gstMode: isWithoutGst ? 'WITHOUT_GST' : 'GST_ENABLED',
+        isB2B: !isWithoutGst && Boolean(args.customerGstin),
         sellerName: listing.brandName,
-        sellerGstin: listing.gstin,
+        sellerGstin: isWithoutGst ? '' : (listing.gstin || ''),
         sellerState: listing.state,
         sellerStateCode: calc.sellerStateCode,
         sellerAddress: [listing.address, listing.city].filter(Boolean).join(', ') || null,
